@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Farbiges PDF-Werkzeug-Symbol (wird nicht eingefärbt, siehe PopupUi.tiles) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="40dp" android:height="40dp" android:viewportWidth="40" android:viewportHeight="40">
+    <path android:fillColor="#FF378ADD" android:pathData="M8,6h9a2,2 0 0 1 2,2v12a2,2 0 0 1 -2,2h-9a2,2 0 0 1 -2,-2v-12a2,2 0 0 1 2,-2z"/>
+    <path android:fillColor="#FF185FA5" android:pathData="M23,18h9a2,2 0 0 1 2,2v12a2,2 0 0 1 -2,2h-9a2,2 0 0 1 -2,-2v-12a2,2 0 0 1 2,-2z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#FFD85A30" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M24,8h6v6M16,32h-6v-6"/>
+</vector>

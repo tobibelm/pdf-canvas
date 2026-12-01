@@ -1,0 +1,60 @@
+package de.belm.pdfcanvas
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Ohne Netz geschriebene Notizen von WebDAV-Skripten: bleiben in der App und gehen hoch, sobald wieder Netz da ist –
+ * nicht erst beim nächsten Öffnen des Dokuments. (Die große PDF lädt wie gewohnt das nächste Speichern hoch.)
+ */
+object OfflineSync {
+    private val running = AtomicBoolean(false)
+
+    /** Gibt es gerade eine Verbindung ins Internet? */
+    fun online(ctx: Context): Boolean = runCatching {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(true)
+
+    /**
+     * Notizen, die neuer sind als der zuletzt abgeglichene Stand, hochladen (im Hintergrund aufrufen).
+     * [skip]: gerade im Editor offen – die lädt dessen eigene Warteschlange hoch. Liefert die Anzahl hochgeladener.
+     */
+    fun pushPending(ctx: Context, skip: Set<String> = emptySet()): Int {
+        val app = ctx.applicationContext
+        if (!running.compareAndSet(false, true)) return 0
+        try {
+            val shas = Nextcloud.linkedShas(app) - skip
+            if (shas.isEmpty()) return 0
+            val store = Store(app)
+            val img = File(app.filesDir, "img")
+            var n = 0
+            for (sha in shas) {
+                val l = Nextcloud.link(app, sha) ?: continue
+                if (store.inkSavedAt(sha) <= l.syncedAt) continue
+                val json = store.inkJson(sha) ?: continue
+                if (runCatching { Nextcloud.pushInk(app, sha, json, img) }.getOrDefault(false)) n++
+            }
+            return n
+        } finally { running.set(false) }
+    }
+
+    /** Bei jeder neuen Verbindung [onOnline] rufen (Hintergrund-Thread des Systems). Abmelden mit [unwatch]. */
+    fun watch(ctx: Context, onOnline: () -> Unit): Any? = runCatching {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { onOnline() }
+        }
+        cm.registerDefaultNetworkCallback(cb)
+        cb
+    }.getOrNull()
+
+    fun unwatch(ctx: Context, token: Any?) {
+        val cb = token as? ConnectivityManager.NetworkCallback ?: return
+        runCatching { ctx.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) }
+    }
+}

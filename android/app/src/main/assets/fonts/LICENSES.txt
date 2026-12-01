@@ -1,0 +1,6 @@
+Mitgelieferte Schriftarten (alle frei, SIL Open Font License 1.1, https://openfontlicense.org):
+OpenDyslexic (Abelardo Gonzalez, https://opendyslexic.org), Atkinson Hyperlegible (Braille Institute of America),
+Lato (Lukasz Dziedzic), Fira Sans und Fira Mono (Mozilla Foundation, Telefonica S.A.), Indie Flower (Kimberly Geswein),
+Pacifico (The Pacifico Project Authors), Open Sans (The Open Sans Project Authors), Caveat (The Caveat Project Authors),
+EB Garamond (The EB Garamond Project Authors). Quelle: github.com/google/fonts und github.com/antijingoist/opendyslexic.
+Liberation Sans (SIL OFL) liegt der PDF-Bibliothek bei.

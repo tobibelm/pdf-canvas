@@ -1,0 +1,5 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <!-- zwei Fingerkuppen mit Tipp-Ring = Gesten -->
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.75" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000"
+        android:pathData="M8,11m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0M16,9m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0M8,14v6M16,12v8M2.5,7.5A6.5,6.5 0,0 1,8 4.5"/>
+</vector>
