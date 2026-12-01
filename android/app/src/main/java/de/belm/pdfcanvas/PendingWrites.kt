@@ -1,0 +1,167 @@
+package de.belm.pdfcanvas
+
+import android.content.ContentResolver
+import android.content.Context
+import android.net.Uri
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Überschreiben einer PDF über den Speicherzugriff (Original, Datei in einem Ordner) ist nicht atomar: bricht es mitten im
+ * Schreiben ab (Akku, System beendet die App), bleibt dort eine halbe Datei. Darum:
+ *  - die neue PDF wird geprüft und als fertige Kopie in der App abgelegt, bevor das Ziel angefasst wird,
+ *  - ein Merker nennt das Ziel und dessen Stand vor dem Schreiben; erst nach dem Nachlesen verschwindet er,
+ *  - findet die App beim Start noch einen Merker, schreibt sie die fertige Kopie noch einmal hin – aber nur, wenn das Ziel
+ *    noch den alten Stand hat oder kaputt ist. Hat es inzwischen jemand anders gespeichert (PC), bleibt es unangetastet.
+ */
+object PendingWrites {
+
+    private fun dir(ctx: Context) = File(ctx.filesDir, "pending").apply { mkdirs() }
+    fun pdf(ctx: Context, sha: String) = File(dir(ctx), "$sha.pdf")
+    private fun marker(ctx: Context, sha: String) = File(dir(ctx), "$sha.json")
+
+    /** PDF lässt sich lesen und hat Seiten? */
+    fun valid(f: File): Boolean =
+        runCatching { PDDocument.load(f, MemoryUsageSetting.setupMixed(16L shl 20)).use { it.numberOfPages } }.getOrDefault(0) > 0
+
+    /** Fertig exportierte PDF prüfen – sonst nicht über das Ziel schreiben. */
+    fun check(f: File) {
+        if (!valid(f)) throw IllegalStateException("Erzeugte PDF ist fehlerhaft – Ziel nicht angefasst")
+    }
+
+    /** Gerade in diesem Prozess beim Schreiben – die Wiederherstellung lässt sie in Ruhe. */
+    private val active = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** Vom letzten Mal steht noch ein unvollständiges Überschreiben aus. */
+    fun unfinished(ctx: Context, sha: String) = marker(ctx, sha).exists()
+
+    /**
+     * Vor dem Schreiben: geprüfte PDF [checked] als fertige Kopie ablegen (erst vollständig, dann umbenennen) und den Merker
+     * mit Ziel und dessen jetzigem Stand [before] setzen.
+     */
+    fun begin(ctx: Context, sha: String, target: Uri, checked: File, before: String?) {
+        val part = File(dir(ctx), "$sha.pdf.part")
+        checked.copyTo(part, overwrite = true)
+        if (!part.renameTo(pdf(ctx, sha))) { pdf(ctx, sha).delete(); if (!part.renameTo(pdf(ctx, sha))) throw IllegalStateException("Kopie lässt sich nicht ablegen") }
+        // Merker erst ganz schreiben, dann umbenennen: ein abgebrochenes Schreiben darf keinen halben Merker hinterlassen
+        val m = marker(ctx, sha); val mp = File(m.path + ".part")
+        mp.writeText(JSONObject().put("uri", target.toString()).put("before", before ?: "").toString())
+        if (!mp.renameTo(m)) { m.delete(); if (!mp.renameTo(m)) throw IllegalStateException("Merker lässt sich nicht ablegen") }
+        active.add(sha)
+    }
+
+    fun done(ctx: Context, sha: String) { marker(ctx, sha).delete(); pdf(ctx, sha).delete(); active.remove(sha) }
+
+    /** Schreiben ging schief, Merker bleibt für den nächsten Start. */
+    fun failed(sha: String) { active.remove(sha) }
+
+    /**
+     * Ist der jetzige Zustand des Ziels unser eigener, abgebrochener Schreibversuch (alter Stand, schon die neue PDF oder
+     * kaputt)? Dann darf es überschrieben werden. Eine andere, gültige PDF hat jemand anders gespeichert.
+     */
+    fun ownLeftover(ctx: Context, sha: String, target: Uri): Boolean {
+        val m = runCatching { JSONObject(marker(ctx, sha).readText()) }.getOrNull() ?: return false
+        if (m.optString("uri") != target.toString()) return false
+        val now = stamp(ctx.contentResolver, target) ?: return false
+        val f = pdf(ctx, sha)
+        if (now == m.optString("before") || f.exists() && now == tailStamp(f)) return true
+        return !targetValid(ctx, target)
+    }
+
+    /** Ziel als PDF lesbar? (dazu eine Kopie in die App holen) */
+    private fun targetValid(ctx: Context, target: Uri): Boolean {
+        val tmp = File(ctx.cacheDir, "pending-check.pdf")
+        return try {
+            ctx.contentResolver.openInputStream(target)?.use { i -> tmp.outputStream().use { i.copyTo(it) } } ?: return true
+            valid(tmp)
+        } catch (e: Exception) { true } finally { tmp.delete() }
+    }
+
+    /** Abgebrochenes Überschreiben vom letzten Mal zu Ende bringen. Läuft in der Warteschlange der Exporte. */
+    fun recover(ctx: Context) {
+        val cr = ctx.contentResolver
+        for (m in dir(ctx).listFiles { f -> f.name.endsWith(".json") }.orEmpty()) {
+            val sha = m.name.removeSuffix(".json")
+            if (sha in active) continue
+            val f = pdf(ctx, sha)
+            runCatching {
+                if (!f.exists() || !valid(f)) { done(ctx, sha); return@runCatching }
+                val uri = Uri.parse(JSONObject(m.readText()).getString("uri"))
+                val want = tailStamp(f)
+                val now = stamp(cr, uri)
+                when {
+                    // schon vollständig angekommen (Abbruch erst danach): nur aufräumen
+                    now == want -> {}
+                    // alter Stand oder halb geschrieben: zu Ende schreiben
+                    ownLeftover(ctx, sha, uri) -> {
+                        write(cr, uri, f)
+                        if (stamp(cr, uri).let { it != null && it != want }) write(cr, uri, f, truncateOnOpen = true)
+                        android.util.Log.i("PdfCanvas", "abgebrochenes Speichern wiederholt: $sha")
+                    }
+                    // Ziel gerade nicht lesbar (Anbieter offline, Karte nicht eingelegt): die fertige Kopie behalten und beim nächsten Start
+                    // noch einmal versuchen – sie kann die einzige vollständige sein. Nach 30 Tagen aufgeben.
+                    now == null -> {
+                        if (System.currentTimeMillis() - m.lastModified() > 30L * 24 * 3600 * 1000) done(ctx, sha)
+                        return@runCatching
+                    }
+                    // inzwischen woanders gespeichert: nicht anfassen; das nächste Speichern fragt dann wie gewohnt
+                    else -> { done(ctx, sha); return@runCatching }
+                }
+                ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().putString("exTail_$sha", want).commit()
+                done(ctx, sha)
+            }.onFailure {
+                // Ziel weg oder kein Zugriff mehr: die Notizen sind in der App, die PDF entsteht beim nächsten Speichern neu
+                if (it is TargetLost) done(ctx, sha)
+            }
+        }
+        // Reste ohne Merker
+        for (f in dir(ctx).listFiles { f -> f.name.endsWith(".pdf") || f.name.endsWith(".part") }.orEmpty())
+            if (!marker(ctx, f.name.substringBefore('.')).exists()) f.delete()
+    }
+
+    /**
+     * Ins Ziel schreiben: über die bestehende Datei, dann auf die neue Länge kürzen (das Kürzen beim Öffnen mit „w“ ist
+     * seit Android 10 nicht verlässlich). Anbieter ohne „rw“ (Datenströme) bzw. [truncateOnOpen]: „wt“.
+     */
+    fun write(cr: ContentResolver, saf: Uri, tmp: File, truncateOnOpen: Boolean = false) {
+        val done = !truncateOnOpen && runCatching {
+            cr.openFileDescriptor(saf, "rw")!!.use { pfd ->
+                java.io.FileOutputStream(pfd.fileDescriptor).use { os ->
+                    tmp.inputStream().use { it.copyTo(os) }
+                    os.flush()
+                    os.channel.truncate(tmp.length())
+                    runCatching { os.fd.sync() }
+                }
+            }
+        }.isSuccess
+        if (done) return
+        try {
+            cr.openOutputStream(saf, "wt").use { os ->
+                requireNotNull(os) { "Zieldatei lässt sich nicht schreiben" }
+                tmp.inputStream().use { it.copyTo(os) }
+            }
+        } catch (x: java.io.FileNotFoundException) { throw TargetLost() } catch (x: SecurityException) { throw TargetLost() }
+    }
+
+    /** Stempel der Zieldatei (null: Anbieter liefert keine echte Datei – dann lässt sich nicht nachlesen). */
+    fun stamp(cr: ContentResolver, u: Uri): String? = runCatching {
+        cr.openFileDescriptor(u, "r")?.use { pfd ->
+            val size = pfd.statSize
+            if (size < 0) null else java.io.FileInputStream(pfd.fileDescriptor).use { tailStamp(it.channel, size) }
+        }
+    }.getOrNull()
+
+    /** Größe + Prüfsumme der letzten 64 KB: ändert sich bei jedem Speichern der PDF (auch angehängte Änderungen), ist billig zu lesen. */
+    fun tailStamp(ch: java.nio.channels.FileChannel, size: Long): String {
+        val n = minOf(size, 65536L).toInt()
+        val buf = java.nio.ByteBuffer.allocate(n)
+        ch.position(size - n)
+        while (buf.hasRemaining() && ch.read(buf) >= 0) Unit
+        val crc = java.util.zip.CRC32().apply { update(buf.array(), 0, buf.position()) }
+        return "$size:${crc.value}"
+    }
+
+    fun tailStamp(f: File): String = java.io.FileInputStream(f).use { tailStamp(it.channel, f.length()) }
+}

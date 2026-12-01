@@ -1,0 +1,767 @@
+package de.belm.pdfcanvas
+
+import android.content.Intent
+import android.net.Uri
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.PopupWindow
+import de.belm.pdfcanvas.EditorActivity.Companion.REQ_OPEN
+import de.belm.pdfcanvas.EditorActivity.Pane
+import de.belm.pdfcanvas.EditorActivity.Session
+import java.io.File
+import org.json.JSONObject
+
+// EditorActivity: Dokumente öffnen, Notizen abgleichen, Tabs und geteilte Ansicht.
+
+/**
+ * Dokument in einem Fenster öffnen: aus der Bibliothek ([sha]), per Datei ([uri]) oder
+ * aus der Nextcloud ([ncFile] + [ncPath]). Das vorherige Dokument des Fensters wird gespeichert.
+ */
+internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = null, ncFile: File? = null, ncPath: String? = null,
+                 ncEtag: String? = null, noMap: Boolean = false, ncAcc: String = "") {
+    if (sha != null) panes.firstOrNull { it !== pane && it.s?.sha == sha }?.let {
+        toast("„${nameOf(sha)}“ ist schon im anderen Fenster offen"); activate(it); return
+    }
+    if (sha != null && pane.s?.sha == sha) return
+    val prevSha = pane.s?.sha
+    closeSession(pane)
+    // was im anderen Fenster offen ist, darf das Laden nicht anfassen (dessen Speichern überschriebe es gleich wieder)
+    val elsewhere = panes.mapNotNull { it.s?.sha }.toSet()
+    openElsewhere = elsewhere
+    pane.setLoading(true)
+    val gen = ++pane.loadGen
+    loader.execute {
+        try {
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            // Zeiten der einzelnen Schritte fürs Log (langsames Öffnen eingrenzen)
+            var tl = t0; val laps = StringBuilder()
+            fun lap(n: String) { val t = android.os.SystemClock.elapsedRealtime(); laps.append(' ').append(n).append(' ').append(t - tl); tl = t }
+            // Ladeanzeige: laufenden Schritt melden (gedrosselt – das Kopieren meldet jeden Block)
+            var stepText = ""; var stepAt = 0L
+            fun step(text: String, frac: Float = -1f) {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (text == stepText && frac < 1f && now - stepAt < 80) return
+                stepText = text; stepAt = now
+                main.post { if (gen == pane.loadGen) pane.setProgress(text, frac) }
+            }
+            fun sizeIn(stamp: String?) = stamp?.substringBefore(':')?.toLongOrNull() ?: -1L
+            // eben geschlossene Notizen erst fertig schreiben, sonst liest das Öffnen den alten Stand
+            runCatching { inkIo.submit(Runnable {}).get() }
+            lap("warten")
+            val s: String = when {
+                sha != null -> sha.also { s0 ->
+                    store.recent(s0)?.let { r ->
+                        store.touchRecent(r.uri, r.name, s0)
+                        // gespeicherte Datei (z. B. über die Nextcloud-App von einem anderen Gerät geändert): mitgereiste Notizen übernehmen
+                        // nur wenn sie sich seit dem letzten Blick erkennbar geändert hat. Ohne Stempel (Anbieter liefert keinen)
+                        // nicht jedes Mal komplett einlesen – das kostete bei jedem Öffnen Sekunden (PDFBox).
+                        r.exportUri?.let(Uri::parse)?.takeIf { !ncLinked(s0) }?.let { eu ->
+                            val st = fileStamp(eu)
+                            if (st != null && st != prefs.getString("exStamp_$s0", null)) {
+                                runCatching {
+                                    // offline hängt der Anbieter (z. B. Nextcloud-App) gern: dann einfach die eigene Fassung öffnen
+                                    val imp = importWatched(eu, sizeIn(st), 10_000) { step("Datei lesen", it) }
+                                    if (imp != s0) originalOf(imp, null, s0) { step("Datei prüfen") }
+                                    // Änderungen sind übernommen: ab jetzt gilt dieser Stand der Datei als der eigene
+                                    if (!prefs.getBoolean("foreignPages_$s0", false)) targetStamp(eu)?.let { ts -> prefs.edit().putString("exTail_$s0", ts).apply() }
+                                }
+                                prefs.edit().putString("exStamp_$s0", st).apply()
+                            }
+                        }
+                    }
+                }
+                ncFile != null && ncPath != null -> {
+                    val imported = store.importFile(ncFile) { step("Kopieren", it) }
+                    ncFile.delete()
+                    val src = if (noMap) null else originalOf(imported, ncPath, Nextcloud.shaFor(this, ncPath, ncAcc), ncAcc) { step("Datei prüfen") }
+                    val it = src ?: imported
+                    if (it in elsewhere) throw AlreadyOpen(it, nameOf(it))
+                    val name = ncPath.substringAfterLast('/')
+                    val linked = Nextcloud.link(this, it)
+                    // dasselbe Dokument ist schon mit einem anderen Konto verknüpft: diese Verknüpfung nicht überschreiben
+                    // (sonst gingen deren Stand und Speicherziel verloren) – gespeichert wird weiter dorthin
+                    val other = linked != null && linked.acc != ncAcc
+                    val old = linked?.takeIf { l -> l.acc == ncAcc }
+                    if (other) main.post { toast("Schon verknüpft mit „${Nextcloud.accountName(this, linked!!.acc)}“ – speichert weiter dorthin", long = true) }
+                    else when {
+                        // annotierte Kopie geöffnet: Verknüpfung zum Original behalten bzw. herleiten
+                        src != null && name.endsWith(" annotiert.pdf") -> if (old == null) Nextcloud.setLink(this, it,
+                            Nextcloud.Link(ncPath.removeSuffix(" annotiert.pdf") + ".pdf", Nextcloud.Mode.COPY, ncEtag, acc = ncAcc))
+                        // überschriebenes Original
+                        src != null -> if (old?.path != ncPath) Nextcloud.setLink(this, it,
+                            Nextcloud.Link(ncPath, Nextcloud.Mode.ORIGINAL, ncEtag, origEtag = ncEtag, acc = ncAcc))
+                        old?.path == ncPath -> { old.origEtag = ncEtag; Nextcloud.setLink(this, it, old) }
+                        else -> Nextcloud.setLink(this, it, Nextcloud.Link(ncPath, origEtag = ncEtag, acc = ncAcc))
+                    }
+                    store.touchRecent(Nextcloud.recentUri(ncAcc, ncPath), store.recent(it)?.name ?: name.removeSuffix(" annotiert.pdf").let { n -> if (n.endsWith(".pdf")) n else "$n.pdf" }, it)
+                    it
+                }
+                uri != null -> {
+                    store.takePermission(uri, write = true); store.takePermission(uri)
+                    // schon einmal geöffnet und seitdem unverändert: nicht wieder kopieren und einlesen (bei großen Skripten Sekunden)
+                    val st = fileStamp(uri)
+                    val known = if (noMap || st == null) null else store.recents().firstOrNull { it.uri == uri.toString() }
+                        ?.takeIf { prefs.getString("inStamp_${it.sha}", null) == st && store.pdfFile(it.sha).exists() }
+                    // schon einmal geöffnet: diese Fassung liegt in der App – Rückfall, wenn die Datei gerade nicht erreichbar ist
+                    val prev = store.recents().firstOrNull { it.uri == uri.toString() }?.takeIf { store.pdfFile(it.sha).exists() }
+                    var offline: Store.Recent? = null
+                    if (known != null) { store.touchRecent(known.uri, known.name, known.sha); known.sha } else {
+                        val name = timedOrNull(3000) { store.displayName(uri) } ?: prev?.name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Dokument.pdf"
+                        val imported: String? = try {
+                            importWatched(uri, sizeIn(st), if (prev != null) 12_000 else 30_000) { step("Kopieren", it) }
+                        } catch (e: Exception) {
+                            // offline (z. B. „Öffnen mit“ aus der Nextcloud-App ohne Netz): letzte Fassung aus der App, sonst gleichnamige
+                            offline = prev ?: store.recents().filter { it.name == name && store.pdfFile(it.sha).exists() }.singleOrNull()
+                            if (offline == null) throw java.io.IOException(
+                                if (e is Stalled) "Datei kommt nicht an – offline? Einmal mit Netz öffnen, danach geht es auch ohne."
+                                else "Datei lässt sich nicht lesen: ${e.message ?: e.javaClass.simpleName}", e)
+                            null
+                        }
+                        val off = offline
+                        if (off != null) {
+                            main.post { toast("Datei gerade nicht erreichbar (offline?) – letzte Fassung aus PDF Canvas geöffnet", long = true) }
+                            store.touchRecent(off.uri, off.name, off.sha)
+                            off.sha
+                        } else {
+                            val imp = imported!!
+                            val it = (if (noMap) null else originalOf(imp, null, store.recents().firstOrNull { r -> r.uri == uri.toString() }?.sha) { step("Datei prüfen") }) ?: imp
+                            // vor dem Merken des Dateistands: sonst würde die Datei später nicht mehr eingelesen
+                            if (it in elsewhere) throw AlreadyOpen(it, nameOf(it))
+                            // eine von PDF Canvas gespeicherte Datei: wieder dorthin speichern, ohne neu zu fragen
+                            val target = if (it != imp && canWrite(uri)) uri.toString() else store.recent(it)?.exportUri
+                            store.touchRecent(uri.toString(), store.recent(it)?.name ?: name, it, target)
+                            // eingelesen und zugleich Speicherziel: dieser Stand der Datei ist übernommen
+                            if (target == uri.toString() && !prefs.getBoolean("foreignPages_$it", false)) targetStamp(uri)?.let { ts -> prefs.edit().putString("exTail_$it", ts).apply() }
+                            if (!noMap && st != null) prefs.edit().putString("inStamp_$it", st).apply {
+                                // dieselbe Datei ist auch das Speicherziel: beim nächsten Öffnen aus der Bibliothek nicht noch einmal einlesen
+                                if (target == uri.toString()) putString("exStamp_$it", st)
+                            }.apply()
+                            it
+                        }
+                    }
+                }
+                else -> throw IllegalArgumentException("Keine Datei übergeben")
+            }
+            lap("datei")
+            if (s in elsewhere) throw AlreadyOpen(s, nameOf(s))
+            // Notizen aus der Nextcloud: nur wenn hier noch keine sind, vorab holen. Sonst gleicht syncNotes sie nach dem
+            // Anzeigen im Hintergrund ab – das Öffnen wartet nicht aufs Netz.
+            val linked = ncLinked(s)
+            var pulled = false
+            // nur beim ersten Öffnen aufs Netz warten: danach (z. B. Heft noch ohne Notizen) gleicht syncNotes im Hintergrund ab –
+            // sonst kostete jeder Tabwechsel die Antwortzeit des Servers
+            if (linked && !store.hasInk(s) && !prefs.getBoolean("ncPulled_$s", false)) {
+                step("Notizen holen")
+                runCatching {
+                    Nextcloud.pullInk(this, s, imgDir)?.let { remote ->
+                        store.saveInk(remote.json, s)
+                        Nextcloud.markSynced(this, s, remote.etag, remote.saved, json = remote.json)
+                    }
+                    pulled = true
+                    prefs.edit().putBoolean("ncPulled_$s", true).apply()
+                }
+            }
+            lap("cloud")
+            // die Notiz-Datei nur einmal lesen (bei vollen Skripten viele MB)
+            var inkText = store.inkJson(s)
+            if (AnnotImport.prepare(this, store, s, prefs.getBoolean("annotEmbed", false), inkText) { step("Anmerkungen lesen") }) inkText = store.inkJson(s)
+            lap("anmerkungen")
+            // eben erst geschlossen und seitdem unverändert: schon ausgewertet im Speicher
+            // genau der Inhalt, den die Sitzung zuletzt geschrieben hat? (SHA-256 statt einer zweiten Kopie im Speicher)
+            val inkSha = inkText?.let { textSha(it) }
+            val reuse = parked?.takeIf { pk -> pk.session.sha == s && !pk.session.superseded && inkSha != null && pk.session.lastSha == inkSha }
+            parked = null
+            // … sonst schon auswerten, während die PDF geöffnet wird
+            val parsed = if (reuse != null) null else inkText?.let { t ->
+                java.util.concurrent.FutureTask(java.util.concurrent.Callable { store.parseInk(t) }).also { Thread(it, "ink-parse").start() }
+            }
+            val textDir = File(filesDir, "text").apply { mkdirs() }
+            step("PDF öffnen")
+            val r = PageRenderer.open(store.shownPdf(s), File(textDir, "$s.sizes")) { i, n -> step("Seiten lesen", i / n.toFloat()) }
+            lap("pdf")
+            var idx0: DocIndex? = null
+            // schlägt danach etwas fehl (Notizen unlesbar), PDF und Index wieder schließen – sonst bliebe die Datei offen
+            val ink = try {
+                idx0 = DocIndex(this, store.pdfFile(s), File(textDir, "$s.json"))
+                lap("index")
+                step("Notizen laden")
+                reuse?.doc?.takeIf { it.pageCount == r.pageCount } ?: store.loadInk(s, r.pageCount, parsed?.let { p -> { p.get() } })
+            } catch (e: Throwable) { runCatching { r.close() }; runCatching { idx0?.close() }; throw e }
+            val idx = idx0!!
+            lap("notizen")
+            val startJson = inkText
+            val startStamp = jsonStamp(inkText)
+            android.util.Log.i("PdfCanvas", "open ${tl - t0} ms:$laps")
+            main.post {
+                if (gen != pane.loadGen) { r.close(); idx.close(); return@post }
+                if (isDestroyed || pane !in panes) { r.close(); idx.close(); return@post }
+                if (panes.any { it !== pane && it.s?.sha == s }) {
+                    r.close(); idx.close()
+                    if (!isDestroyed) {
+                        openFailed(pane, prevSha, "„${nameOf(s)}“ ist schon im anderen Fenster offen", null)
+                        panes.firstOrNull { it !== pane && it.s?.sha == s }?.let { activate(it) }
+                    }
+                    return@post
+                }
+                val session = Session(s, nameOf(s), r, ink, idx, startJson, reuse?.session?.textCache?.takeIf { ink === reuse.doc } ?: PageTextCache())
+                pane.s = session
+                // eigene Seitenfarbe dieser PDF (sonst die allgemeine)
+                pane.view.night = paperNightFor(pane)
+                session.lastSha = inkSha
+                pane.setLoading(false)
+                pane.view.history = if (histStamp[s] == startStamp) histories.getOrPut(s) { History() } else History().also { histories[s] = it }
+                histStamp[s] = startStamp
+                pane.view.textSource = { src, cb -> idx.charBoxes(src, cb) }
+                pane.view.textPrefetch = { srcs, cb -> idx.prefetchBoxes(srcs, cb) }
+                pane.view.setDocument(r, ink, prefs.getInt("page_$s", 0))
+                // für die Kachel in der Bibliothek: „S. 12/40“
+                prefs.edit().putInt("pages_$s", pane.view.pageCount).apply()
+                pane.view.inputLocked = false
+                // Suchtext schon jetzt im Hintergrund lesen – dann ist die Suche sofort da
+                // nicht gleichzeitig mit einem laufenden PDF-Export (beide brauchen viel Speicher) – dann etwas später
+                lateinit var texts: Runnable
+                texts = Runnable { if (pane.s === session) { if (exporting.isEmpty()) idx.startTexts() else main.postDelayed(texts, 3000) } }
+                main.postDelayed(texts, 2200)
+                if (s !in tabs) { tabs.add(s); saveTabs() }
+                // älteres Heft ohne gemerktes Papier: nachsehen, ob die PDF nur das Muster trägt
+                if (ink.paper == null && isOwn(s)) io.execute {
+                    val plain = runCatching { PdfMaker.isPatternOnly(this, store.pdfFile(s)) }.getOrDefault(false)
+                    main.post { session.patternOnly = plain }
+                }
+                if (uploadAfterOpen) { uploadAfterOpen = false; pane.view.post { uploadToNextcloud(session) } }
+                updateLabel(pane); updateUndo(); updateSaveBadge()
+                // Handschrift durchsuchbar machen (nur geänderte Seiten, im Hintergrund)
+                scheduleInkIndex(session, 4000)
+                if (linked && !pulled) syncNotes(pane, session)
+                // die PDF auf dem Server mit Firefox/Xodo am PC bearbeitet? Dann diese Änderungen übernehmen
+                if (linked) syncPdf(pane, session)
+                val then = pane.onLoaded.toList(); pane.onLoaded.clear()
+                then.forEach { it() }
+            }
+        } catch (e: AlreadyOpen) {
+            main.post {
+                if (isDestroyed) return@post
+                openFailed(pane, prevSha, e.message!!, null)
+                panes.firstOrNull { it !== pane && it.s?.sha == e.sha }?.let { activate(it) }
+            }
+        } catch (e: Exception) {
+            main.post { if (!isDestroyed) openFailed(pane, prevSha, if (e is InkUnreadable) e.message!! else "PDF lässt sich nicht öffnen: ${e.deutsch()}", e) }
+        }
+    }
+}
+
+/**
+ * Öffnen ging schief: vorheriges Dokument des Fensters wieder öffnen, sonst das zweite Fenster schließen,
+ * sonst (einziges Fenster, nichts offen) zurück zur Bibliothek.
+ */
+internal fun EditorActivity.openFailed(pane: Pane, prevSha: String?, msg: String, e: Exception?) {
+    pane.setLoading(false)
+    if (pane !in panes || pane.s != null) { toast(msg, long = true); return }
+    pane.onLoaded.clear()
+    // Notizen unlesbar: gleich hier eine frühere Fassung anbieten (die unlesbare Datei bleibt als Kopie erhalten)
+    val versions = (e as? InkUnreadable)?.let { store.versions(it.sha) }.orEmpty()
+    if (e is InkUnreadable && versions.isNotEmpty()) {
+        val fmt = java.text.SimpleDateFormat("d. MMM yyyy, HH:mm", java.util.Locale.GERMANY)
+        var restoring = false
+        ui.dialog("Notizen nicht lesbar", width = 400) { c, close ->
+            ui.hint(c, "$msg. Du kannst eine frühere Fassung laden – die unlesbare Datei wird vorher als Kopie aufgehoben.")
+            for ((ts, f) in versions) ui.listRow(c, R.drawable.ic_undo, fmt.format(java.util.Date(ts)), "${f.length() / 1024} KB") {
+                restoring = true; close()
+                pane.setLoading(true)
+                Thread({
+                    val ok = runCatching { store.saveInk(f.readText(), e.sha) }.isSuccess
+                    main.post {
+                        if (isDestroyed) return@post
+                        if (ok) { toast("Frühere Fassung geladen"); open(pane, sha = e.sha) }
+                        else openFailed(pane, prevSha, "Frühere Fassung nicht lesbar", null)
+                    }
+                }, "restore-version").start()
+            }
+            ui.divider(c)
+            ui.listRow(c, R.drawable.ic_close, "Nicht jetzt", null) { close() }
+        }.setOnDismissListener { if (!restoring && !isDestroyed) openFailed(pane, prevSha, msg, null) }
+        return
+    }
+    when {
+        prevSha != null && store.pdfFile(prevSha).exists() && panes.none { it.s?.sha == prevSha } -> {
+            toast(msg, long = true); open(pane, sha = prevSha)
+        }
+        panes.size > 1 -> { toast(msg, long = true); closeSplit(pane) }
+        else -> ui.dialog("PDF lässt sich nicht öffnen") { c, close ->
+            ui.hint(c, e?.let { it.message ?: it.javaClass.simpleName } ?: msg)
+            ui.button(c, "Zurück", primary = true) { close(); finish() }
+        }.setOnDismissListener { if (!isFinishing) finish() }
+    }
+}
+
+/**
+ * Größe + Änderungszeit einer Datei (null, wenn der Anbieter das nicht liefert oder nicht antwortet – offline hängt
+ * z. B. die Nextcloud-App bei der Abfrage, darum mit Zeitlimit).
+ */
+internal fun EditorActivity.fileStamp(u: Uri): String? = timedOrNull(4000) { fileStampNow(u) }
+
+private fun EditorActivity.fileStampNow(u: Uri): String? = runCatching {
+    contentResolver.query(u, arrayOf(android.provider.OpenableColumns.SIZE, android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+        null, null, null)?.use { c ->
+        if (!c.moveToFirst() || c.isNull(0) || c.isNull(1)) null else "${c.getLong(0)}:${c.getLong(1)}"
+    }
+}.getOrNull() ?: runCatching {
+    // Anbieter ohne Änderungszeit (z. B. „Öffnen mit“ aus einer anderen App): die Datei selbst fragen –
+    // sonst würde ein großes Skript bei jedem Öffnen neu kopiert und eingelesen
+    contentResolver.openFileDescriptor(u, "r")?.use { pfd ->
+        android.system.Os.fstat(pfd.fileDescriptor).let { if (it.st_size > 0) "${it.st_size}:${it.st_mtime * 1000}" else null }
+    }
+}.getOrNull()
+
+/** Gleiche Notizen (ohne den Zeitstempel)? */
+internal fun EditorActivity.sameNotes(a: String, b: String): Boolean {
+    // als Text vergleichen (beide von der App geschrieben); unterscheidet sich nur die Form, gilt es als verschieden –
+    // dann fragt die App eben, statt etwas zu übernehmen
+    val saved = Regex("\"saved\"\\s*:\\s*-?\\d+,?")
+    return a.replace(saved, "") == b.replace(saved, "")
+}
+
+/**
+ * War [imported] eine von der App gespeicherte PDF (Original überschrieben oder annotierte Kopie),
+ * liefert das saubere Original – sonst lägen die Notizen doppelt vor (fest im PDF + bearbeitbar).
+ */
+internal fun EditorActivity.originalOf(imported: String, ncPath: String?, guess: String? = null, ncAcc: String = "", onRead: (() -> Unit)? = null): String? {
+    // genau diese gespeicherte Fassung ist schon bekannt (nur der Zeitstempel der Datei ist neu, z. B. nach dem Abgleich
+    // durch die Nextcloud-App): nicht wieder mit PDFBox einlesen – bei großen Skripten viele Sekunden
+    if (guess != null && guess != imported && prefs.getString("exSha_$guess", null) == imported && store.pdfFile(guess).exists()) {
+        store.dropIfUnused(imported); return guess
+    }
+    if (!PdfExporter.maybeOurs(store.pdfFile(imported))) return null
+    onRead?.invoke()
+    // Herkunft, mitgereiste Notizen (und das Original, wenn es hier fehlt) aus der PDF
+    val emb = PdfExporter.readEmbedded(this, store.pdfFile(imported), cacheDir, imgDir) {
+        it != null && it != imported && !store.pdfFile(it).exists()
+    }
+    val src = emb.source?.takeIf { it != imported } ?: return null
+    if (!store.pdfFile(src).exists() && emb.original != null) runCatching { store.importFile(emb.original) }
+    emb.original?.delete()
+    if (!store.pdfFile(src).exists() && ncPath != null) {
+        val tmp = File(cacheDir, "src-$src.pdf")
+        if (Nextcloud.fetchSource(this, ncPath, src, tmp, ncAcc)) runCatching { store.importFile(tmp) }
+        tmp.delete()
+    }
+    if (!store.pdfFile(src).exists()) {
+        // von PDF Canvas gespeichert, aber inzwischen von einem anderen Programm komplett neu geschrieben, und das
+        // Original ist auf diesem Gerät nicht da: Notizen nicht bearbeitbar – sagen statt still als neue PDF öffnen
+        if (emb.notes != null) main.post { toast("Original dieser PDF fehlt (anderes Programm hat sie neu geschrieben) – Notizen hier nur als feste Anmerkungen", long = true) }
+        return null
+    }
+    // Seiten woanders eingefügt/gelöscht (z. B. Xodo)? Dann gilt dieser Stand nicht als übernommen – Speichern fragt
+    val expected = prefs.getInt("exPages_$src", -1)
+    val got = pdfPageCount(store.pdfFile(imported))
+    if (expected > 0 && got != null && got != expected) {
+        prefs.edit().putBoolean("foreignPages_$src", true).apply()
+        main.post { toast("In einem anderen Programm wurden Seiten eingefügt oder gelöscht – beim Speichern fragt die App", long = true) }
+    }
+    // Stempel zählt nur bei der eigenen gespeicherten Datei dieses Dokuments – nicht bei einer fremden Kopie (z. B. von Kommilitonen)
+    emb.notes?.let { adoptFileNotes(src, it, trusted = src == guess) }
+    emb.changes?.let { adoptAnnotChanges(src, it) }
+    store.dropIfUnused(imported)
+    prefs.edit().putString("exSha_$src", imported).apply()
+    return src
+}
+
+/** Notizen aus der Datei übernehmen, wenn hier keine oder ältere sind (eigene vorher sichern). */
+internal fun EditorActivity.adoptFileNotes(sha: String, json: String, trusted: Boolean = false) {
+    if (sha in openElsewhere) return
+    val local = store.inkJson(sha)
+    if (local != null && sameNotes(local, json)) return
+    val fileSaved = inkSavedIn(json)
+    if (local != null && (!trusted || fileSaved <= store.inkSavedAt(sha))) return
+    if (local != null) store.backupInk(sha)
+    // hier seit dem letzten Speichern in die Datei auch weitergeschrieben (z. B. offline)? Dann beides zusammenführen,
+    // sonst gingen diese Notizen verloren (lägen nur noch in der Sicherung)
+    val changedHere = local != null && store.inkSavedAt(sha) > prefs.getLong("exSaved_$sha", 0L)
+    val result = if (changedHere) NoteMerge.merge(NoteMerge.base(this, NoteMerge.fileKey(sha)), local!!, json,
+        maxOf(System.currentTimeMillis(), fileSaved + 1, store.inkSavedAt(sha) + 1)) else json
+    store.saveInk(result, sha)
+    NoteMerge.saveBase(this, NoteMerge.fileKey(sha), json)
+    if (changedHere) main.post { toast("Notizen aus der Datei mit deinen zusammengeführt", long = true) }
+}
+
+/** Was ein anderes Programm (Xodo & Co.) an den Anmerkungen der gespeicherten PDF geändert hat, in die Notizen eintragen (vorher sichern). */
+/**
+ * In der gespeicherten PDF hat ein anderes Programm Kommentare/Stempel hinzugefügt, die die App nicht als Notizen
+ * übernehmen kann. Dann diese Datei nicht mehr ungefragt überschreiben (siehe runExport).
+ */
+internal fun EditorActivity.noteForeignKept(sha: String, ch: AnnotSync.Changes) {
+    if (ch.kept <= 0) return
+    // gilt für genau diese Zieldatei – speichert man als Kopie woanders hin, ist nichts gesperrt
+    prefs.edit().putString("foreignKept_$sha", targetId(sha)).apply()
+    main.post { toast("In der PDF sind Kommentare/Stempel aus einem anderen Programm – die App überschreibt sie nicht ungefragt", long = true) }
+}
+
+internal fun EditorActivity.adoptAnnotChanges(sha: String, ch: AnnotSync.Changes) {
+    noteForeignKept(sha, ch)
+    if (sha in openElsewhere) return
+    runCatching {
+        val o = store.parseInk(store.inkJson(sha) ?: return)
+        val state = DocState.fromJson(o, o.optInt("pageCount"))
+        if (!AnnotSync.apply(state, ch)) return
+        store.backupInk(sha)
+        store.saveInk(state.toJsonText(maxOf(System.currentTimeMillis(), store.inkSavedAt(sha) + 1)), sha)
+    }
+}
+
+/**
+ * Notizen eines Nextcloud-Skripts nach dem Öffnen im Hintergrund abgleichen: dort neuer und hier nichts geändert →
+ * übernehmen (Dokument lädt kurz neu), beide geändert → fragen.
+ */
+internal fun EditorActivity.syncNotes(pane: Pane, s: Session) {
+    val sha = s.sha
+    val edits0 = s.edits
+    Thread({
+        synchronized(Nextcloud.ioLock) { runCatching {
+            val l = Nextcloud.link(this, sha) ?: return@runCatching
+            val remote = Nextcloud.pullInk(this, sha, imgDir) ?: return@runCatching
+            if (remote.etag != null && remote.etag == l.inkEtag) {
+                // Server unverändert, hier aber neuer (App beim letzten Mal beendet, bevor die Notizen oben waren): jetzt nachholen
+                if (store.inkSavedAt(sha) > l.syncedAt && !s.superseded) {
+                    runCatching { inkIo.submit(Runnable {}).get() }
+                    store.inkJson(sha)?.let { json -> runCatching { Nextcloud.pushInk(this, sha, json, imgDir) } }
+                }
+                return@runCatching
+            }
+            // erst nach einem laufenden Sichern vergleichen
+            inkIo.submit(Runnable {}).get()
+            val local = store.inkJson(sha)
+            if (local != null && sameNotes(local, remote.json)) { Nextcloud.markSynced(this, sha, remote.etag, remote.saved, json = remote.json); return@runCatching }
+            val untouched = local == null || store.inkSavedAt(sha) <= l.syncedAt
+            main.post {
+                if (isDestroyed || pane.s !== s || sha in clashPending) return@post
+                if (!untouched || s.edits != edits0 || s.inkDirty || textEdit != null) {
+                    // beide geändert: mit bekanntem gemeinsamen Stand still zusammenführen, sonst fragen
+                    if (textEdit == null && NoteMerge.hasBase(this, sha)) mergeRemote(s, auto = true)
+                    else showClash(sha, Nextcloud.Clash(remote.saved, pdfOnly = false))
+                    return@post
+                }
+                pane.view.inputLocked = true
+                pane.setLoading(true)
+                // ab jetzt nichts mehr aus dieser Sitzung schreiben (z. B. beim Verlassen der App während des Ladens)
+                s.superseded = true
+                Thread({
+                    val ok = runCatching {
+                        inkIo.submit(Runnable {
+                            if (local != null) store.backupInk(sha)
+                            store.saveInk(remote.json, sha)
+                        }).get()
+                        Nextcloud.markSynced(this, sha, remote.etag, remote.saved, json = remote.json)
+                    }.isSuccess
+                    main.post {
+                        if (!ok) s.superseded = false
+                        if (isDestroyed) return@post
+                        pane.setLoading(false)
+                        if (pane.s !== s) return@post
+                        pane.view.inputLocked = false
+                        if (!ok) return@post
+                        prefs.edit().putInt("page_$sha", pane.view.currentPage()).apply()
+                        reload(pane)
+                        toast("Neuere Notizen vom WebDAV-Server geladen")
+                    }
+                }, "nc-adopt").start()
+            }
+        } }
+    }, "nc-sync").start()
+}
+
+/** Dokument neu aus der App laden, ohne vorher zu speichern (nach „Fassung aus der Nextcloud“). */
+internal fun EditorActivity.reload(pane: Pane) {
+    val s = pane.s ?: return
+    textEdit?.cancel?.invoke()
+    pane.view.clearSelection()
+    detach(pane)
+    s.renderer.close(); s.index.close()
+    histories.remove(s.sha)
+    open(pane, sha = s.sha)
+}
+
+/** Fenster vom Dokument lösen: bis das nächste geladen ist, keine Eingaben (sonst gingen Striche ins geschlossene). */
+internal fun EditorActivity.detach(pane: Pane) {
+    pane.view.inputLocked = true
+    pane.view.textSource = null; pane.view.textPrefetch = null
+    pane.s = null
+}
+
+/** Dokument im Fenster schließen: Notizen sichern, PDF ggf. aktualisieren. */
+internal fun EditorActivity.closeSession(pane: Pane) {
+    val s = pane.s ?: return
+    if (pane === active) { closeSearchNav(); stopSpeaking() }
+    // offene Texteingabe gehört noch zu diesem Dokument
+    textEdit?.commit?.invoke()
+    saveInk(s)
+    prefs.edit().putInt("page_${s.sha}", pane.view.currentPage()).apply()
+    if (autoPdf && pdfDirty(s.sha) && hasTarget(s.sha) && s.sha !in clashPending) runExport(s, quiet = true, announce = true)
+    flushNotes(s)
+    pane.view.clearSelection()
+    // für den schnellen Wechsel zurück behalten – nicht bei sehr großen Notizen (Speicher)
+    parked = if (!s.superseded && ((histStamp[s.sha] ?: 0L) ushr 32) < Runtime.getRuntime().maxMemory() / 24) EditorActivity.Parked(s, s.doc) else null
+    if (popup?.isShowing == true) popup?.dismiss() // z. B. Navigation mit dem alten Index
+    detach(pane)
+    s.renderer.close()
+    s.index.close()
+}
+
+internal fun EditorActivity.openSplit() {
+    if (panes.size > 1) { toast("Splitscreen ist schon offen"); return }
+    val p = addPane()
+    activate(p)
+    chooseDocFor(p, cancelRemovesPane = true)
+}
+
+internal fun EditorActivity.closeSplit(which: Pane = active) {
+    if (panes.size < 2) return
+    closeSession(which)
+    val i = panesRow.indexOfChild(which.frame)
+    panesRow.removeView(which.frame)
+    // Trennlinie mit entfernen
+    if (panesRow.childCount > 1) panesRow.removeViewAt((i - 1).coerceAtLeast(0).coerceAtMost(panesRow.childCount - 1))
+    else if (panesRow.childCount == 1 && panes.none { it.frame === panesRow.getChildAt(0) }) panesRow.removeViewAt(0)
+    panes.remove(which)
+    if (pendingPane === which) pendingPane = null
+    active = panes[0]
+    orientPanes()
+    placeOverlays()
+    panes.forEach { it.showActive(false); updateLabel(it) }
+    updateUndo(); updateSaveBadge()
+}
+
+/** Tippen auf den Trenner: kleine Leiste ✕ ⇄ ✕ – das ✕ auf einer Seite schließt diese Seite. */
+internal fun EditorActivity.splitMenu(handle: View, rawX: Float, rawY: Float) {
+    if (panes.size < 2) return
+    popup?.dismiss()
+    val vertical = panesRow.orientation == LinearLayout.VERTICAL
+    val bar = LinearLayout(this).apply {
+        orientation = if (vertical) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        val p = (4 * ui.d).toInt(); setPadding(p, p, p, p)
+        background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(Ui.PANEL); cornerRadius = 22 * ui.d; setStroke((1 * ui.d).toInt(), Ui.LINE_STRONG)
+        }
+    }
+    var pw: PopupWindow? = null
+    fun btn(icon: Int, desc: String, f: () -> Unit) = bar.addView(android.widget.ImageView(this).apply {
+        setImageResource(icon); imageTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT)
+        contentDescription = desc
+        val p = (8 * ui.d).toInt(); setPadding(p, p, p, p)
+        background = getDrawable(R.drawable.bar_button)
+        setOnClickListener { pw?.dismiss(); f() }
+    }, LinearLayout.LayoutParams((36 * ui.d).toInt(), (36 * ui.d).toInt()))
+    // erst beim Tippen nachsehen: inzwischen kann ein Fenster schon zu sein
+    btn(R.drawable.ic_close, if (vertical) "Oben schließen" else "Links schließen") { if (panes.size > 1) closeSplit(panes[0]) }
+    btn(if (vertical) R.drawable.ic_swap_v else R.drawable.ic_swap, "Seiten tauschen") { swapPanes() }
+    btn(R.drawable.ic_close, if (vertical) "Unten schließen" else "Rechts schließen") { if (panes.size > 1) closeSplit(panes[1]) }
+    bar.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+    val r = IntArray(2); root.getLocationOnScreen(r)
+    // mittig auf der Tippstelle des Trenners, ganz im Bild
+    val x = (rawX - r[0] - bar.measuredWidth / 2f).toInt().coerceIn(0, maxOf(0, root.width - bar.measuredWidth))
+    val y = (rawY - r[1] - bar.measuredHeight / 2f).toInt().coerceIn(0, maxOf(0, root.height - bar.measuredHeight))
+    keepImmersive(bar)
+    pw = PopupWindow(bar, -2, -2, true).apply {
+        elevation = 8 * ui.d; isOutsideTouchable = true
+        setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+        showSoft(handle, Gravity.NO_GRAVITY, x + r[0], y + r[1])
+    }
+    popup = pw
+}
+
+/** Die beiden Fenster tauschen die Seiten (jedes behält seine Breite). */
+internal fun EditorActivity.swapPanes() {
+    if (panes.size < 2) return
+    val a = panes[0]; val b = panes[1]
+    val handle = (0 until panesRow.childCount).map { panesRow.getChildAt(it) }.firstOrNull { v -> panes.none { it.frame === v } } ?: return
+    textEdit?.commit?.invoke()
+    panes.forEach { it.view.clearSelection() }
+    panesRow.removeAllViews()
+    panes.reverse()
+    panesRow.addView(b.frame); panesRow.addView(handle); panesRow.addView(a.frame)
+    splitRatio = 1f - splitRatio
+    prefs.edit().putFloat("splitRatio", splitRatio).apply()
+    orientPanes()
+    placeOverlays()
+    panes.forEach { it.showActive(it === active); updateLabel(it); it.view.invalidate() }
+}
+
+/** Auswahl: offene Tabs/Bibliothek oder eine neue PDF – für ein Fenster. */
+internal fun EditorActivity.chooseDocFor(p: Pane, cancelRemovesPane: Boolean = false) {
+    val open = panes.mapNotNull { it.s?.sha }.toSet()
+    val choices = (tabs + store.recents().map { it.sha }).distinct().filter { it !in open && store.pdfFile(it).exists() }.take(30)
+    val labels = choices.map { nameOf(it).removeSuffix(".pdf") } + "Andere PDF wählen …"
+    var picked = false
+    val dlg = ui.dialog("Welches Dokument?") { card, close ->
+        labels.forEachIndexed { i, l ->
+            ui.listRow(card, if (i < choices.size) R.drawable.ic_file else R.drawable.ic_add, l) {
+                picked = true; close()
+                if (i < choices.size) open(p, sha = choices[i])
+                else { pendingPane = p; pendingRemoveOnCancel = cancelRemovesPane; startActivityForResult(openIntent(), REQ_OPEN) }
+            }
+        }
+    }
+    dlg.setOnDismissListener { if (!picked && cancelRemovesPane && p.s == null) closeSplit(p) }
+}
+
+internal fun EditorActivity.openIntent() = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf")
+
+@Suppress("UNUSED_PARAMETER")
+internal fun EditorActivity.updateLabel(p: Pane) {
+    // nur ein Menü-Knopf, auch im Splitscreen
+    val host = menuPane()
+    panes.forEach { if (it !== host) it.label.visibility = View.GONE }
+    val withDoc = panes.filter { it.s != null && it.view.pageCount > 0 }
+    if (withDoc.isEmpty()) return
+    // nur Auffälliges als Punkt am Knopf; „gespeichert“ und „Notizen gesichert, PDF folgt“ bleiben ruhig
+    host.label.badge = withDoc.firstNotNullOfOrNull { q -> saveStatus(q.s!!)?.second?.takeIf { it != Ui.POSITIVE && it != Ui.MUTED } } ?: 0
+    // mehrere Tabs offen: kleine Zahl am Knopf (sonst sieht man sie nur im Menü)
+    host.label.count = tabs.size
+    val a = if (hasActive && active in withDoc) active else withDoc[0]
+    host.label.contentDescription = "${a.s!!.name.removeSuffix(".pdf")}, Seite ${a.view.currentPage() + 1} von ${a.view.pageCount}"
+    host.label.visibility = View.VISIBLE
+}
+
+/** Speicherstand fürs Dokument (Wort + Punktfarbe) – null, solange es keine Notizen gibt. */
+internal fun EditorActivity.saveStatus(s: Session): Pair<String, Int>? = when {
+    s.sha in exporting -> "speichert …" to Ui.ACCENT
+    s.sha in clashPending -> "zwei Fassungen" to Ui.WARN
+    !s.doc.hasChanges() -> null
+    !hasTarget(s.sha) -> "nur in der App" to Ui.WARN
+    // Notizen liegen schon sicher in der App; die PDF wird beim Verlassen oder spätestens nach 10 min geschrieben
+    pdfDirty(s.sha) -> if (autoPdf) "Notizen gesichert, PDF folgt" to Ui.MUTED else "PDF nicht gespeichert" to Ui.WARN
+    else -> "gespeichert" to Ui.POSITIVE
+}
+
+/** Das Dokument ist schon im anderen Fenster offen: Laden abbrechen, bevor etwas geschrieben wird. */
+internal class AlreadyOpen(val sha: String, name: String) : Exception("„$name“ ist schon im anderen Fenster offen")
+
+/**
+ * Was ein anderes Programm (Firefox, Xodo am PC …) in der gespeicherten PDF geändert hat, in die offenen Notizen
+ * eintragen – wie beim Öffnen, aber ohne das Dokument neu zu laden: verschoben, umgefärbt, gelöscht, neu dazugekommen.
+ * Alles bleibt danach normale, bearbeitbare Notiz und lässt sich mit „Rückgängig“ zurücknehmen.
+ */
+internal enum class Merge { APPLIED, NOT_OURS, NEWER_NOTES }
+
+internal fun EditorActivity.applyExternal(s: Session, emb: PdfExporter.Embedded): Merge {
+    if (s.superseded || emb.source != s.sha || !sessions.contains(s)) return Merge.NOT_OURS
+    // in der Datei stehen Notizen, die neuer sind als unser letztes Speichern dorthin: ein anderes Gerät hat mit der App
+    // gespeichert. Nur die Anmerkungen zu übernehmen und dann zu speichern, würde dessen Notizen überschreiben.
+    val ours = prefs.getLong("exSaved_${s.sha}", 0L)
+    if (ours > 0 && emb.notes != null && inkSavedIn(emb.notes) > ours) return Merge.NEWER_NOTES
+    val ch = emb.changes ?: return Merge.APPLIED
+    noteForeignKept(s.sha, ch)
+    val pane = panes.firstOrNull { it.s === s } ?: return Merge.NOT_OURS
+    textEdit?.commit?.invoke()
+    val v = pane.view
+    v.endGesture(); v.clearSelection()
+    // für „Rückgängig“: Stand vorher merken
+    for (id in ch.pages.keys) v.history.touch(s.doc, id)
+    // auch ohne Änderung abschließen: sonst hinge der offene Vorher-Stand an der nächsten, fremden Rückgängig-Aktion
+    if (!AnnotSync.apply(s.doc, ch)) { v.history.commit(s.doc); return Merge.APPLIED }
+    v.changed(ch.pages.keys)
+    toast("Änderungen aus der PDF übernommen")
+    return Merge.APPLIED
+}
+
+
+/** Nach dem Öffnen im Hintergrund: hat sich die PDF auf dem Server geändert (nicht durch uns), die Änderungen übernehmen. */
+internal fun EditorActivity.syncPdf(pane: Pane, s: Session) {
+    val sha = s.sha
+    io.execute {
+        runCatching {
+            val l = Nextcloud.link(this, sha) ?: return@runCatching
+            val c = Nextcloud.config(this, l.acc) ?: return@runCatching
+            val target = l.target ?: return@runCatching
+            // nur wenn wir die Fassung dort kennen (sonst gibt es nichts, wogegen sich vergleichen ließe)
+            val known = l.pdfEtag ?: return@runCatching
+            val now = Nextcloud.stat(c, target) ?: return@runCatching
+            if (now == known) return@runCatching
+            val f = File(File(cacheDir, "nc").apply { mkdirs() }, "check-$sha.pdf")
+            try {
+                val etag = Nextcloud.download(c, target, f) ?: return@runCatching
+                val emb = PdfExporter.readEmbedded(this, f, cacheDir, imgDir) { false }
+                main.post {
+                    if (isDestroyed || pane.s !== s) return@post
+                    // übernommen (oder nichts zu übernehmen): diese Fassung gilt jetzt als bekannt – beim Speichern kein „zwei Fassungen“
+                    if (applyExternal(s, emb) == Merge.APPLIED) Nextcloud.link(this, sha)?.let { l2 -> l2.pdfEtag = etag; Nextcloud.setLink(this, sha, l2) }
+                }
+            } finally { f.delete() }
+        }
+    }
+}
+
+/**
+ * „Übernehmen und speichern“: die woanders geänderte PDF ([read] holt sie im Hintergrund, null = nicht lesbar) einlesen,
+ * ihre Änderungen eintragen, dann speichern. [accepted] läuft danach auf dem Hauptthread (z. B. Stand der Datei merken).
+ */
+internal fun EditorActivity.mergeThenSave(s: Session, read: (File) -> Boolean, accepted: () -> Unit, notOurs: (String) -> Unit) {
+    val pane = panes.firstOrNull { it.s === s } ?: return
+    pane.setLoading(true)
+    io.execute {
+        val f = File(cacheDir, "merge-${s.sha}.pdf")
+        val emb = runCatching { if (read(f)) PdfExporter.readEmbedded(this, f, cacheDir, imgDir) { false } else null }.getOrNull()
+        f.delete()
+        main.post {
+            if (isDestroyed) return@post
+            pane.setLoading(false)
+            if (emb == null) { toast("Die geänderte Datei ließ sich nicht lesen", long = true); return@post }
+            when (applyExternal(s, emb)) {
+                Merge.NOT_OURS -> { notOurs("Diese PDF stammt nicht aus der App – nichts zu übernehmen"); return@post }
+                Merge.NEWER_NOTES -> {
+                    // neuere Notizen eines anderen Geräts: zusammenführen, dann fremde Anmerkungen eintragen und speichern
+                    val notes = emb.notes!!
+                    mergeFileNotes(s, notes) { ns ->
+                        applyExternal(ns, emb)
+                        accepted()
+                        setPdfDirty(ns.sha, true)
+                        runExport(ns, quiet = false)
+                    }
+                    return@post
+                }
+                Merge.APPLIED -> Unit
+            }
+            accepted()
+            setPdfDirty(s.sha, true)
+            runExport(s, quiet = false)
+        }
+    }
+}
+
+/** [block] in eigenem Thread; null, wenn er fehlschlägt oder länger als [ms] braucht (Anbieter hängt, z. B. offline). */
+internal fun <T> timedOrNull(ms: Long, block: () -> T?): T? {
+    val f = java.util.concurrent.FutureTask(java.util.concurrent.Callable { block() })
+    Thread(f, "timed").apply { isDaemon = true }.start()
+    return try { f.get(ms, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: Exception) { f.cancel(true); null }
+}
+
+/**
+ * Datei in die App kopieren wie [Store.import], aber abbrechen, wenn [stallMs] lang nichts ankommt (Anbieter wartet aufs
+ * Netz). Wirft dann eine IOException – der Aufrufer kann auf die schon vorhandene Fassung zurückfallen.
+ */
+/** Der Anbieter liefert nichts mehr (wartet z. B. aufs Netz). */
+internal class Stalled : java.io.IOException("Datei kommt nicht an")
+
+internal fun EditorActivity.importWatched(uri: Uri, total: Long, stallMs: Long, onProgress: (Float) -> Unit): String {
+    val last = java.util.concurrent.atomic.AtomicLong(android.os.SystemClock.uptimeMillis())
+    val f = java.util.concurrent.FutureTask(java.util.concurrent.Callable {
+        store.import(uri, total) { last.set(android.os.SystemClock.uptimeMillis()); onProgress(it) }
+    })
+    Thread(f, "import").apply { isDaemon = true }.start()
+    while (true) {
+        try {
+            return f.get(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            if (android.os.SystemClock.uptimeMillis() - last.get() > stallMs) { f.cancel(true); throw Stalled() }
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw (e.cause as? Exception) ?: e
+        }
+    }
+}
+
+/** Seitenzahl einer PDF (schnell, ohne sie ganz einzulesen); null, wenn sie sich nicht öffnen lässt (z. B. geschützt). */
+internal fun pdfPageCount(f: File): Int? = runCatching {
+    android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+        android.graphics.pdf.PdfRenderer(fd).use { it.pageCount }
+    }
+}.getOrNull()

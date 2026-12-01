@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Farbiges Export-Symbol (wird nicht eingefärbt, siehe PopupUi.tiles) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="40dp" android:height="40dp" android:viewportWidth="40" android:viewportHeight="40">
+    <path android:fillColor="#FF378ADD" android:pathData="M9,5h15l7,7v14H9z"/>
+    <path android:fillColor="#FF185FA5" android:pathData="M6,27h28v6a2,2 0 0 1 -2,2h-24a2,2 0 0 1 -2,-2z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#FFD85A30" android:strokeWidth="2.5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M20,11v13M15,19l5,5 5,-5"/>
+</vector>

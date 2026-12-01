@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kennungen der Teile einer Seiten-Kachel im Seiten-Raster (PageManager) -->
+<resources>
+    <item name="pm_img" type="id"/>
+    <item name="pm_tint" type="id"/>
+    <item name="pm_bookmark" type="id"/>
+    <item name="pm_num" type="id"/>
+    <item name="pm_box" type="id"/>
+    <item name="pm_frame" type="id"/>
+</resources>

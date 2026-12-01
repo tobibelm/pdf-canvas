@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/header"
+        android:layout_width="match_parent"
+        android:layout_height="64dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/app_name"
+            android:textColor="#FFEDEDED"
+            android:textSize="18sp" />
+
+        <Button
+            android:id="@+id/btnCloud"
+            style="@style/LibButton"
+            android:drawableStart="@drawable/ic_cloud"
+            android:text="WebDAV" />
+
+        <Button
+            android:id="@+id/btnNew"
+            style="@style/LibButton"
+            android:drawableStart="@drawable/ic_add"
+            android:text="Neu" />
+
+        <Button
+            android:id="@+id/btnOpen"
+            style="@style/LibButton"
+            android:layout_marginEnd="0dp"
+            android:background="@drawable/btn_primary"
+            android:drawableStart="@drawable/ic_file"
+            android:drawableTint="#FF141415"
+            android:fontFamily="sans-serif-medium"
+            android:text="PDF öffnen"
+            android:textColor="#FF141415" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#14EDEDED" />
+
+    <LinearLayout
+        android:id="@+id/empty"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <ImageView
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/btn_secondary"
+            android:padding="12dp"
+            android:src="@drawable/ic_file"
+            android:tint="#FFA1A1A6" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:fontFamily="sans-serif-medium"
+            android:text="Noch keine PDFs"
+            android:textColor="#FFEDEDED"
+            android:textSize="18sp" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/emptyNew"
+                style="@style/LibButton"
+                android:text="Neue PDF" />
+
+            <Button
+                android:id="@+id/emptyOpen"
+                style="@style/LibButton"
+                android:layout_marginEnd="0dp"
+                android:background="@drawable/btn_primary"
+                android:fontFamily="sans-serif-medium"
+                android:text="PDF öffnen"
+                android:textColor="#FF141415" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <ListView
+        android:id="@+id/list"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:divider="@null"
+        android:dividerHeight="0dp"
+        android:listSelector="@android:color/transparent"
+        android:paddingBottom="24dp"
+        android:scrollbarStyle="outsideOverlay" />
+</LinearLayout>

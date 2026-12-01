@@ -1,0 +1,603 @@
+package de.belm.pdfcanvas
+
+import android.content.Intent
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import de.belm.pdfcanvas.EditorActivity.Companion.CATALOG
+import de.belm.pdfcanvas.EditorActivity.Companion.CATALOG_GROUPS
+import de.belm.pdfcanvas.EditorActivity.Companion.REQ_IMAGE
+import de.belm.pdfcanvas.EditorActivity.DragTag
+import de.belm.pdfcanvas.EditorActivity.Slot
+import de.belm.pdfcanvas.EditorActivity.ToolState
+import org.json.JSONArray
+
+// EditorActivity: Werkzeugleiste, Werkzeugwahl, Finger-Tipp-Befehle und der Leisten-Editor.
+
+internal fun EditorActivity.defaultSlots(): List<String> =
+    (0 until cfg.pens.size.coerceAtMost(3)).map { "pen:$it" } + listOf("marker:0", "hilite:0", "underline:0", "shape", "text", "table", "note", "eraser", "lasso", "snip", "tape", "ruler", "calc", "graph", "insert")
+
+internal fun EditorActivity.loadSlots(): List<String> = runCatching {
+    JSONArray(prefs.getString("barItems", null) ?: return@runCatching null).let { a -> (0 until a.length()).map { a.getString(it) } }
+}.getOrNull()?.map { k ->
+    when (k) {
+        "hilite" -> "hilite:0"
+        "underline" -> "underline:0"
+        "setsquare" -> "ruler" // Lineal und Geodreieck sind jetzt ein Knopf
+        "circuit" -> "shape"   // Schaltzeichen stecken jetzt in „Formen“
+        else -> k
+    }
+}?.distinct()?.filter { k ->
+    when {
+        k.startsWith("pen:") -> k.substringAfter(':').toIntOrNull()?.let { it in cfg.pens.indices } == true
+        k.startsWith("marker:") -> k.substringAfter(':').toIntOrNull()?.let { it in cfg.markers.indices } == true
+        k.startsWith("hilite:") -> k.substringAfter(':').toIntOrNull()?.let { it in cfg.hilites.indices } == true
+        k.startsWith("underline:") -> k.substringAfter(':').toIntOrNull()?.let { it in cfg.underlines.indices } == true
+        else -> k in CATALOG.map { it.first }
+    }
+}?.filter { it != "undo" && it != "redo" && it != "learn" }?.let { list ->
+    // einmalig: Lineal und Rechner in eine vorhandene Leiste aufnehmen (vor dem „+“)
+    if (prefs.getBoolean("barMig4", false)) list else {
+        val add = listOf("ruler", "calc").filter { it !in list }
+        val out = if (add.isEmpty()) list else list.indexOf("insert").let { i -> if (i >= 0) list.take(i) + add + list.drop(i) else list + add }
+        prefs.edit().putBoolean("barMig4", true).putString("barItems", JSONArray(out).toString()).apply()
+        out
+    }
+}?.let { list ->
+    // einmalig: Graph-Werkzeug hinter den Rechner
+    if (prefs.getBoolean("barMig6", false) || "graph" in list) list else {
+        val at = list.indexOf("calc")
+        val out = if (at >= 0) list.take(at + 1) + "graph" + list.drop(at + 1) else list + "graph"
+        prefs.edit().putBoolean("barMig6", true).putString("barItems", JSONArray(out).toString()).apply()
+        out
+    }
+}?.let { list ->
+    // einmalig: Notiz hinter Tabelle bzw. Text aufnehmen
+    if (prefs.getBoolean("barMig7", false) || "note" in list) list else {
+        val at = list.indexOf("table").takeIf { it >= 0 } ?: list.indexOf("text")
+        val out = if (at >= 0) list.take(at + 1) + "note" + list.drop(at + 1) else list + "note"
+        prefs.edit().putBoolean("barMig7", true).putString("barItems", JSONArray(out).toString()).apply()
+        out
+    }
+}?.let { list ->
+    // einmalig: Abdeckband hinter Auswahl/Ausschnitt aufnehmen
+    if (prefs.getBoolean("barMig5", false) || "tape" in list) list else {
+        val at = list.indexOfLast { it == "snip" || it == "lasso" }
+        val out = if (at >= 0) list.take(at + 1) + "tape" + list.drop(at + 1) else list + "tape"
+        prefs.edit().putBoolean("barMig5", true).putString("barItems", JSONArray(out).toString()).apply()
+        out
+    }
+} ?: defaultSlots() // Rückgängig/Wiederholen sind fest in der Leiste
+
+/** Knöpfe der Leiste: bei „ein Knopf“ fallen alle Stifte/Marker/Markierungen an der Stelle des ersten zusammen. */
+internal fun EditorActivity.barKeys(): List<String> = loadSlots().let { keys ->
+    if (!penGroup) keys else keys.map {
+        when {
+            it.startsWith("pen:") -> "pen"
+            it.startsWith("marker:") -> "marker"
+            it.startsWith("hilite:") -> "hilite"
+            it.startsWith("underline:") -> "underline"
+            else -> it
+        }
+    }.distinct()
+}
+
+internal fun EditorActivity.saveSlots(keys: List<String>) = prefs.edit().putString("barItems", JSONArray(keys).toString()).apply()
+
+internal fun EditorActivity.slotIcon(key: String) = when {
+    key.startsWith("pen") -> R.drawable.ic_pen
+    key.startsWith("marker") -> R.drawable.ic_marker
+    key.startsWith("hilite") -> R.drawable.ic_hilite
+    key.startsWith("underline") -> R.drawable.ic_underline
+    else -> CATALOG.firstOrNull { it.first == key }?.second ?: R.drawable.ic_add
+}
+
+internal fun EditorActivity.slotLabel(key: String) = when {
+    key.startsWith("pen:") -> key.substringAfter(':').toIntOrNull()?.let { "Stift ${it + 1}" } ?: "Stift (neu)"
+    key.startsWith("marker:") -> key.substringAfter(':').toIntOrNull()?.let { "Textmarker ${it + 1}" } ?: "Textmarker (neu)"
+    key.startsWith("hilite:") -> key.substringAfter(':').toIntOrNull()?.let { "Text markieren ${it + 1}" } ?: "Text markieren (neu)"
+    key.startsWith("underline:") -> key.substringAfter(':').toIntOrNull()?.let { "Unterstreichen ${it + 1}" } ?: "Unterstreichen (neu)"
+    key == "pen" -> "Stift"
+    key == "marker" -> "Textmarker"
+    key == "hilite" -> "Text markieren"
+    key == "underline" -> "Unterstreichen"
+    else -> CATALOG.firstOrNull { it.first == key }?.third ?: key
+}
+
+internal fun EditorActivity.buildToolbar() {
+    bar = FloatingToolbar(root) { dk ->
+        prefs.edit().putString("dock", dk.name).apply(); placeOverlays()
+        if (slots.isNotEmpty()) updateToolUi()
+    }
+    fillBar()
+    bar.onCollapsedChanged = { prefs.edit().putBoolean("barCollapsed", it).apply() }
+    val dock = runCatching { Dock.valueOf(prefs.getString("dock", "RIGHT")!!) }.getOrDefault(Dock.RIGHT)
+    bar.setDock(dock)
+    if (prefs.getBoolean("barCollapsed", false)) bar.setCollapsed(true)
+}
+
+/** Knöpfe nach der gespeicherten Liste neu einsetzen. */
+internal fun EditorActivity.fillBar() {
+    bar.clearItems(); slots.clear()
+    bar.grip()
+    for (key in barKeys()) {
+        val b = ToolButton(this, slotIcon(key), slotLabel(key))
+        b.setOnClickListener { slotTapped(key, b) }
+        b.setOnLongClickListener { slotLongPressed(key, b) }
+        bar.add(b); slots.add(Slot(key, b))
+    }
+    // keine eigene Trennlinie davor: passt die Leiste nicht ganz, rutscht dieser Knopf aus dem Bild und es stünden
+    // zwei Linien direkt untereinander (die vor Rückgängig/Wiederholen trennt ohnehin)
+    bar.add(ToolButton(this, R.drawable.ic_tune, "Leiste bearbeiten").apply { setOnClickListener { showBarEditor() } })
+    // Rückgängig und Wiederholen: fest am Ende, auch wenn die Leiste scrollt oder eingeklappt ist
+    undoBtn = ToolButton(this, R.drawable.ic_undo, "Rückgängig").apply { pinned = true; setOnClickListener { textEdit?.commit?.invoke(); active.view.undo() }; bar.add(this) }
+    redoBtn = ToolButton(this, R.drawable.ic_redo, "Wiederholen").apply { pinned = true; setOnClickListener { textEdit?.commit?.invoke(); active.view.redo() }; bar.add(this) }
+}
+
+internal fun EditorActivity.slotButton(key: String) = slots.firstOrNull { it.key == key }?.btn
+
+/** Anker für Panels: der passende Knopf, sonst irgendeiner der Leiste. */
+internal fun EditorActivity.anchorFor(vararg keys: String): View = keys.firstNotNullOfOrNull { slotButton(it) } ?: slots.firstOrNull()?.btn ?: root
+
+internal fun EditorActivity.deselectTool() {
+    if (currentTool == Tool.NONE) return
+    currentTool = Tool.NONE
+    cfg.hiliting = false
+    panes.forEach { it.view.tool = Tool.NONE }
+    updateToolUi()
+    if (!prefs.getBoolean("deselectHint", false)) {
+        prefs.edit().putBoolean("deselectHint", true).apply()
+        toast("Kein Werkzeug aktiv – Werkzeug gedrückt halten ändert den Stil", long = true)
+    }
+}
+
+private fun EditorActivity.slotLongPressed(key: String, b: ToolButton): Boolean {
+    if (key == "ruler") { showRulerChooser(b); return true }
+    val idx = key.substringAfter(':', "").toIntOrNull()
+    val t = when {
+        key.startsWith("pen") -> { if (idx != null) cfg.activePen = idx; Tool.PEN }
+        key.startsWith("marker") -> { if (idx != null) cfg.activeMarker = idx; Tool.MARKER }
+        key.startsWith("hilite") -> { if (idx != null) cfg.activeHilite = idx; Tool.HILITE }
+        key.startsWith("underline") -> { if (idx != null) cfg.activeUnderline = idx; Tool.UNDERLINE }
+        key == "shape" || key == "circuit" -> {
+            val circuit = if (currentTool == Tool.SHAPE) shapeCircuit else prefs.getBoolean("shapeGroupCircuit", false)
+            shapeCircuit = circuit
+            val last = runCatching { Shape.valueOf(prefs.getString(if (circuit) "shapeCircuit" else "shapeBasic", "")!!) }.getOrNull()
+            cfg.shapeKind = last?.takeIf { it.circuit == circuit } ?: Shape.entries.first { it.circuit == circuit }
+            Tool.SHAPE
+        }
+        key == "text" -> { tableTool = false; noteTool = false; Tool.TEXT }
+        key == "eraser" -> Tool.ERASER
+        key == "tape" -> Tool.TAPE
+        key == "lasso" -> { snip = false; Tool.LASSO }
+        key == "snip" -> { snip = true; Tool.LASSO }
+        else -> return false
+    }
+    pick(t, -1, b, openPanel = false)
+    showToolPanel(t, b)
+    return true
+}
+
+internal fun EditorActivity.slotTapped(key: String, b: ToolButton) {
+    val idx = key.substringAfter(':', "").toIntOrNull()
+    when {
+        key.startsWith("pen:") && idx != null -> {
+            if (currentTool == Tool.PEN && cfg.activePen == idx) deselectTool()
+            else { cfg.activePen = idx; pick(Tool.PEN, -1, b, openPanel = false) }
+        }
+        key.startsWith("marker:") && idx != null -> {
+            if (currentTool == Tool.MARKER && cfg.activeMarker == idx) deselectTool()
+            else { cfg.activeMarker = idx; pick(Tool.MARKER, -1, b, openPanel = false) }
+        }
+        key.startsWith("hilite:") && idx != null -> {
+            if (currentTool == Tool.HILITE && cfg.activeHilite == idx) deselectTool()
+            else { cfg.activeHilite = idx; pick(Tool.HILITE, -1, b, openPanel = false) }
+        }
+        key.startsWith("underline:") && idx != null -> {
+            if (currentTool == Tool.UNDERLINE && cfg.activeUnderline == idx) deselectTool()
+            else { cfg.activeUnderline = idx; pick(Tool.UNDERLINE, -1, b, openPanel = false) }
+        }
+        key == "pen" -> if (currentTool == Tool.PEN) deselectTool() else pick(Tool.PEN, -1, b, openPanel = false)
+        key == "marker" -> if (currentTool == Tool.MARKER) deselectTool() else pick(Tool.MARKER, -1, b, openPanel = false)
+        key == "hilite" -> if (currentTool == Tool.HILITE) deselectTool() else pick(Tool.HILITE, -1, b, openPanel = false)
+        key == "underline" -> if (currentTool == Tool.UNDERLINE) deselectTool() else pick(Tool.UNDERLINE, -1, b, openPanel = false)
+        key == "shape" || key == "circuit" -> {
+            val circuit = if (currentTool == Tool.SHAPE) shapeCircuit else prefs.getBoolean("shapeGroupCircuit", false)
+            if (currentTool == Tool.SHAPE && shapeCircuit == circuit) { deselectTool(); return }
+            shapeCircuit = circuit
+            val last = runCatching { Shape.valueOf(prefs.getString(if (circuit) "shapeCircuit" else "shapeBasic", "")!!) }.getOrNull()
+            cfg.shapeKind = last?.takeIf { it.circuit == circuit } ?: Shape.entries.first { it.circuit == circuit }
+            pick(Tool.SHAPE, -1, b, openPanel = false)
+        }
+        key == "text" -> if (currentTool == Tool.TEXT && !tableTool && !noteTool) deselectTool() else { tableTool = false; noteTool = false; pick(Tool.TEXT, -1, b, openPanel = false) }
+        // Tabelle: Text-Werkzeug, das beim Antippen eine Tabelle anlegt
+        key == "table" -> if (currentTool == Tool.TEXT && tableTool) deselectTool() else { tableTool = true; noteTool = false; pick(Tool.TEXT, -1, b, openPanel = false) }
+        key == "note" -> if (currentTool == Tool.TEXT && noteTool) deselectTool() else { noteTool = true; tableTool = false; pick(Tool.TEXT, -1, b, openPanel = false) }
+        key == "eraser" -> if (currentTool == Tool.ERASER) deselectTool() else pick(Tool.ERASER, -1, b, openPanel = false)
+        key == "tape" -> if (currentTool == Tool.TAPE) deselectTool() else pick(Tool.TAPE, -1, b, openPanel = false)
+        key == "lasso" -> if (currentTool == Tool.LASSO && !snip) deselectTool() else { snip = false; pick(Tool.LASSO, -1, b, openPanel = false) }
+        key == "snip" -> if (currentTool == Tool.LASSO && snip) deselectTool() else { snip = true; pick(Tool.LASSO, -1, b, openPanel = false) }
+        key == "insert" -> if (popup?.isShowing == true) popup?.dismiss() else showInsertMenu(b)
+        // Lineal/Geodreieck: antippen schaltet das zuletzt gewählte ein bzw. aus, Gedrückthalten wählt Lineal oder Geodreieck
+        key == "ruler" -> { toggleRuler(active.view.ruler.kind.takeIf { it != Ruler.Kind.NONE } ?: chosenRulerKind()); updateToolUi() }
+        key == "image" -> { pendingPane = active; startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), REQ_IMAGE) }
+        key == "camera" -> takePhoto()
+        key == "calc" -> showCalc(b)
+        key == "graph" -> if (graphWin != null) hideGraph() else showGraph()
+        key == "page" -> newPageDialog()
+        key == "margin" -> showMarginPanel(active.view.currentPage(), b)
+    }
+}
+
+/** Werkzeug wählen (nochmaliges Antippen wählt in [slotTapped] ab; Stil über Gedrückthalten oder den Stil-Knopf). */
+internal fun EditorActivity.pick(t: Tool, pen: Int, btn: View, openPanel: Boolean = false) {
+    val same = currentTool == t
+    currentTool = t
+    cfg.hiliting = t == Tool.HILITE
+    if (t == Tool.MARKER || t == Tool.HILITE) { hiliteMode = t == Tool.HILITE; prefs.edit().putBoolean("hiliteMode", hiliteMode).apply() }
+    panes.forEach { it.view.tool = t }
+    if (pen >= 0) cfg.activePen = pen
+    updateToolUi()
+    if (same && openPanel) showToolPanel(t, btn)
+}
+
+internal fun EditorActivity.toolState() = ToolState(currentTool, currentTool == Tool.LASSO && snip,
+    when (currentTool) {
+        Tool.PEN -> cfg.activePen; Tool.MARKER -> cfg.activeMarker
+        Tool.HILITE -> cfg.activeHilite; Tool.UNDERLINE -> cfg.activeUnderline
+        else -> 0
+    },
+    if (currentTool == Tool.SHAPE) cfg.shapeKind else null)
+
+internal fun EditorActivity.applyTool(st: ToolState) {
+    when (st.tool) {
+        Tool.PEN -> cfg.activePen = st.idx.coerceIn(0, cfg.pens.size - 1)
+        Tool.MARKER -> cfg.activeMarker = st.idx.coerceIn(0, cfg.markers.size - 1)
+        Tool.HILITE -> cfg.activeHilite = st.idx.coerceIn(0, cfg.hilites.size - 1)
+        Tool.UNDERLINE -> cfg.activeUnderline = st.idx.coerceIn(0, cfg.underlines.size - 1)
+        Tool.SHAPE -> st.shape?.let { shapeCircuit = it.circuit; cfg.shapeKind = it }
+        Tool.LASSO -> snip = st.snip
+        else -> {}
+    }
+    pick(st.tool, -1, root, openPanel = false)
+}
+
+// ---- Tippen mit zwei / drei Fingern: Befehl frei wählbar ----
+/** Befehl für das Tippen mit [fingers] (3 oder 4) Fingern; eigene Schlüssel, damit die alte 2/3-Finger-Belegung nicht mitwandert. */
+internal fun EditorActivity.tapCmd(fingers: Int) = prefs.getString("fingerTap$fingers", if (fingers == 3) "undo" else "redo")!!
+
+internal fun EditorActivity.runTap(cmd: String) {
+    when (cmd) {
+        "undo" -> { textEdit?.commit?.invoke(); active.view.undo() }
+        "redo" -> { textEdit?.commit?.invoke(); active.view.redo() }
+        "eraser" -> if (currentTool == Tool.ERASER) applyTool(toolPrev ?: ToolState(Tool.PEN, false, cfg.activePen, null))
+            else pick(Tool.ERASER, -1, root, openPanel = false)
+        "last" -> toolPrev?.let { applyTool(it) }
+        // nur die aktive PDF umschalten (wird für diese Datei gemerkt)
+        "nightAll" -> applyNightState(!nightActiveNow())
+        "night" -> active.s?.let { s -> setDocPaper(s.sha, if (active.view.night) "light" else "dark") }
+        "fit" -> active.view.fitWidth()
+    }
+}
+
+internal fun EditorActivity.keepScreen(on: Boolean) {
+    if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+}
+
+internal fun EditorActivity.pageOff(sha: String) = pageOffs.getOrPut(sha) { prefs.getInt("pageOff_$sha", 1) }
+
+internal fun EditorActivity.setPageOff(sha: String, o: Int) {
+    pageOffs[sha] = o
+    prefs.edit().apply { if (o > 1) putInt("pageOff_$sha", o) else remove("pageOff_$sha") }.apply()
+}
+
+/** Die zuletzt gewählte Form der Gruppe (Formen oder Schaltzeichen) – sie steht im Werkzeug-Symbol. */
+internal fun EditorActivity.shapeIconKind(circuit: Boolean): Shape =
+    if (cfg.shapeKind.circuit == circuit) cfg.shapeKind
+    else runCatching { Shape.valueOf(prefs.getString(if (circuit) "shapeCircuit" else "shapeBasic", "")!!) }.getOrNull()
+        ?.takeIf { it.circuit == circuit } ?: Shape.entries.first { it.circuit == circuit }
+
+internal fun EditorActivity.updateToolUi() {
+    val t = currentTool
+    if (t != Tool.NONE && chromeHidden) hideChrome(false)
+    // „Letztes Werkzeug“: nur ein anderes Werkzeug zählt, nicht eine andere Form oder ein anderer Stift desselben
+    if (t != Tool.NONE) toolState().let { if (it != toolNow) { if (it.tool != toolNow?.tool || it.snip != toolNow?.snip) toolPrev = toolNow; toolNow = it } }
+    val ruler = active.view.ruler.kind
+    for (sl in slots) {
+        val b = sl.btn
+        val idx = sl.key.substringAfter(':', "").toIntOrNull()
+        b.flyout = false
+        when {
+            sl.key.startsWith("pen:") && idx != null && idx in cfg.pens.indices -> {
+                val st = cfg.pens[idx]
+                b.isSelected = t == Tool.PEN && cfg.activePen == idx
+                b.accent = st.color; b.accentDp = 1.8f + st.widthMm * 2.2f; b.flyout = b.isSelected
+                b.tipLabel = penTip(sl.key, st.color, st.widthMm)
+            }
+            sl.key.startsWith("marker:") && idx != null && idx in cfg.markers.indices -> {
+                val st = cfg.markers[idx]
+                b.isSelected = t == Tool.MARKER && cfg.activeMarker == idx
+                b.accent = lightInk(st.color); b.accentDp = 3f + st.widthMm * 0.6f; b.markerLook = true; b.flyout = b.isSelected
+                b.tipLabel = penTip(sl.key, st.color, st.widthMm)
+            }
+            sl.key.startsWith("hilite:") && idx != null && idx in cfg.hilites.indices -> {
+                val st = cfg.hilites[idx]
+                b.isSelected = t == Tool.HILITE && cfg.activeHilite == idx
+                b.iconColor = lightInk(st.color); b.flyout = b.isSelected
+                b.tipLabel = penTip(sl.key, st.color, null)
+            }
+            sl.key.startsWith("underline:") && idx != null && idx in cfg.underlines.indices -> {
+                val st = cfg.underlines[idx]
+                b.isSelected = t == Tool.UNDERLINE && cfg.activeUnderline == idx
+                b.iconColor = st.color; b.wavy = st.wavy; b.flyout = b.isSelected
+            }
+            sl.key == "pen" -> { b.isSelected = t == Tool.PEN; b.accent = cfg.pen.color; b.accentDp = 1.8f + cfg.pen.widthMm * 2.2f; b.flyout = b.isSelected }
+            sl.key == "marker" -> {
+                b.isSelected = t == Tool.MARKER; b.accent = lightInk(cfg.freeMarker.color); b.accentDp = 3f + cfg.freeMarker.widthMm * 0.6f; b.markerLook = true; b.flyout = b.isSelected
+            }
+            // Stift/Marker: Farbe als Strich darunter; die übrigen Werkzeuge: Symbol selbst in ihrer Farbe
+            sl.key == "hilite" -> { b.isSelected = t == Tool.HILITE; b.iconColor = lightInk(cfg.hilite.color); b.flyout = b.isSelected }
+            sl.key == "underline" -> { b.isSelected = t == Tool.UNDERLINE; b.iconColor = cfg.underline.color; b.flyout = b.isSelected }
+            sl.key == "shape" -> { b.glyphKind = shapeIconKind(shapeCircuit); b.glyphFill = if (shapeIconKind(shapeCircuit).closed) cfg.shapeFill else 0; b.glyphDash = cfg.shapeDash; b.isSelected = t == Tool.SHAPE; b.iconColor = cfg.shape.color; b.flyout = b.isSelected }
+            sl.key == "text" -> { b.isSelected = t == Tool.TEXT && !tableTool && !noteTool; b.iconColor = cfg.text.color; b.flyout = b.isSelected }
+            sl.key == "table" -> b.isSelected = t == Tool.TEXT && tableTool
+            sl.key == "note" -> b.isSelected = t == Tool.TEXT && noteTool
+            sl.key == "eraser" -> { b.isSelected = t == Tool.ERASER; b.flyout = b.isSelected }
+            sl.key == "tape" -> { b.isSelected = t == Tool.TAPE; b.iconColor = cfg.tape.color; b.flyout = b.isSelected }
+            sl.key == "lasso" -> { b.isSelected = t == Tool.LASSO && !snip; b.flyout = b.isSelected }
+            sl.key == "snip" -> { b.isSelected = t == Tool.LASSO && snip; b.flyout = b.isSelected }
+            // Rechner offen: Knopf leuchtet wie ein aktives Werkzeug (antippen schließt ihn wieder)
+            sl.key == "calc" -> b.isSelected = calcWin != null
+            sl.key == "graph" -> b.isSelected = graphWin != null
+            sl.key == "ruler" -> {
+                b.isSelected = ruler != Ruler.Kind.NONE
+                b.setIcon(if ((if (ruler != Ruler.Kind.NONE) ruler else chosenRulerKind()) == Ruler.Kind.SET_SQUARE) R.drawable.ic_setsquare else R.drawable.ic_ruler)
+            }
+        }
+    }
+    bar.refreshCollapsed()
+    cfg.save()
+    val v = active.view
+    prefs.edit().putString("tool", t.key).putBoolean("fingerDraws", v.fingerDraws)
+        .putBoolean("lowLatency2", v.lowLatency).putBoolean("predict2", v.predict)
+        .putBoolean("autoPdf", autoPdf).putBoolean("gridInPdf2", gridInPdf).apply()
+}
+
+internal fun EditorActivity.updateUndo() {
+    undoBtn?.isEnabled = active.view.history.canUndo
+    redoBtn?.isEnabled = active.view.history.canRedo
+}
+
+internal fun EditorActivity.showBarEditor() {
+    popup?.dismiss()
+    val work = ArrayList(loadSlots())
+    val d = ui.d
+    fun px(v: Float) = (v * d).toInt()
+    val cols = if (root.width < px(380f)) 3 else if (root.width < px(520f)) 4 else 5
+    lateinit var barGrid: LinearLayout
+    lateinit var render: () -> Unit
+
+    fun tile(key: String, inBar: Boolean, index: Int): View {
+        val cell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(px(4f), px(8f), px(4f), px(8f))
+            background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 10 * d; setStroke(px(1f), Ui.LINE) }
+            foreground = getDrawable(R.drawable.bar_button)
+        }
+        val icon = ToolButton(this, slotIcon(key), slotLabel(key)).apply {
+            // nur Bild: kein Tooltip/Klick, sonst schluckt das Symbol Tippen und Ziehen der Kachel
+            isClickable = false; isFocusable = false; isLongClickable = false; tooltipText = null; background = null
+            val idx = key.substringAfter(':', "").toIntOrNull()
+            when {
+                key.startsWith("pen:") && idx != null && idx in cfg.pens.indices -> { accent = cfg.pens[idx].color; accentDp = 2.5f }
+                key.startsWith("marker:") && idx != null && idx in cfg.markers.indices -> { accent = lightInk(cfg.markers[idx].color); accentDp = 4f; markerLook = true }
+                key.startsWith("hilite:") && idx != null && idx in cfg.hilites.indices -> { accent = lightInk(cfg.hilites[idx].color); accentDp = 4.5f; markerLook = true }
+                key.startsWith("underline:") && idx != null && idx in cfg.underlines.indices -> { accent = cfg.underlines[idx].color; accentDp = 2.5f; wavy = cfg.underlines[idx].wavy }
+            }
+        }
+        cell.addView(icon, LinearLayout.LayoutParams(px(44f), px(44f)))
+        cell.addView(TextView(this).apply {
+            text = when {
+                inBar && key == "pen:new" -> "Stift (neu)"
+                inBar && key == "marker:new" -> "Textmarker (neu)"
+                inBar && key == "hilite:new" -> "Text markieren (neu)"
+                inBar && key == "underline:new" -> "Unterstr. (neu)"
+                else -> slotLabel(key)
+            }
+            textSize = 12f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER; maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        if (inBar) {
+            cell.setOnClickListener { work.removeAt(index); render() }
+            cell.contentDescription = "${slotLabel(key)} – antippen entfernt, halten und ziehen sortiert"
+        } else {
+            cell.setOnClickListener {
+                val k = when (key) {
+                    "pen" -> "pen:new"; "marker" -> "marker:new"
+                    "hilite" -> "hilite:new"; "underline" -> "underline:new"
+                    else -> key
+                }
+                val isNew = k in listOf("pen:new", "marker:new", "hilite:new", "underline:new")
+                if (!isNew && k in work) toast("Ist schon in der Leiste")
+                else if (k == "pen:new" && work.count { it.startsWith("pen") } >= ToolConfig.MAX_PENS) toast("Höchstens ${ToolConfig.MAX_PENS} Stifte")
+                else if (k == "marker:new" && work.count { it.startsWith("marker") } >= ToolConfig.MAX_PENS) toast("Höchstens ${ToolConfig.MAX_PENS} Textmarker")
+                else if (k == "hilite:new" && work.count { it.startsWith("hilite") } >= ToolConfig.MAX_PENS) toast("Höchstens ${ToolConfig.MAX_PENS} Markierungen")
+                else if (k == "underline:new" && work.count { it.startsWith("underline") } >= ToolConfig.MAX_PENS) toast("Höchstens ${ToolConfig.MAX_PENS} Unterstreichungen")
+                else { work.add(k); render() }
+            }
+        }
+        cell.setOnLongClickListener { v ->
+            v.startDragAndDrop(android.content.ClipData.newPlainText("tool", key), View.DragShadowBuilder(v), DragTag(inBar, index, key), 0)
+            if (inBar) v.alpha = 0.3f
+            true
+        }
+        return cell
+    }
+
+    fun grid(parent: LinearLayout, keys: List<String>, inBar: Boolean) {
+        parent.removeAllViews()
+        var row: LinearLayout? = null
+        keys.forEachIndexed { i, k ->
+            if (i % cols == 0) { row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; parent.addView(row) }
+            row!!.addView(tile(k, inBar, i), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(px(4f), px(4f), px(4f), px(4f))
+            })
+        }
+        row?.let { r -> while (r.childCount < cols) r.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(px(4f), 0, px(4f), 0) }) }
+    }
+
+    /** Einfügeposition aus der Drop-Stelle im Leisten-Raster. */
+    fun dropIndex(x: Float, y: Float): Int {
+        var i = 0
+        for (r in 0 until barGrid.childCount) {
+            val row = barGrid.getChildAt(r) as LinearLayout
+            val tiles = (0 until row.childCount).map { row.getChildAt(it) }.filter { it.javaClass != View::class.java }
+            if (y > row.bottom) { i += tiles.size; continue }
+            for (v in tiles) { if (x < row.left + v.left + v.width / 2f) return i; i++ }
+            return i
+        }
+        return work.size
+    }
+
+    ui.dialog("Leiste bearbeiten", width = 560) { card, close ->
+        ui.hint(card, "Antippen entfernt · halten und ziehen sortiert")
+        // „Ein Knopf“ für Stifte: hier stehen sie trotzdem einzeln (Reihenfolge im Ausklapp-Menü des Knopfs)
+        if (penGroup) ui.hint(card, "Stifte, Textmarker, Markieren und Unterstreichen erscheinen in der Leiste je als ein Knopf (Einstellungen → Leiste → Stifte). Hier legst du fest, welche es gibt und in welcher Reihenfolge.")
+        barGrid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(4f), px(4f), px(4f), px(4f))
+            minimumHeight = px(96f)
+            background = GradientDrawable().apply {
+                cornerRadius = 12 * d; setColor(0)
+                setStroke(px(1f), Ui.LINE_STRONG, 6 * d, 4 * d)
+            }
+            setOnDragListener { v, e ->
+                val tag = e.localState as? DragTag ?: return@setOnDragListener false
+                when (e.action) {
+                    android.view.DragEvent.ACTION_DRAG_ENTERED -> { v.alpha = 0.85f; true }
+                    android.view.DragEvent.ACTION_DRAG_EXITED -> { v.alpha = 1f; true }
+                    android.view.DragEvent.ACTION_DROP -> {
+                        v.alpha = 1f
+                        var at = dropIndex(e.x, e.y).coerceIn(0, work.size)
+                        if (tag.fromBar) {
+                            val k = work.removeAt(tag.index)
+                            if (tag.index < at) at--
+                            work.add(at.coerceIn(0, work.size), k)
+                        } else {
+                            val k = when (tag.key) {
+                                "pen" -> "pen:new"; "marker" -> "marker:new"
+                                "hilite" -> "hilite:new"; "underline" -> "underline:new"
+                                else -> tag.key
+                            }
+                            val isNew = k in listOf("pen:new", "marker:new", "hilite:new", "underline:new")
+                            if (k == "pen:new" && work.count { it.startsWith("pen") } >= ToolConfig.MAX_PENS) { toast("Höchstens ${ToolConfig.MAX_PENS} Stifte"); render(); return@setOnDragListener true }
+                            if (k == "marker:new" && work.count { it.startsWith("marker") } >= ToolConfig.MAX_PENS) { toast("Höchstens ${ToolConfig.MAX_PENS} Textmarker"); render(); return@setOnDragListener true }
+                            if (k == "hilite:new" && work.count { it.startsWith("hilite") } >= ToolConfig.MAX_PENS) { toast("Höchstens ${ToolConfig.MAX_PENS} Markierungen"); render(); return@setOnDragListener true }
+                            if (k == "underline:new" && work.count { it.startsWith("underline") } >= ToolConfig.MAX_PENS) { toast("Höchstens ${ToolConfig.MAX_PENS} Unterstreichungen"); render(); return@setOnDragListener true }
+                            if (k in work && !isNew) { work.remove(k); if (at > work.size) at = work.size }
+                            work.add(at.coerceIn(0, work.size), k)
+                        }
+                        render(); true
+                    }
+                    android.view.DragEvent.ACTION_DRAG_ENDED -> { render(); true }
+                    else -> true
+                }
+            }
+        }
+        card.addView(barGrid)
+        val catalog = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            // aus der Leiste hierher ziehen = entfernen
+            setOnDragListener { _, e ->
+                val tag = e.localState as? DragTag ?: return@setOnDragListener false
+                if (e.action == android.view.DragEvent.ACTION_DROP && tag.fromBar) { work.removeAt(tag.index); render() }
+                true
+            }
+        }
+        card.addView(catalog)
+        render = {
+            grid(barGrid, work, true)
+            catalog.removeAllViews()
+            for ((title, keys) in CATALOG_GROUPS) {
+                ui.label(catalog, title)
+                val g = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                catalog.addView(g)
+                grid(g, keys, false)
+            }
+        }
+        render()
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        card.addView(row, LinearLayout.LayoutParams(-1, -2))
+        val half = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val half2 = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        row.addView(half, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(8f) })
+        row.addView(half2, LinearLayout.LayoutParams(0, -2, 1f))
+        ui.button(half, "Zurücksetzen") { work.clear(); work.addAll(defaultSlots()); render() }
+        ui.button(half2, "Fertig", primary = true) { close(); applySlots(work) }
+    }
+}
+
+/** Neue Liste übernehmen: Presets in Leisten-Reihenfolge neu nummerieren, neue anlegen, entfernte löschen. */
+internal fun EditorActivity.applySlots(work: List<String>) {
+    val pens = ArrayList<ToolStyle>(); val markers = ArrayList<ToolStyle>()
+    val hilites = ArrayList<ToolStyle>(); val underlines = ArrayList<ToolStyle>()
+    val keys = work.map { k ->
+        when {
+            k == "pen:new" -> {
+                val used = (pens + cfg.pens).map { it.color }.toSet()
+                val c = ToolConfig.PEN_COLORS.firstOrNull { it !in used } ?: cfg.pen.color
+                pens.add(ToolStyle(c, cfg.pen.widthMm, cfg.pen.pressure, cfg.pen.strength, 1f)); "pen:${pens.size - 1}"
+            }
+            k.startsWith("pen:") -> { pens.add(cfg.pens[k.substringAfter(':').toInt()]); "pen:${pens.size - 1}" }
+            k == "marker:new" -> {
+                val used = (markers + cfg.markers).map { it.color }.toSet()
+                val c = ToolConfig.MARKER_COLORS.firstOrNull { it !in used } ?: cfg.freeMarker.color
+                markers.add(ToolStyle(c, cfg.freeMarker.widthMm)); "marker:${markers.size - 1}"
+            }
+            k.startsWith("marker:") -> { markers.add(cfg.markers[k.substringAfter(':').toInt()]); "marker:${markers.size - 1}" }
+            k == "hilite:new" -> {
+                val used = (hilites + cfg.hilites).map { it.color }.toSet()
+                val c = ToolConfig.MARKER_COLORS.firstOrNull { it !in used } ?: cfg.hilite.color
+                hilites.add(ToolStyle(c, 5f)); "hilite:${hilites.size - 1}"
+            }
+            k.startsWith("hilite:") -> { hilites.add(cfg.hilites[k.substringAfter(':').toInt()]); "hilite:${hilites.size - 1}" }
+            k == "underline:new" -> {
+                val used = (underlines + cfg.underlines).map { it.color }.toSet()
+                val c = ToolConfig.PEN_COLORS.firstOrNull { it !in used } ?: cfg.underline.color
+                underlines.add(ToolStyle(c, 1f)); "underline:${underlines.size - 1}"
+            }
+            k.startsWith("underline:") -> { underlines.add(cfg.underlines[k.substringAfter(':').toInt()]); "underline:${underlines.size - 1}" }
+            else -> k
+        }
+    }
+    val curPen = cfg.pen; val curMarker = cfg.freeMarker
+    val curHilite = cfg.hilite; val curUnderline = cfg.underline
+    // mindestens ein Stil bleibt (für Tastenkürzel, Stift-Taste usw.), auch wenn er nicht in der Leiste ist
+    if (pens.isEmpty()) pens.add(curPen)
+    if (markers.isEmpty()) markers.add(curMarker)
+    if (hilites.isEmpty()) hilites.add(curHilite)
+    if (underlines.isEmpty()) underlines.add(curUnderline)
+    cfg.pens.clear(); cfg.pens.addAll(pens)
+    cfg.markers.clear(); cfg.markers.addAll(markers)
+    cfg.hilites.clear(); cfg.hilites.addAll(hilites)
+    cfg.underlines.clear(); cfg.underlines.addAll(underlines)
+    cfg.activePen = pens.indexOf(curPen).takeIf { it >= 0 } ?: 0
+    cfg.activeMarker = markers.indexOf(curMarker).takeIf { it >= 0 } ?: 0
+    cfg.activeHilite = hilites.indexOf(curHilite).takeIf { it >= 0 } ?: 0
+    cfg.activeUnderline = underlines.indexOf(curUnderline).takeIf { it >= 0 } ?: 0
+    cfg.save()
+    saveSlots(keys)
+    fillBar()
+    bar.build()
+    updateToolUi(); updateUndo()
+}
+
+/** Textmarker/Markieren auf der Leiste: in E-Ink Schwarz-Weiß hellgrau wie auf der Seite. */
+private fun lightInk(c: Int) = if (Ui.eink) Ui.einkInk(c or 0xFF000000.toInt(), light = true) else c
+
+/** Schild beim Hovern: „Stift 2 · Rot · 0,5 mm“ – auf E-Ink sieht man die Farbe sonst nicht. */
+private fun EditorActivity.penTip(key: String, color: Int, mm: Float?) =
+    listOfNotNull(slotLabel(key), Ui.colorName(color), mm?.let { String.format(java.util.Locale.GERMANY, "%.1f mm", it) }).joinToString(" · ")
