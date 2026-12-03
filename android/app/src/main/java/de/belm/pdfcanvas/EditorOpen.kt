@@ -627,7 +627,7 @@ internal fun EditorActivity.saveStatus(s: Session): Pair<String, Int>? = when {
     s.sha in exporting -> "speichert …" to Ui.ACCENT
     s.sha in clashPending -> "zwei Fassungen" to Ui.WARN
     !s.doc.hasChanges() -> null
-    !hasTarget(s.sha) -> "nur in der App" to Ui.WARN
+    !hasTarget(s.sha) -> if (s.doc.canvas) "Leinwand · in der App" to Ui.MUTED else "nur in der App" to Ui.WARN
     // Notizen liegen schon sicher in der App; die PDF wird beim Verlassen oder spätestens nach 10 min geschrieben
     pdfDirty(s.sha) -> if (autoPdf) "Notizen gesichert, PDF folgt" to Ui.MUTED else "PDF nicht gespeichert" to Ui.WARN
     else -> "gespeichert" to Ui.POSITIVE

@@ -4,6 +4,7 @@ import android.util.SizeF
 import de.belm.pdfcanvas.DocumentView.Companion.GAP_PT
 import de.belm.pdfcanvas.DocumentView.Companion.MM90
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 // DocumentView: Seiten und Ränder bearbeiten (einfügen, löschen, verschieben, drehen, Papier).
@@ -166,8 +167,44 @@ fun DocumentView.setNotebookPaper(own: Paper, all: Boolean) {
     layoutChangedKeep()
 }
 
+/** Leinwand wächst in Schritten von mindestens so viel (pt) … */
+internal const val CANVAS_GROW_PT = 300 * MM
+/** … bis höchstens so weit je Richtung (≈ 7 m; PDF-Seiten dürfen nicht beliebig groß werden). */
+internal const val CANVAS_MAX_PT = 20000f
+
+/**
+ * Unendliche Leinwand: kommt die Ansicht einem Rand näher als eine Bildschirmbreite/-höhe, wächst er in diese Richtung
+ * (ohne Rückgängig-Schritt; die Ansicht bleibt stehen). Gespeichert wird mit den Notizen.
+ */
+internal fun DocumentView.growCanvas() {
+    val d = doc ?: return
+    if (!d.canvas || sizes.isEmpty() || width == 0 || !initialized) return
+    val pg = d.page(pid(0))
+    val e = ext(0)
+    val vl = -tx / scale - lefts[0]; val vr = (width - tx) / scale - lefts[0]
+    val vt = -ty / scale - tops[0]; val vb = (height - ty) / scale - tops[0]
+    val rx = vr - vl; val ry = vb - vt
+    val gx = max(2 * rx, CANVAS_GROW_PT); val gy = max(2 * ry, CANVAS_GROW_PT)
+    var grown = false
+    if (vl - rx < e.left && pg.marginL < CANVAS_MAX_PT) { pg.marginL = min(pg.marginL + gx, CANVAS_MAX_PT); grown = true }
+    if (vr + rx > e.right && pg.marginPt < CANVAS_MAX_PT) { pg.marginPt = min(pg.marginPt + gx, CANVAS_MAX_PT); grown = true }
+    if (vt - ry < e.top && pg.marginT < CANVAS_MAX_PT) { pg.marginT = min(pg.marginT + gy, CANVAS_MAX_PT); grown = true }
+    if (vb + ry > e.bottom && pg.marginB < CANVAS_MAX_PT) { pg.marginB = min(pg.marginB + gy, CANVAS_MAX_PT); grown = true }
+    canvasMax[0] = max(canvasMax[0], pg.marginL); canvasMax[1] = max(canvasMax[1], pg.marginT)
+    canvasMax[2] = max(canvasMax[2], pg.marginPt); canvasMax[3] = max(canvasMax[3], pg.marginB)
+    if (!grown) return
+    // neuer Rand oben schiebt die Seite nach unten: Ansicht mitnehmen (links macht relayout() das selbst)
+    val top0 = tops[0]
+    relayout()
+    ty -= (tops[0] - top0) * scale
+    pictures.remove(pid(0))
+    listener?.onInkChanged()
+    invalidate()
+}
+
 /** Heft oder eingefügte letzte Seite: dahinter geht es mit einer weiteren Seite desselben Papiers weiter. */
 internal fun DocumentView.canAppend(): Boolean {
+    if (doc?.canvas == true) return false
     val last = refs.lastOrNull() ?: return false
     return doc?.paper != null || last.blank || listener?.endless() == true
 }

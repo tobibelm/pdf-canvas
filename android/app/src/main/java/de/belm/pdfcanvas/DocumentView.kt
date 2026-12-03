@@ -268,7 +268,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     internal val tiles = HashMap<Int, PageRenderer.Tile>()
     internal var tileGen = 0
     internal val mainHandler = Handler(Looper.getMainLooper())
-    internal val settle = Runnable { requestTiles(); invalidate() }
+    internal val settle = Runnable { growCanvas(); requestTiles(); invalidate() }
 
     // ---- Eingabe ----
     internal enum class Mode { NONE, DRAW, ERASE, SHAPE, LASSO, MOVE_SEL, RESIZE_SEL, END_SEL, CROP_SEL, TEXT_TAP, HILITE }
@@ -523,6 +523,12 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
             tx = (if (pw + 2 * GAP_PT * scale <= width) (width - pw) / 2 else GAP_PT * scale) - (lefts[startPage] - mL(startPage)) * scale
         }
         ty = if (contentH * scale <= height) (height - contentH * scale) / 2 else -(starts[startPage] - GAP_PT) * scale
+        if (doc?.canvas == true) {
+            // Leinwand (schon weit gewachsen): nicht alles winzig, sondern die Ausgangsseite bildschirmbreit in die Mitte
+            scale = fitScale()
+            tx = width / 2f - (lefts[0] + sizes[0].width / 2) * scale
+            ty = height / 2f - (tops[0] + sizes[0].height / 2) * scale
+        }
         initialized = true
         clamp()
         lastReportedPage = -1
@@ -664,6 +670,23 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         pf(srcs) { src, b -> if (gen == docGen) { charCache[src] = b; charLoading.remove(src); if (tsPage >= 0) tsRecompute() } }
     }
 
+    /** Sichtbarer Teil von Seite [i] (samt Rand) in Seiten-Koordinaten. */
+    fun visiblePageRect(i: Int): RectF? {
+        if (i !in sizes.indices || width == 0) return null
+        return RectF(-tx / scale - lefts[i], -ty / scale - tops[i], (width - tx) / scale - lefts[i], (height - ty) / scale - tops[i])
+    }
+
+    /** Um die Bildmitte zoomen (wie ein Pinch-Schritt). */
+    fun zoomBy(f: Float) {
+        if (!initialized) return
+        val cx = width / 2f; val cy = height / 2f
+        val wx = (cx - tx) / scale; val wy = (cy - ty) / scale
+        scale = (scale * f).coerceIn(minScale, maxScale)
+        tx = cx - wx * scale; ty = cy - wy * scale
+        zoomT = android.os.SystemClock.uptimeMillis()
+        scheduleSettle(); invalidate()
+    }
+
     /** Aktuelle Seite wieder ganz in die Breite einpassen (wie beim Öffnen). */
     fun fitWidth() {
         if (!initialized || sizes.isEmpty()) return
@@ -799,6 +822,11 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         e.pages.forEach { pictures.remove(it) }
         if (e.layout != null) layoutChangedKeep()
         else if (e.marginChanged) {
+            // Leinwand: Rückgängig nimmt Striche zurück, aber nie den schon gewachsenen Platz (sonst springt die Ansicht)
+            if (doc?.canvas == true) doc?.peek(pid(0))?.let { pg ->
+                pg.marginL = max(pg.marginL, canvasMax[0]); pg.marginT = max(pg.marginT, canvasMax[1])
+                pg.marginPt = max(pg.marginPt, canvasMax[2]); pg.marginB = max(pg.marginB, canvasMax[3])
+            }
             val (ap, off) = anchorAt(height / 2f)
             relayout(); restoreAnchor(ap, off, height / 2f)
         }
@@ -825,6 +853,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
 
     internal data class PatternKey(val paper: Paper, val l: Float, val t: Float, val r: Float, val b: Float, val scale: Float, val night: Boolean)
     internal val patternNodes = HashMap<PatternKey, android.graphics.RenderNode>()
+    /** Leinwand: größte Ränder bisher (links, oben, rechts, unten) – wachsen nur. */
+    internal val canvasMax = FloatArray(4)
 
     /** Ziel für das nächste eingefügte Bild (View-Koordinaten, „Bild hier“), sonst mittig. */
     var imageAt: android.graphics.PointF? = null
@@ -907,13 +937,21 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
             val e = ext(i, extRect)
 
             val sh = 2f / scale
-            canvas.drawRect(e.left + sh, e.top + sh, e.right + sh, e.bottom + sh, shadowPaint)
+            val endless = d.canvas
+            if (!endless) canvas.drawRect(e.left + sh, e.top + sh, e.right + sh, e.bottom + sh, shadowPaint)
             // Ränder: Papierfarbe + Muster des Rand-Papiers
+            if (endless) {
+                // Leinwand: Seite und Rand als ein Papier in einem Stück – sonst Nähte an der Seitenkante
+                paperPaint.color = if (night) 0xFF1E1F22.toInt() else ref.paper.bgColor
+                canvas.drawRect(e, paperPaint)
+                drawPatternCached(canvas, ref.paper, e)
+            } else {
             if (e.left < 0f || e.top < 0f || e.right > ow || e.bottom > h) drawMargins(canvas, i, e, ow, h, cached = true)
             paperPaint.color = if (night) 0xFF1E1F22.toInt() else if (ref.blank) ref.paper.bgColor else Color.WHITE
             canvas.drawRect(0f, 0f, ow, h, paperPaint)
+            }
 
-            if (ref.blank) {
+            if (endless) Unit else if (ref.blank) {
                 tmpRect.set(0f, 0f, ow, h)
                 ref.paper.template?.let { t -> templateLoader?.invoke(t)?.let { b -> canvas.drawBitmap(b, null, tmpRect, bmpPaint) } }
                 drawPatternCached(canvas, ref.paper, tmpRect)
@@ -938,7 +976,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
             }
 
             // Trennlinie zum Original (nur Bildschirm)
-            if (e.left < 0f || e.top < 0f || e.right > ow || e.bottom > h) canvas.drawRect(0f, 0f, ow, h, sepPaint)
+            if (!endless && (e.left < 0f || e.top < 0f || e.right > ow || e.bottom > h)) canvas.drawRect(0f, 0f, ow, h, sepPaint)
 
             canvas.clipRect(e)
             d.peek(ref.id)?.let { pg ->

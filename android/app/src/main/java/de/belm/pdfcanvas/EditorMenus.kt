@@ -365,7 +365,7 @@ internal fun EditorActivity.showDocMenu() {
         Triple(R.drawable.ic_pages, "Seiten") { showNav(2) },
         Triple(R.drawable.ic_bookmark, "Lesezeichen") { showNav(3) },
     ))
-    ui.button(card, "Als PDF speichern", primary = true) { popup?.dismiss(); saveClicked(false) }
+    ui.button(card, if (s.doc.canvas) "Leinwand exportieren …" else "Als PDF speichern", primary = true) { popup?.dismiss(); saveClicked(false) }
     ui.divider(card)
     ui.listRow(card, R.drawable.ic_speaker, if (speaking()) "Vorlesen stoppen" else "Seite vorlesen", "Seite ${v.currentPage() + 1}") {
         popup?.dismiss()
@@ -439,6 +439,7 @@ internal fun EditorActivity.showDocMenu() {
 internal fun EditorActivity.showExportMenu() {
     val s = active.s ?: return
     popup?.dismiss()
+    if (s.doc.canvas) { canvasExportDialog(); return }
     val card = ui.card(420)
     ui.header(card, "Exportieren", sub = s.name.removeSuffix(".pdf"))
     fun go(f: () -> Unit): () -> Unit = { popup?.dismiss(); f() }

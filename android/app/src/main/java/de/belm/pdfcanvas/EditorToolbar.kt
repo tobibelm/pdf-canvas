@@ -115,6 +115,8 @@ internal fun EditorActivity.buildToolbar() {
     fillBar()
     // eingeklappt ist die Leiste kurz: Menü-Knopf und Seitenzahl können wieder an ihren Platz
     bar.onCollapsedChanged = { prefs.edit().putBoolean("barCollapsed", it).apply(); window.decorView.post { clearOfBar() } }
+    bar.along = prefs.getFloat("barAlong", -1f)
+    bar.onPlaced = { prefs.edit().putFloat("barAlong", it).apply(); window.decorView.post { clearOfBar(); placeOverlays() } }
     val dock = runCatching { Dock.valueOf(prefs.getString("dock", "RIGHT")!!) }.getOrDefault(Dock.RIGHT)
     bar.setDock(dock)
     if (prefs.getBoolean("barCollapsed", false)) bar.setCollapsed(true)

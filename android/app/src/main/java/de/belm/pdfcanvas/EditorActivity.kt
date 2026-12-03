@@ -469,6 +469,13 @@ class EditorActivity : Activity() {
         Ui.load(this)
         setContentView(R.layout.activity_editor)
         fitSystemBars()
+        // nur Debug-App: Zoomen per adb (der Emulator kann kein Zwei-Finger-Zoomen einspeisen)
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            dbgZoom = object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: android.content.Context, i: Intent) { active.view.zoomBy(i.getFloatExtra("f", 1.25f)) }
+            }
+            registerReceiver(dbgZoom, android.content.IntentFilter("de.belm.pdfcanvas.DBG_ZOOM"))
+        }
         // jedes Eingabefeld im Editor (Graph, Rechner, Umrechner …) bekommt die Tastatur – die Sperre gilt nur fürs Schreiben auf der Seite
         window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { old, now ->
             // nur nach Antippen: rutscht der Fokus von selbst weiter (Textfeld geschlossen), keine Tastatur aufmachen
@@ -710,6 +717,7 @@ class EditorActivity : Activity() {
 
     internal fun nameOf(sha: String) = store.recent(sha)?.name ?: "Dokument.pdf"
 
+    private var dbgZoom: android.content.BroadcastReceiver? = null
     internal var pendingPane: Pane? = null
     internal var pendingRemoveOnCancel = false
 
@@ -1208,6 +1216,7 @@ class EditorActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        dbgZoom?.let { unregisterReceiver(it) }
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             (backCb as? android.window.OnBackInvokedCallback)?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
         }
