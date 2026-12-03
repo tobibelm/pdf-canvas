@@ -113,7 +113,8 @@ internal fun EditorActivity.buildToolbar() {
         if (slots.isNotEmpty()) updateToolUi()
     }
     fillBar()
-    bar.onCollapsedChanged = { prefs.edit().putBoolean("barCollapsed", it).apply() }
+    // eingeklappt ist die Leiste kurz: Menü-Knopf und Seitenzahl können wieder an ihren Platz
+    bar.onCollapsedChanged = { prefs.edit().putBoolean("barCollapsed", it).apply(); window.decorView.post { clearOfBar() } }
     val dock = runCatching { Dock.valueOf(prefs.getString("dock", "RIGHT")!!) }.getOrDefault(Dock.RIGHT)
     bar.setDock(dock)
     if (prefs.getBoolean("barCollapsed", false)) bar.setCollapsed(true)
@@ -269,12 +270,25 @@ internal fun EditorActivity.applyTool(st: ToolState) {
 /** Befehl für das Tippen mit [fingers] (3 oder 4) Fingern; eigene Schlüssel, damit die alte 2/3-Finger-Belegung nicht mitwandert. */
 internal fun EditorActivity.tapCmd(fingers: Int) = prefs.getString("fingerTap$fingers", if (fingers == 3) "undo" else "redo")!!
 
+/** Finger-Tippen auf ein Werkzeug: ist es schon aktiv ([on]), zurück zum vorigen (sonst Stift), sonst wählen. */
+private fun EditorActivity.tapToggle(on: Boolean, select: () -> Unit) {
+    if (on) applyTool(toolPrev ?: ToolState(Tool.PEN, false, cfg.activePen, null)) else select()
+}
+
 internal fun EditorActivity.runTap(cmd: String) {
     when (cmd) {
         "undo" -> { textEdit?.commit?.invoke(); active.view.undo() }
         "redo" -> { textEdit?.commit?.invoke(); active.view.redo() }
-        "eraser" -> if (currentTool == Tool.ERASER) applyTool(toolPrev ?: ToolState(Tool.PEN, false, cfg.activePen, null))
-            else pick(Tool.ERASER, -1, root, openPanel = false)
+        "eraser" -> tapToggle(currentTool == Tool.ERASER) { pick(Tool.ERASER, -1, root, openPanel = false) }
+        // wie der Radierer: einmal tippen = Werkzeug, nochmal = zurück zum vorigen
+        "marker" -> tapToggle(currentTool == Tool.MARKER) { pick(Tool.MARKER, -1, root, openPanel = false) }
+        "hilite" -> tapToggle(currentTool == Tool.HILITE) { pick(Tool.HILITE, -1, root, openPanel = false) }
+        "underline" -> tapToggle(currentTool == Tool.UNDERLINE) { pick(Tool.UNDERLINE, -1, root, openPanel = false) }
+        "lasso" -> tapToggle(currentTool == Tool.LASSO && !snip) { snip = false; pick(Tool.LASSO, -1, root, openPanel = false) }
+        "snip" -> tapToggle(currentTool == Tool.LASSO && snip) { snip = true; pick(Tool.LASSO, -1, root, openPanel = false) }
+        "text" -> tapToggle(currentTool == Tool.TEXT && !tableTool && !noteTool) { tableTool = false; noteTool = false; pick(Tool.TEXT, -1, root, openPanel = false) }
+        "shape" -> tapToggle(currentTool == Tool.SHAPE) { pick(Tool.SHAPE, -1, root, openPanel = false) }
+        "tape" -> tapToggle(currentTool == Tool.TAPE) { pick(Tool.TAPE, -1, root, openPanel = false) }
         "last" -> toolPrev?.let { applyTool(it) }
         // nur die aktive PDF umschalten (wird für diese Datei gemerkt)
         "nightAll" -> applyNightState(!nightActiveNow())

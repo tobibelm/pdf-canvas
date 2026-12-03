@@ -121,6 +121,11 @@ R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über 
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
 
+### Neu in 0.36.1
+- Werkzeugleiste: eingeklappt verschoben und dann wieder aufgeklappt, lief sie über den Bildschirmrand (Griff und Knöpfe weg) – passt jetzt in jeder Lage. Eingeklappt rückt der Menü-Knopf wieder an seinen Platz.
+- Tippen mit 3 oder 4 Fingern: jetzt auch Textmarker, Text markieren, Unterstreichen, Auswahl, Ausschnitt, Text, Formen und Abdeckband – wie beim Radierer: nochmal tippen wechselt zurück zum vorigen Werkzeug.
+- E-Ink Schwarz-Weiß: keine bunten Farben mehr – Farben stehen als Wort da („Farbe: Gelb“), die Farbwahl ist eine Liste mit Namen, Stifte in der Leiste und die Vorschau in unterscheidbaren Grautönen. Gewählt wird weiter die echte Farbe (Export, andere Geräte).
+
 ### Neu in 0.36.0
 - Notiz als eigenes Werkzeug in der Leiste (neben Tabelle): antippen, auf die Seite tippen, schreiben.
 - Werkzeugleiste zeigt die Einstellung gleich im Symbol: Unterstreichen wellig (Wellenlinie), Formen gestrichelt (auch im Formen-Raster).

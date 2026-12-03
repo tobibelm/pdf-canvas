@@ -801,6 +801,8 @@ internal fun EditorActivity.takePhoto() {
 internal fun EditorActivity.showSettings(start: Int = settingsPage) {
     val v = active.view
     val taps = listOf("none" to "Nichts", "undo" to "Rückgängig", "redo" to "Wiederholen", "eraser" to "Radierer",
+        "marker" to "Textmarker", "hilite" to "Text markieren", "underline" to "Unterstreichen", "lasso" to "Auswahl",
+        "snip" to "Ausschnitt", "text" to "Text", "shape" to "Formen", "tape" to "Abdeckband",
         "last" to "Letztes Werkzeug", "night" to "Seite hell/dunkel (diese PDF)", "nightAll" to "Design hell/dunkel (alle)", "fit" to "Seite einpassen")
     fun tapChoice(card: LinearLayout, fingers: Int) {
         ui.choice(card, taps.map { it.second }, taps.indexOfFirst { it.first == tapCmd(fingers) }.coerceAtLeast(0)) { i ->

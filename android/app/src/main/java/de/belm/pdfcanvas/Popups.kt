@@ -87,6 +87,19 @@ object Ui {
      * Farb-E-Ink: Farbe bleibt, wird aber satter und höchstens mittelhell. Alpha bleibt.
      * [light]: Textmarker/Markieren – in Schwarz-Weiß immer hellgrau, sonst wäre der Text darunter nicht zu lesen.
      */
+    /** E-Ink Schwarz-Weiß: keine Farben zeigen, nur Grau und den Farbnamen. */
+    val mono get() = eink && !einkColor
+    /**
+     * Symbolfarbe in E-Ink Schwarz-Weiß: Grau nach Helligkeit der echten Farbe (0–190), damit auch Gelb
+     * sichtbar bleibt – so unterscheiden sich z. B. schwarzer, blauer und roter Stift in der Leiste.
+     */
+    fun iconGray(c: Int): Int {
+        // Wurzel spreizt die dunklen Töne (Schwarz/Blau/Rot liegen sonst fast gleich), höchstens 190 (Gelb bleibt sichtbar)
+        val y = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255.0
+        val l = (kotlin.math.sqrt(y) * 190).toInt().coerceIn(0, 190)
+        return (c and 0xFF000000.toInt()) or (l shl 16) or (l shl 8) or l
+    }
+
     fun einkInk(c: Int, light: Boolean = false): Int {
         if (einkColor) {
             val hsv = FloatArray(3); android.graphics.Color.colorToHSV(c or 0xFF000000.toInt(), hsv)
@@ -318,7 +331,7 @@ class PopupUi(private val ctx: Context) {
                 val on = (c and 0xFFFFFF) == (sel and 0xFFFFFF)
                 v.background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(onPaper(c))
+                    setColor(onPaper(if (Ui.mono) Ui.iconGray(c) else c))
                     if (on) setStroke(px(2f), Ui.TEXT) else setStroke(px(1f), if (Color.luminance(c or 0xFF000000.toInt()) < 0.08f) 0x80EDEDED.toInt() else Ui.LINE_STRONG)
                 }
                 v.scaleX = if (on) 1.08f else 1f; v.scaleY = v.scaleX
@@ -339,6 +352,7 @@ class PopupUi(private val ctx: Context) {
                 layoutParams = LinearLayout.LayoutParams(s, s).apply { setMargins(0, px(4f), px(12f), px(4f)) }
                 setOnClickListener { styleAll(c); onPick(c) }
             }
+            if (Ui.mono && c != 0) { v.contentDescription = Ui.colorName(c); v.tooltipText = Ui.colorName(c) }
             swatches.add(v)
             row.addView(v)
         }
@@ -357,6 +371,34 @@ class PopupUi(private val ctx: Context) {
     }
 
     /** Zeile „Farbe ●  ›“, öffnet den Farbwähler. */
+    /**
+     * E-Ink Schwarz-Weiß: statt Farbring eine Liste mit Farbnamen (Grau-Punkt + „Gelb“, „Blau“ …) – Farben sieht man dort nicht,
+     * gewählt wird trotzdem die echte Farbe (wichtig für den Export und andere Geräte).
+     */
+    private fun namedColors(parent: LinearLayout, initial: Int, presets: IntArray, onPick: (Int) -> Unit) {
+        val rows = ArrayList<Pair<Int, TextView>>()
+        fun mark(sel: Int) = rows.forEach { (c, tv) -> tv.setTextColor(if ((c and 0xFFFFFF) == (sel and 0xFFFFFF)) Ui.TEXT else Ui.TEXT2); tv.paint.isFakeBoldText = (c and 0xFFFFFF) == (sel and 0xFFFFFF); tv.invalidate() }
+        val seen = HashSet<String>()
+        for (c in presets) {
+            if (c == 0) continue
+            // gleiche Namen (zwei Blautöne) nur einmal, sonst stehen zwei „Blau“ untereinander
+            var name = Ui.colorName(c)
+            if (!seen.add(name)) { var k = 2; while (!seen.add("$name $k")) k++; name = "$name $k" }
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = px(44f)
+                background = ctx.getDrawable(R.drawable.bar_button)
+            }
+            row.addView(View(ctx).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.iconGray(c) or 0xFF000000.toInt()); setStroke(px(1f), Ui.LINE_STRONG) } },
+                LinearLayout.LayoutParams(px(22f), px(22f)).apply { marginEnd = px(12f) })
+            val tv = TextView(ctx).apply { text = name; textSize = 15f }
+            row.addView(tv, LinearLayout.LayoutParams(0, -2, 1f))
+            row.setOnClickListener { mark(c); onPick(c) }
+            rows.add(c to tv)
+            parent.addView(row)
+        }
+        mark(initial)
+    }
+
     fun colorRow(parent: LinearLayout, color: Int, label: String = "Farbe", onClick: () -> Unit): View {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -366,10 +408,14 @@ class PopupUi(private val ctx: Context) {
         }
         row.addView(TextView(ctx).apply { text = label; textSize = 15f; setTextColor(Ui.TEXT) },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        // E-Ink Schwarz-Weiß: Farbe als Wort (man sieht sie ja nicht) und das Feld in Grau
+        if (Ui.mono) row.addView(TextView(ctx).apply { text = Ui.colorName(color); textSize = 15f; setTextColor(Ui.TEXT2) },
+            LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(10f) })
         row.addView(View(ctx).apply {
+            val shown = if (Ui.mono) Ui.iconGray(color) else color
             // dunkle Farben (Schwarz) bekommen einen hellen Ring, sonst verschwinden sie auf dem dunklen Panel
-            val dark = Color.luminance(color or 0xFF000000.toInt()) < 0.08f
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color or 0xFF000000.toInt()); setStroke(px(if (dark) 1.5f else 1f), if (dark) 0x80EDEDED.toInt() else Ui.LINE_STRONG) }
+            val dark = Color.luminance(shown or 0xFF000000.toInt()) < 0.08f
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(shown or 0xFF000000.toInt()); setStroke(px(if (dark) 1.5f else 1f), if (dark) 0x80EDEDED.toInt() else Ui.LINE_STRONG) }
         }, LinearLayout.LayoutParams(px(24f), px(24f)))
         row.addView(ImageView(ctx).apply { setImageResource(R.drawable.ic_goto); imageTintList = ColorStateList.valueOf(Ui.MUTED) },
             LinearLayout.LayoutParams(px(16f), px(16f)).apply { marginStart = px(8f) })
@@ -923,6 +969,7 @@ class PopupUi(private val ctx: Context) {
      * Ändert live; [onPick] wird bei jeder Änderung gerufen.
      */
     fun colorPicker(parent: LinearLayout, initial: Int, presets: IntArray, onPick: (Int) -> Unit) {
+        if (Ui.mono) { namedColors(parent, initial, presets, onPick); return }
         val hexRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val hex = EditText(ctx).apply {
             setText(String.format("#%06X", initial and 0xFFFFFF))
@@ -1042,7 +1089,7 @@ class StrokePreview(context: Context, private val cfg: ToolConfig, var marker: B
         val n = 90
         val x0 = 28 * d; val x1 = w - 28 * d
         if (marker) {
-            paint.color = style.color; paint.alpha = DocumentView.MARKER_ALPHA
+            paint.color = if (Ui.mono) Ui.iconGray(style.color) else style.color; paint.alpha = DocumentView.MARKER_ALPHA
             paint.blendMode = BlendMode.MULTIPLY
             paint.strokeWidth = style.widthPt * pxPerPt
             val p = Path()
@@ -1055,7 +1102,7 @@ class StrokePreview(context: Context, private val cfg: ToolConfig, var marker: B
             return
         }
         paint.blendMode = null
-        paint.color = style.color or 0xFF000000.toInt()
+        paint.color = (if (Ui.mono) Ui.iconGray(style.color) else style.color) or 0xFF000000.toInt()
         val alpha = (style.opacity * 255).toInt()
         if (alpha < 255) c.saveLayerAlpha(0f, 0f, w, h, alpha)
         var px = 0f; var py = 0f
