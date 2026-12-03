@@ -446,6 +446,8 @@ class PageInk {
     var marginB = 0f
     /** Papier im Rand (null = Standard). */
     var paper: Paper? = null
+    /** Eigenes Papier je Randseite (links, oben, rechts, unten), null = [paper]. */
+    var sides: List<Paper?> = NO_SIDES
     val strokes = ArrayList<Stroke>()
     val texts = ArrayList<TextBox>()
     val highlights = ArrayList<Highlight>()
@@ -471,11 +473,16 @@ class PageInk {
     /** Rechteste Stelle mit Inhalt — der Rand darf nicht darunter schrumpfen. */
     fun inkRight(): Float = contentBounds()?.right ?: 0f
 
-    fun snap() = PageSnap(floatArrayOf(marginPt, marginL, marginT, marginB), paper, ArrayList(strokes), ArrayList(texts), ArrayList(highlights), ArrayList(images), ArrayList(links))
+    fun snap() = PageSnap(floatArrayOf(marginPt, marginL, marginT, marginB), paper, ArrayList(strokes), ArrayList(texts), ArrayList(highlights), ArrayList(images), ArrayList(links), sides)
+
+    /** Papier der Randseite [side] (0 links, 1 oben, 2 rechts, 3 unten). */
+    fun sidePaper(side: Int, def: Paper): Paper = sides[side] ?: paper ?: def
+
+    companion object { val NO_SIDES: List<Paper?> = listOf(null, null, null, null) }
 
     fun restore(s: PageSnap) {
         marginPt = s.m[0]; marginL = s.m[1]; marginT = s.m[2]; marginB = s.m[3]
-        paper = s.paper
+        paper = s.paper; sides = s.sides
         strokes.clear(); strokes.addAll(s.strokes)
         texts.clear(); texts.addAll(s.texts)
         highlights.clear(); highlights.addAll(s.highlights)
@@ -488,11 +495,12 @@ class PageInk {
 class PageSnap(
     val m: FloatArray, val paper: Paper?, val strokes: List<Stroke>, val texts: List<TextBox>,
     val highlights: List<Highlight>, val images: List<ImageItem>, val links: List<PageLink> = emptyList(),
+    val sides: List<Paper?> = PageInk.NO_SIDES,
 ) {
     val margin get() = m[0]
-    fun sameAs(o: PageSnap) = m.contentEquals(o.m) && paper == o.paper && strokes == o.strokes && texts == o.texts &&
+    fun sameAs(o: PageSnap) = m.contentEquals(o.m) && paper == o.paper && sides == o.sides && strokes == o.strokes && texts == o.texts &&
         highlights == o.highlights && images == o.images && links == o.links
-    fun marginsDiffer(o: PageSnap) = !m.contentEquals(o.m) || paper != o.paper
+    fun marginsDiffer(o: PageSnap) = !m.contentEquals(o.m) || paper != o.paper || sides != o.sides
 }
 
 /**
@@ -581,7 +589,7 @@ class DocState(val sha: String, val pageCount: Int) {
         c.annots = annots
         c.meta = meta
         for ((id, pg) in pages) c.pages[id] = PageInk().apply {
-            marginPt = pg.marginPt; marginL = pg.marginL; marginT = pg.marginT; marginB = pg.marginB; paper = pg.paper
+            marginPt = pg.marginPt; marginL = pg.marginL; marginT = pg.marginT; marginB = pg.marginB; paper = pg.paper; sides = pg.sides
             strokes.addAll(pg.strokes); texts.addAll(pg.texts); highlights.addAll(pg.highlights); images.addAll(pg.images)
             links.addAll(pg.links)
         }
@@ -659,6 +667,7 @@ class DocState(val sha: String, val pageCount: Int) {
             if (pg.marginT > 0f) put("mt", r2(pg.marginT))
             if (pg.marginB > 0f) put("mb", r2(pg.marginB))
             pg.paper?.let { put("paper", it.toJson()) }
+            if (pg.sides.any { it != null }) put("sides", JSONArray().apply { pg.sides.forEach { put(it?.toJson() ?: JSONObject.NULL) } })
             if (pg.images.isNotEmpty()) put("images", JSONArray().apply { pg.images.forEach { put(it.toJson()) } })
             put("strokes", JSONArray().apply { pg.strokes.forEach { put(it.toJson()) } })
             put("texts", JSONArray().apply { pg.texts.forEach { put(it.toJson()) } })
@@ -690,6 +699,7 @@ class DocState(val sha: String, val pageCount: Int) {
                 pg.marginT = po.optDouble("mt", 0.0).toFloat()
                 pg.marginB = po.optDouble("mb", 0.0).toFloat()
                 pg.paper = Paper.fromJson(po.optJSONObject("paper"))
+                po.optJSONArray("sides")?.let { a -> pg.sides = List(4) { Paper.fromJson(a.optJSONObject(it)) } }
                 po.optJSONArray("images")?.let { ia ->
                     for (j in 0 until ia.length()) pg.images.add(ImageItem.fromJson(ia.getJSONObject(j)))
                 }

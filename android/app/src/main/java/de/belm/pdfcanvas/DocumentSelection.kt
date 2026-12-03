@@ -1137,14 +1137,7 @@ internal fun DocumentView.finishSnip(p: Int) {
         val ow = sizes[p].width; val h = sizes[p].height
         val e = ext(p)
         bmpPaint.colorFilter = null
-        if (e.left < 0f || e.top < 0f || e.right > ow || e.bottom > h) {
-            val mp = marginPaper(p)
-            paperPaint.color = mp.bgColor
-            c.drawRect(e, paperPaint)
-            c.save(); c.clipRect(e); c.clipOutRect(0f, 0f, ow, h)
-            drawPattern(c, mp, e)
-            c.restore()
-        }
+        if (e.left < 0f || e.top < 0f || e.right > ow || e.bottom > h) drawMargins(c, p, e, ow, h, cached = false)
         paperPaint.color = if (ref.blank) ref.paper.bgColor else Color.WHITE
         c.drawRect(0f, 0f, ow, h, paperPaint)
         if (ref.blank) {

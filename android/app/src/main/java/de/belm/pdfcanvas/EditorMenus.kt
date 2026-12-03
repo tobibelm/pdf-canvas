@@ -846,6 +846,17 @@ internal fun EditorActivity.showSettings(start: Int = settingsPage) {
             ui.label(card, "Tippen mit vier Fingern")
             tapChoice(card, 4)
             ui.hint(card, "Zwei Finger bleiben fürs Zoomen und Schieben – so löst nichts aus Versehen aus.")
+            ui.divider(card)
+            val names = listOf("Radierer", "Textmarker", "Text markieren", "Auswahl", "Normal schreiben")
+            for (k in 0..1) {
+                ui.label(card, "Stifttaste ${k + 1} gedrückt halten")
+                val cur = PEN_BUTTON_TOOLS.indexOfFirst { it.first == prefs.getString("penButton$k", "eraser") }.coerceAtLeast(0)
+                ui.choice(card, names, cur) { i ->
+                    prefs.edit().putString("penButton$k", PEN_BUTTON_TOOLS[i].first).apply()
+                    panes.forEach { it.view.penButtons[k] = PEN_BUTTON_TOOLS[i].second }
+                }
+            }
+            ui.hint(card, "Für Stifte mit Tasten: Taste halten und aufsetzen, nach dem Abheben ist wieder das vorige Werkzeug dran. Die Rückseite (Radierende) radiert immer.")
         },
         PopupUi.Page(R.drawable.ic_moon, "Ansicht") { card, close ->
             ui.label(card, "Design")
@@ -982,6 +993,7 @@ internal fun EditorActivity.showMarginPanel(page: Int, anchor: View?) {
     val m = v.margins(page).map { it / MM }.toFloatArray() // l, t, r, b in mm
     var allPages = false
     var paper = v.marginPaperOf(page)
+    var side = -1 // Papier für: -1 ganzer Rand, 0 links, 1 oben, 2 rechts, 3 unten
     val ref = v.pageRef(page)
     lateinit var main: () -> Unit
 
@@ -1009,14 +1021,15 @@ internal fun EditorActivity.showMarginPanel(page: Int, anchor: View?) {
         ui.button(card, "Ränder übernehmen", primary = true) { apply(m[0], m[1], m[2], m[3]); popup?.dismiss() }
         ui.divider(card)
         ui.label(card, "Papier im Rand")
-        card.addView(PaperPreview(this, paper), LinearLayout.LayoutParams(-1, (64 * ui.d).toInt()).apply { bottomMargin = (6 * ui.d).toInt() })
-        ui.button(card, "Papier ändern …") {
-            paperEditor(host, paper, "Papier im Rand", onBack = { main() }) { np ->
-                paper = np
-                val pages = if (allPages) (0 until v.pageCount).toList() else listOf(page)
-                val cur = v.margins(page)
-                // nur das Papier: alle anderen Seiten behalten ihre eigenen Randbreiten
-                v.setMargins(pages, cur[0], cur[1], cur[2], cur[3], np, keepWidths = true)
+        ui.segmented(card, listOf("Ganz", "Links", "Oben", "Rechts", "Unten"), side + 1) { side = it - 1; main() }
+        val shown = if (side < 0) paper else v.marginPaper(page, side)
+        card.addView(PaperPreview(this, shown), LinearLayout.LayoutParams(-1, (64 * ui.d).toInt()).apply { bottomMargin = (6 * ui.d).toInt() })
+        val what = listOf("Papier im Rand", "Papier links", "Papier oben", "Papier rechts", "Papier unten")[side + 1]
+        ui.button(card, "$what ändern …") {
+            paperEditor(host, shown, what, onBack = { main() }) { np ->
+                if (side < 0) paper = np
+                // nur das Papier: alle Seiten behalten ihre eigenen Randbreiten
+                v.setMarginPaper(if (allPages) (0 until v.pageCount).toList() else listOf(page), side, np)
                 main()
             }
         }

@@ -194,6 +194,10 @@ class Ruler {
         return best
     }
 
+    /** Kante für einen Strich, der bei (x,y) beginnt: liegt der Stift auf dem Lineal (gegen die Kante gedrückt), immer die nächste. */
+    fun snapEdge(x: Float, y: Float, maxDist: Float): Int =
+        if (contains(x, y)) nearestEdge(x, y, Float.MAX_VALUE) else nearestEdge(x, y, maxDist)
+
     /** Punkt auf die Kante [i] projizieren (unbegrenzte Gerade, damit man über das Ende hinaus zeichnen kann). */
     fun project(i: Int, x: Float, y: Float): Pair<Float, Float> {
         val e = edges().getOrNull(i) ?: return x to y

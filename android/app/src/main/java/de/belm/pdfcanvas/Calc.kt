@@ -611,6 +611,19 @@ class Umrechnung(val label: String, val units: List<Triple<String, (Double) -> D
 private fun lin(name: String, f: Double) = Triple<String, (Double) -> Double, (Double) -> Double>(name, { it * f }, { it / f })
 
 val CONVERSIONS = listOf(
+    // Alltag zuerst (Basis jeweils in Klammern im Faktor: mm, mm², mm³/ml, g, s, m/s, Pa)
+    Umrechnung("Länge", listOf(lin("mm", 1.0), lin("cm", 10.0), lin("dm", 100.0), lin("m", 1000.0), lin("km", 1e6),
+        lin("µm", 1e-3), lin("nm", 1e-6), lin("Zoll", 25.4), lin("Fuß", 304.8), lin("Meile", 1_609_344.0), lin("mil", 0.0254))),
+    Umrechnung("Fläche", listOf(lin("mm²", 1.0), lin("cm²", 100.0), lin("dm²", 1e4), lin("m²", 1e6), lin("a", 1e8),
+        lin("ha", 1e10), lin("km²", 1e12), lin("µm²", 1e-6), lin("Zoll²", 645.16))),
+    Umrechnung("Volumen", listOf(lin("ml", 1.0), lin("cl", 10.0), lin("dl", 100.0), lin("l", 1000.0), lin("cm³", 1.0),
+        lin("mm³", 1e-3), lin("dm³", 1000.0), lin("m³", 1e6), lin("hl", 1e5))),
+    Umrechnung("Masse", listOf(lin("g", 1.0), lin("mg", 1e-3), lin("µg", 1e-6), lin("kg", 1e3), lin("t", 1e6), lin("lb", 453.59237))),
+    Umrechnung("Zeit", listOf(lin("s", 1.0), lin("ms", 1e-3), lin("µs", 1e-6), lin("ns", 1e-9), lin("min", 60.0), lin("h", 3600.0),
+        lin("d", 86400.0))),
+    Umrechnung("Geschwindigkeit", listOf(lin("m/s", 1.0), lin("km/h", 1 / 3.6), lin("mm/s", 1e-3), lin("mph", 0.44704), lin("Knoten", 1852.0 / 3600))),
+    Umrechnung("Druck", listOf(lin("Pa", 1.0), lin("hPa", 100.0), lin("kPa", 1e3), lin("MPa", 1e6), lin("bar", 1e5), lin("mbar", 100.0),
+        lin("N/mm²", 1e6), lin("psi", 6894.757), lin("atm", 101325.0))),
     Umrechnung("Leistung", listOf(lin("W", 1.0), lin("mW", 1e-3), lin("kW", 1e3),
         Triple("dBm", { v -> 1e-3 * 10.0.pow(v / 10) }, { w -> 10 * log10(w / 1e-3) }),
         Triple("dBW", { v -> 10.0.pow(v / 10) }, { w -> 10 * log10(w) }),
@@ -626,7 +639,6 @@ val CONVERSIONS = listOf(
     Umrechnung("Winkel", listOf(lin("Grad", 1.0), lin("rad", 180 / PI), lin("gon", 0.9))),
     Umrechnung("Frequenz", listOf(lin("Hz", 1.0), lin("kHz", 1e3), lin("MHz", 1e6), lin("ω (rad/s)", 1 / (2 * PI)),
         Triple("Periode (s)", { t -> 1 / t }, { f -> 1 / f }))),
-    Umrechnung("Länge", listOf(lin("mm", 1.0), lin("µm", 1e-3), lin("m", 1000.0), lin("Zoll", 25.4), lin("mil", 0.0254))),
     Umrechnung("Fläche (Leiter)", listOf(lin("mm²", 1.0),
         Triple("AWG", { n -> PI / 4 * (0.127 * 92.0.pow((36 - n) / 39)).pow(2) }, { a -> 36 - 39 * ln(kotlin.math.sqrt(4 * a / PI) / 0.127) / ln(92.0) }),
         Triple("Durchmesser (mm)", { dd -> PI / 4 * dd * dd }, { a -> kotlin.math.sqrt(4 * a / PI) }))),

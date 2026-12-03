@@ -125,15 +125,7 @@ class GraphPanel(
             setPadding(px(8f), px(6f), px(8f), px(6f))
             setOnClickListener { f() }
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(px(3f), px(8f), px(3f), 0) })
-        act("Wertetabelle", false) {
-            val rowsT = gv.table()
-            val names = fns.withIndex().filter { it.value.text.isNotBlank() }.map { "${NAMES[it.index % NAMES.length]}(x)" }
-            ui.dialog("Wertetabelle", sub = "Sichtbarer Bereich") { c, _ ->
-                val head = "x".padEnd(10) + names.joinToString("") { it.padEnd(12) }
-                val body = rowsT.joinToString("\n") { (x, ys) -> GraphMath.short(x).padEnd(10) + ys.joinToString("") { (it?.let { v -> GraphMath.short(v) } ?: "—").padEnd(12) } }
-                c.addView(TextView(ctx).apply { text = head + "\n" + body; typeface = Fonts.mono; textSize = 13f; setTextColor(Ui.TEXT); setTextIsSelectable(true) })
-            }
-        }
+        act("Wertetabelle", false) { showTable(gv) }
         act("Einpassen", false) { gv.fit() }
         act(if (isEdit) "Übernehmen" else "Auf Seite", true) {
             if (fns.none { it.text.isNotBlank() }) return@act
@@ -143,6 +135,73 @@ class GraphPanel(
         // beim ersten Öffnen passend einpassen, danach die zuletzt gewählte Ansicht
         gv.post { if (edit == null && !sessionFitted) { sessionFitted = true; gv.fit() } else gv.recompute() }
         return ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(root) }
+    }
+
+    /** Wertetabelle und besondere Punkte (Nullstellen, Extrema, Wendepunkte, Schnittpunkte) als Tabs, alles im sichtbaren Bereich. */
+    private fun showTable(gv: GraphView) {
+        val used = fns.withIndex().filter { it.value.text.isNotBlank() }
+        if (used.isEmpty()) return
+        fun name(i: Int) = "${NAMES[i % NAMES.length]}(x)"
+        fun col(c: Int) = if (Ui.eink) Ui.einkInk(c) else c
+        val nameOf = used.associate { it.value.color to name(it.index) }
+        val values = gv.table(21)
+        val pts = gv.allPoints()
+        val m = gv.math
+        ui.dialog("Wertetabelle", sub = "Sichtbarer Bereich: x von ${GraphMath.short(gv.x0)} bis ${GraphMath.short(gv.x1)}", width = 540) { c, _ ->
+            val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            // eine Tabellenzeile: Zellen gleich breit, Zahlen rechtsbündig, jede zweite Zeile leicht hinterlegt
+            fun row(cells: List<Pair<String, Int>>, head: Boolean, odd: Boolean) = body.addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                if (head) background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 8 * d }
+                else if (odd) background = GradientDrawable().apply { setColor(Ui.TILE); alpha = 110; cornerRadius = 6 * d }
+                setPadding(px(6f), px(if (head) 7f else 5f), px(6f), px(if (head) 7f else 5f))
+                cells.forEachIndexed { k, (t, color) ->
+                    addView(TextView(ctx).apply {
+                        text = t; textSize = 14f; setTextColor(color); isSingleLine = true
+                        // Zahlen in fester Breite (Kommas untereinander), Wörter normal
+                        typeface = if (head || k == 0 || t.any { it.isLetter() }) Fonts.sans else Fonts.mono
+                        gravity = if (k == 0) Gravity.START else Gravity.END
+                        if (head) paint.isFakeBoldText = true
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+            })
+            fun empty(t: String) = body.addView(TextView(ctx).apply { text = t; textSize = 14f; setTextColor(Ui.MUTED); setPadding(px(6f), px(14f), px(6f), px(14f)) })
+            fun num(v: Double?) = v?.let { GraphMath.short(it) } ?: "—"
+            fun pointTab(kinds: Set<Int>, none: String) {
+                val l = pts.filter { it.kind in kinds }
+                if (l.isEmpty()) { empty(none); return }
+                val withKind = kinds.size > 1
+                row(listOfNotNull("Funktion" to Ui.TEXT2, if (withKind) "Art" to Ui.TEXT2 else null, "x" to Ui.TEXT2, "y" to Ui.TEXT2), true, false)
+                l.forEachIndexed { i, p ->
+                    val who = if (p.kind == GraphPoint.CROSS) {
+                        // Partner: die andere Kurve, die an dieser Stelle denselben Wert hat
+                        val other = used.firstOrNull { o -> o.value.color != p.color && m?.f(o.value.text, p.x)?.let { y -> kotlin.math.abs(y - p.y) < 1e-6 * maxOf(1.0, kotlin.math.abs(p.y)) } == true }
+                        "${nameOf[p.color] ?: "?"} = ${other?.let { name(it.index) } ?: "?"}"
+                    } else nameOf[p.color] ?: "?"
+                    val kind = if (p.kind == GraphPoint.MAX) "Hochpunkt" else if (p.kind == GraphPoint.MIN) "Tiefpunkt" else p.label
+                    row(listOfNotNull(who to col(p.color), if (withKind) kind to Ui.TEXT else null, num(p.x) to Ui.TEXT, num(p.y) to Ui.TEXT), false, i % 2 == 1)
+                }
+            }
+            fun show(t: Int) {
+                body.removeAllViews()
+                when (t) {
+                    0 -> {
+                        row(listOf("x" to Ui.TEXT2) + used.map { name(it.index) to col(it.value.color) }, true, false)
+                        values.forEachIndexed { i, (x, ys) -> row(listOf(num(x) to Ui.TEXT2) + ys.map { num(it) to Ui.TEXT }, false, i % 2 == 1) }
+                    }
+                    1 -> pointTab(setOf(GraphPoint.ROOT), "Keine Nullstellen im sichtbaren Bereich")
+                    2 -> pointTab(setOf(GraphPoint.MAX, GraphPoint.MIN), "Keine Hoch- oder Tiefpunkte im sichtbaren Bereich")
+                    3 -> pointTab(setOf(GraphPoint.INFL), "Keine Wendepunkte im sichtbaren Bereich")
+                    else -> if (used.size < 2) empty("Für Schnittpunkte mindestens zwei Funktionen eintippen")
+                        else pointTab(setOf(GraphPoint.CROSS), "Keine Schnittpunkte im sichtbaren Bereich")
+                }
+            }
+            ui.segmented(c, listOf("Werte", "Nullstellen", "Extrema", "Wendepunkte", "Schnittpunkte"), 0) { show(it) }
+            c.addView(body)
+            show(0)
+            // Höhe der Wertetabelle behalten: kürzere Tabs sollen den Dialog nicht springen lassen
+            body.post { body.minimumHeight = body.height }
+        }
     }
 
     companion object {
