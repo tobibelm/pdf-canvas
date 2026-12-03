@@ -92,7 +92,8 @@ class ToolButton(context: Context, iconRes: Int, label: String) : View(context) 
      */
     var iconColor = 0
         set(v0) {
-            val v = if (Ui.eink && v0 != 0) Ui.einkInk(v0 or 0xFF000000.toInt()) else v0   // E-Ink: schwarz/grau statt Farbe
+            // E-Ink: Schwarz-Weiß in Graustufen (Stifte unterscheidbar), Farb-E-Ink satter
+            val v = if (Ui.mono && v0 != 0) Ui.iconGray(v0 or 0xFF000000.toInt()) else if (Ui.eink && v0 != 0) Ui.einkInk(v0 or 0xFF000000.toInt()) else v0
             if (field == v) return
             field = v
             iconTint = if (v == 0) null else android.graphics.PorterDuffColorFilter(v or 0xFF000000.toInt(), android.graphics.PorterDuff.Mode.SRC_IN)
@@ -124,7 +125,7 @@ class ToolButton(context: Context, iconRes: Int, label: String) : View(context) 
 
     /** Farbpunkt unter dem Icon (0 = keiner). */
     var accent = 0
-        set(v) { field = if (Ui.eink && v != 0) Ui.einkInk(v or 0xFF000000.toInt()) else v; invalidate() }
+        set(v) { field = if (Ui.mono && v != 0) Ui.iconGray(v or 0xFF000000.toInt()) else if (Ui.eink && v != 0) Ui.einkInk(v or 0xFF000000.toInt()) else v; invalidate() }
     /** Dicke des Farb-Schnörkels in dp (zeigt die Stiftbreite an). */
     var accentDp = 2.5f
         set(v) { field = v; invalidate() }
@@ -475,7 +476,8 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
         val menuRoom = if (dock == Dock.TOP) (MENU_ROOM_DP * d).toInt() - (10 * d).toInt() else 0
         val space = (if (vertical) root.height else root.width) - menuRoom
         if (space == 0 && !rebuildPosted) { rebuildPosted = true; root.post { rebuildPosted = false; if ((if (dock.vertical) root.height else root.width) > 0) build() } }
-        val middle = items.filter { it.tag != GRIP && (it as? ToolButton)?.pinned != true && it.visibility != View.GONE }
+        // ausgeklappte Länge rechnen – auch wenn gerade eingeklappt (sonst lief die Leiste nach dem Aufklappen über den Rand)
+        val middle = items.filter { it.tag != GRIP && (it as? ToolButton)?.pinned != true && (it as? ToolButton)?.forceHidden != true }
         val middleLen = middle.sumOf { if (it.tag == SEP) (13 * d).toInt() else btn }
         val pinnedCount = items.count { (it as? ToolButton)?.pinned == true }
         val availMiddle = space - ((20 + 8 + 28 + 13) * d).toInt() - pinnedCount * btn

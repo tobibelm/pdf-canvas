@@ -517,6 +517,8 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
         }, 44f, 40f)
     }
     showColors = { anchor ->
+        // E-Ink Schwarz-Weiß: Farben mit Namen statt bunter Kacheln
+        if (Ui.mono) customColor(color) { c -> color = c; render() } else
         popGrid(anchor, 6, ToolConfig.PEN_COLORS.map { c ->
             View(this).apply {
                 background = GradientDrawable().apply {
