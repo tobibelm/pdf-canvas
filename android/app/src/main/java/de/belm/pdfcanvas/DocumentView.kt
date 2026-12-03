@@ -166,7 +166,12 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     internal var startPage = 0
 
     var tool = Tool.PEN
-        set(v) { if (field != v) { field = v; if (v != Tool.LASSO) clearSelection() } }
+        set(v) { if (field != v) { field = v; if (v != Tool.LASSO && buttonPrev == null) clearSelection() } }
+    /** Werkzeug der Stifttasten 1 und 2 (null = normal weiter), gilt nur solange die Taste beim Aufsetzen gehalten wird. */
+    var penButtons = arrayOf<Tool?>(Tool.ERASER, Tool.ERASER)
+    /** Werkzeug vor dem Halten einer Stifttaste (danach zurück, eine Lasso-Auswahl bleibt). */
+    internal var buttonPrev: Tool? = null
+    internal var buttonSnip = false
     /** Auswahl-Werkzeug als „Ausschnitt“: das Umrandete wird als Bild abfotografiert statt ausgewählt. */
     var snip = false
     /** Finger zeichnet (sonst: Finger schiebt/zoomt, nur Stift schreibt). */
@@ -290,6 +295,9 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     // Gerade ziehen: kurz am Ende halten
     internal var straight = false
     internal var dwellX = 0f
+    /** Weg seit dem letzten Halte-Punkt: kreist der Stift auf der Stelle (dicker Punkt), ist das kein Halten. */
+    internal var dwellPath = 0f
+    internal var dwellLx = 0f; internal var dwellLy = 0f
     internal var dwellY = 0f
     internal var lastSx = 0f
     internal var lastSy = 0f
@@ -455,6 +463,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     /** Papier für neue Ränder und Seiten: das des Hefts, sonst das Standard-Papier. */
     val basePaper: Paper get() = doc?.paper?.copy(template = null) ?: defaultPaper
     internal fun marginPaper(i: Int) = doc?.peek(pid(i))?.paper ?: basePaper
+    internal fun marginPaper(i: Int, side: Int) = doc?.peek(pid(i))?.sidePaper(side, basePaper) ?: basePaper
 
     internal fun relayout() {
         val d = doc ?: return
@@ -900,16 +909,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
             val sh = 2f / scale
             canvas.drawRect(e.left + sh, e.top + sh, e.right + sh, e.bottom + sh, shadowPaint)
             // Ränder: Papierfarbe + Muster des Rand-Papiers
-            if (e.left < 0f || e.top < 0f || e.right > ow || e.bottom > h) {
-                val mp = marginPaper(i)
-                paperPaint.color = if (night) 0xFF1E1F22.toInt() else mp.bgColor
-                canvas.drawRect(e, paperPaint)
-                canvas.save()
-                canvas.clipRect(e)
-                canvas.clipOutRect(0f, 0f, ow, h)
-                drawPatternCached(canvas, mp, e)
-                canvas.restore()
-            }
+            if (e.left < 0f || e.top < 0f || e.right > ow || e.bottom > h) drawMargins(canvas, i, e, ow, h, cached = true)
             paperPaint.color = if (night) 0xFF1E1F22.toInt() else if (ref.blank) ref.paper.bgColor else Color.WHITE
             canvas.drawRect(0f, 0f, ow, h, paperPaint)
 

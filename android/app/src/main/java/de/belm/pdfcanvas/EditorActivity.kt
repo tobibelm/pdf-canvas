@@ -140,6 +140,7 @@ class EditorActivity : Activity() {
             view.snip = snip
             view.tap3 = tapCmd(3) != "none"
             view.tap4 = tapCmd(4) != "none"
+            view.penButtons = arrayOf(penButton(0), penButton(1))
             view.defaultPaper = cfg.paper
             view.imageLoader = { name, now -> loadImage(name, now) }
             view.templateLoader = { id -> Templates.bitmap(this@EditorActivity, id) { panes.forEach { p -> p.view.invalidate() } } }

@@ -792,12 +792,12 @@ object PdfExporter {
 
             if (pg.hasMargin) {
                 // Ränder: Papier füllen (verdeckt auch Inhalt, den die alte CropBox abgeschnitten hatte)
-                val paper = pg.paper ?: opt.defaultPaper
                 val l = -pg.marginL; val t = -pg.marginT; val r = shownW + pg.marginPt; val b = shownH + pg.marginB
-                for ((x0, y0, x1, y1) in listOf(
-                    floatArrayOf(l, t, 0f, b), floatArrayOf(shownW, t, r, b),
-                    floatArrayOf(0f, t, shownW, 0f), floatArrayOf(0f, shownH, shownW, b),
-                )) paperRect(cs, paper, x0, y0, x1, y1, fill = true, pattern = opt.gridInMargin)
+                // Randseiten: 0 links, 1 oben, 2 rechts, 3 unten – jede mit ihrem Papier
+                for ((side, q) in listOf(
+                    0 to floatArrayOf(l, t, 0f, b), 2 to floatArrayOf(shownW, t, r, b),
+                    1 to floatArrayOf(0f, t, shownW, 0f), 3 to floatArrayOf(0f, shownH, shownW, b),
+                )) paperRect(cs, pg.sidePaper(side, opt.defaultPaper), q[0], q[1], q[2], q[3], fill = true, pattern = opt.gridInMargin)
             }
             // eingefügte Bilder (unter der Tinte)
             for (im in pg.images) {

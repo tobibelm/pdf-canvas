@@ -72,6 +72,21 @@ fun DocumentView.setMargins(pages: Collection<Int>, l: Float, t: Float, r: Float
     return if (limited > 0) "Wo Notizen im Rand stehen, wurde der Rand nur so weit wie möglich verkleinert" else ""
 }
 
+/** Papier im Rand setzen: [side] 0 links, 1 oben, 2 rechts, 3 unten; -1 = ganzer Rand (eigene Randseiten fallen weg). */
+fun DocumentView.setMarginPaper(pages: Collection<Int>, side: Int, paper: Paper) {
+    val d = doc ?: return
+    val ids = pages.filter { it in refs.indices }.map { pid(it) }
+    for (id in ids) {
+        val pg = d.page(id)
+        history.touch(d, id)
+        if (side < 0) { pg.paper = paper; pg.sides = PageInk.NO_SIDES }
+        else pg.sides = pg.sides.toMutableList().also { it[side] = paper }
+        pictures.remove(id)
+    }
+    changed(ids)
+    invalidate()
+}
+
 /** Rand-Knopf: rechts 0 -> 90 mm -> eine Seitenbreite -> 0 (Schnellweg). */
 fun DocumentView.cycleMargin(): String {
     val p = currentPage()

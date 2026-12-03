@@ -328,6 +328,9 @@ class GraphView(ctx: Context) : View(ctx) {
         x0, x1, y0, y1, booleanArrayOf(showRoots, showExtrema, showInfl, showCross), math?.deg ?: false, w, h,
         GraphSpec.usedVars(fns.map { it.text }, math?.baseVars.orEmpty()))
 
+    /** Alle besonderen Punkte im sichtbaren Bereich, unabhängig von den eingeblendeten (für die Tabelle). */
+    fun allPoints(): List<GraphPoint> = math?.points(fns, x0, x1, y1 - y0, true, true, true, true) ?: emptyList()
+
     /** Wertetabelle: [n] gleichmäßige x-Werte im sichtbaren Bereich. */
     fun table(n: Int = 11): List<Pair<Double, List<Double?>>> {
         val m = math ?: return emptyList()

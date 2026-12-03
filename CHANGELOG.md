@@ -121,6 +121,15 @@ R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über 
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
 
+### Neu in 0.36.2
+- Umrechner: Länge, Fläche (mm² … m², a, ha, km²), Volumen (ml, l, cm³, m³ …), Masse, Zeit, Geschwindigkeit und Druck stehen jetzt vorne.
+- Kurz gesetzter dicker Punkt oder kurzer Strich wird nicht mehr zum Kreis: Formen werden erst ab einer sichtbaren Größe erkannt, und das Halten zählt nur, wenn der Stift wirklich stillsteht.
+- Karo verschwand bei manchen Zoomstufen (z. B. im rechten Rand), bis man wieder bewegt hat – behoben.
+- Lineal: wer gegen die Kante drückt und dabei auf dem Lineal aufsetzt, zeichnet jetzt genau an der nächsten Kante entlang (vorher wurde nur knapp neben der Kante eingerastet).
+- Rand & Papier: Papier jetzt auch je Randseite (Ganz, Links, Oben, Rechts, Unten) – auf der Seite, beim Speichern und im PDF-Export.
+- Stifte mit Tasten: Taste 1 und Taste 2 einstellbar (Einstellungen → Gesten): Radierer, Textmarker, Text markieren, Auswahl oder normal schreiben. Taste halten, aufsetzen – nach dem Abheben ist wieder das vorige Werkzeug dran.
+- Graph-Wertetabelle neu: richtige Tabelle mit Tabs Werte, Nullstellen, Extrema (Hoch-/Tiefpunkt), Wendepunkte und Schnittpunkte (mit „f = g“), alles im sichtbaren Bereich.
+
 ### Neu in 0.36.1
 - Werkzeugleiste: eingeklappt verschoben und dann wieder aufgeklappt, lief sie über den Bildschirmrand (Griff und Knöpfe weg) – passt jetzt in jeder Lage. Eingeklappt rückt der Menü-Knopf wieder an seinen Platz.
 - Tippen mit 3 oder 4 Fingern: jetzt auch Textmarker, Text markieren, Unterstreichen, Auswahl, Ausschnitt, Text, Formen und Abdeckband – wie beim Radierer: nochmal tippen wechselt zurück zum vorigen Werkzeug.

@@ -155,6 +155,19 @@ internal fun DocumentView.drawPattern(c: Canvas, paper: Paper, r: RectF) {
     }
 }
 
+/** Rand der Seite [i] füllen, jede Randseite mit ihrem Papier (links/rechts volle Höhe, wie im PDF-Export). */
+internal fun DocumentView.drawMargins(c: Canvas, i: Int, e: RectF, ow: Float, h: Float, cached: Boolean) {
+    val rs = arrayOf(RectF(e.left, e.top, 0f, e.bottom), RectF(0f, e.top, ow, 0f), RectF(ow, e.top, e.right, e.bottom), RectF(0f, h, ow, e.bottom))
+    for (s in 0..3) {
+        val r = rs[s]
+        if (r.width() <= 0f || r.height() <= 0f) continue
+        val mp = marginPaper(i, s)
+        paperPaint.color = if (night) 0xFF1E1F22.toInt() else mp.bgColor
+        c.drawRect(r, paperPaint)
+        if (cached) drawPatternCached(c, mp, r) else drawPattern(c, mp, r)
+    }
+}
+
 /**
  * Muster als fertige Display-Liste: Punktpapier hat Tausende Punkte je Seite – die nicht in jedem Bild neu aufnehmen
  * (beim Schieben/Schreiben). Neu nur bei anderem Papier, Ausschnitt, Zoom oder Nachtmodus.
@@ -167,7 +180,8 @@ internal fun DocumentView.drawPatternCached(c: Canvas, paper: Paper, r: RectF) {
     var n = patternNodes[key]
     if (n == null) {
         // beim Zoomen entsteht je Bild ein neuer Schlüssel: Liste nicht endlos wachsen lassen
-        if (patternNodes.size > 48) { patternNodes.values.forEach { it.discardDisplayList() }; patternNodes.clear() }
+        // nur vergessen, nicht verwerfen: in diesem Bild schon gezeichnete Muster würden sonst leer bis zum nächsten Neuzeichnen
+        if (patternNodes.size > 48) patternNodes.clear()
         val l = kotlin.math.floor(r.left).toInt(); val t = kotlin.math.floor(r.top).toInt()
         n = android.graphics.RenderNode("pattern").apply {
             setPosition(l, t, ceil(r.right).toInt() + 1, ceil(r.bottom).toInt() + 1)

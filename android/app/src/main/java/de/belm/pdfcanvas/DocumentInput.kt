@@ -193,8 +193,17 @@ internal fun DocumentView.startInk(e: MotionEvent, idx: Int) {
     // blieben damit Stift-Eingaben hängen („App reagiert nicht“, oft nach dem Zurückkehren in die App)
     if (lowLatency) requestUnbufferedDispatch(e)
 
-    val erase = tool == Tool.ERASER || e.getToolType(idx) == MotionEvent.TOOL_TYPE_ERASER ||
-        (e.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)) != 0
+    // Stifttaste gehalten: deren Werkzeug für diesen Strich (manche Stifte melden die Tasten als Maustasten)
+    if (isPen(e, idx) && buttonPrev == null) {
+        val b = e.buttonState
+        val k = when {
+            (b and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)) != 0 -> 0
+            (b and (MotionEvent.BUTTON_STYLUS_SECONDARY or MotionEvent.BUTTON_TERTIARY)) != 0 -> 1
+            else -> -1
+        }
+        penButtons.getOrNull(k)?.let { t -> buttonPrev = tool; buttonSnip = snip; tool = t; snip = false }
+    }
+    val erase = tool == Tool.ERASER || e.getToolType(idx) == MotionEvent.TOOL_TYPE_ERASER
     mode = when {
         // Radierer neben der Seite ist erlaubt (eraseAt sucht die Seite selbst)
         erase && !(finger && onSel) -> Mode.ERASE
@@ -275,7 +284,8 @@ internal fun DocumentView.beginStroke(e: MotionEvent, idx: Int, sx: Float, sy: F
     frontSent = 0; hasPred = false
     if (frontActive) overlay?.beginStroke()
     dwellX = sx; dwellY = sy
-    rulerEdge = if (ruler.kind != Ruler.Kind.NONE) ruler.nearestEdge((sx - tx) / scale, (sy - ty) / scale, 24 * density / scale) else -1
+    dwellPath = 0f; dwellLx = sx; dwellLy = sy
+    rulerEdge = if (ruler.kind != Ruler.Kind.NONE) ruler.snapEdge((sx - tx) / scale, (sy - ty) / scale, 32 * density / scale) else -1
     addPoint(sx, sy, e.getPressure(idx))
     mainHandler.removeCallbacks(straighten)
     mainHandler.postDelayed(straighten, STRAIGHTEN_MS)
@@ -314,8 +324,9 @@ internal fun DocumentView.moveInk(e: MotionEvent) {
                     addPoint(e.getHistoricalX(idx, h), e.getHistoricalY(idx, h), e.getHistoricalPressure(idx, h))
                 }
                 addPoint(sx, sy, e.getPressure(idx))
-                if (hypot(sx - dwellX, sy - dwellY) > DWELL_PX * density) {
-                    dwellX = sx; dwellY = sy
+                dwellPath += hypot(sx - dwellLx, sy - dwellLy); dwellLx = sx; dwellLy = sy
+                if (hypot(sx - dwellX, sy - dwellY) > DWELL_PX * density || dwellPath > 3 * DWELL_PX * density) {
+                    dwellX = sx; dwellY = sy; dwellPath = 0f
                     mainHandler.removeCallbacks(straighten)
                     mainHandler.postDelayed(straighten, STRAIGHTEN_MS)
                 }
@@ -480,8 +491,10 @@ internal fun DocumentView.pageClip(p: Int): RectF { val e = ext(p); return RectF
 internal fun DocumentView.doStraighten() {
     val c = cur ?: return
     if (mode != Mode.DRAW || straight || c.n < 4 || rulerEdge >= 0) return
-    // geschlossene Form gezeichnet? -> perfekte Form (Kreis, Rechteck, Dreieck …)
-    val rec = if (c.tool != Tool.MARKER && cfg.autoShape) Geometry.recognize(c) else null
+    // geschlossene Form gezeichnet? -> perfekte Form (Kreis, Rechteck, Dreieck …) – nicht bei kleinen Kritzeln/dicken Punkten
+    val size = max(c.maxX - c.minX, c.maxY - c.minY)
+    val big = size * scale >= 40 * density && size >= 5 * MM
+    val rec = if (c.tool != Tool.MARKER && cfg.autoShape && big) Geometry.recognize(c) else null
     rec?.let { (name, pts) ->
         if (name != "Linie") {
             val w = c.avgWidth()
@@ -635,6 +648,7 @@ internal fun DocumentView.resetInk() {
     lassoN = 0
     hiRects = FloatArray(0); hiStart = -1; hiEnd = -1
     eraserX = Float.NaN
+    buttonPrev?.let { tool = it; snip = buttonSnip; buttonPrev = null }
     invalidate()
 }
 

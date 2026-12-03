@@ -268,6 +268,11 @@ internal fun EditorActivity.applyTool(st: ToolState) {
 
 // ---- Tippen mit zwei / drei Fingern: Befehl frei wählbar ----
 /** Befehl für das Tippen mit [fingers] (3 oder 4) Fingern; eigene Schlüssel, damit die alte 2/3-Finger-Belegung nicht mitwandert. */
+/** Werkzeug, solange Stifttaste [k] (0 oder 1) gehalten wird; null = normal weiterschreiben. */
+internal val PEN_BUTTON_TOOLS = listOf("eraser" to Tool.ERASER, "marker" to Tool.MARKER, "hilite" to Tool.HILITE, "lasso" to Tool.LASSO, "none" to null)
+internal fun EditorActivity.penButton(k: Int): Tool? =
+    PEN_BUTTON_TOOLS.firstOrNull { it.first == prefs.getString("penButton$k", "eraser") }?.second ?: Tool.ERASER
+
 internal fun EditorActivity.tapCmd(fingers: Int) = prefs.getString("fingerTap$fingers", if (fingers == 3) "undo" else "redo")!!
 
 /** Finger-Tippen auf ein Werkzeug: ist es schon aktiv ([on]), zurück zum vorigen (sonst Stift), sonst wählen. */
