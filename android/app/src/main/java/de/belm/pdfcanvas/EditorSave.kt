@@ -51,7 +51,8 @@ internal fun EditorActivity.exportTemp(sha: String, snap: DocState, pages: Set<I
         pg.marginPt = 0f; pg.marginL = 0f; pg.marginT = 0f; pg.marginB = 0f
     }
     PdfExporter.export(applicationContext, store.pdfFile(sha), snap, f, PdfExporter.Options(gridInPdf, snap.paper?.copy(template = null) ?: cfg.paper, imgDir,
-        embed = false, flatten = variant != PdfVariant.EDITABLE, annots = variant == PdfVariant.EDITABLE, templateDir = Templates.dir(this), onlyPages = pages))
+        embed = false, flatten = variant != PdfVariant.EDITABLE, annots = variant == PdfVariant.EDITABLE, templateDir = Templates.dir(this), onlyPages = pages,
+        canvas = snap.canvas))
     return f
 }
 
@@ -306,6 +307,8 @@ internal fun EditorActivity.updateSaveBadge() {
 
 internal fun EditorActivity.saveClicked(askTarget: Boolean) {
     val s = active.s ?: return
+    // Leinwand bleibt in der App: „Speichern“ heißt hier einen Ausschnitt exportieren
+    if (s.doc.canvas) { canvasExportDialog(); return }
     // eine neue (leere) PDF darf man auch ohne Notizen schon irgendwo ablegen
     if (!s.doc.hasChanges() && !isOwn(s.sha)) { toast("Noch keine Notizen auf diesem Dokument"); return }
     if (!askTarget && hasTarget(s.sha)) runExport(s, quiet = false) else if (askTarget) askTarget(s) else askWhere(s)
@@ -938,6 +941,8 @@ internal fun EditorActivity.close() {
     sessions.filter { it.changed && sameAsStart(it) }.forEach { it.changed = false }
     // ohne Speicherziel einmal „Nur in der App behalten“ gewählt: bei diesem Skript nicht jedes Mal wieder fragen
     sessions.filter { it.changed && !hasTarget(it.sha) && prefs.getBoolean("keepInApp_${it.sha}", false) }.forEach { it.changed = false }
+    // Leinwand: lebt nur in der App (Notizen sind gesichert) – nichts zu fragen
+    sessions.filter { it.changed && it.doc.canvas && !hasTarget(it.sha) }.forEach { it.changed = false }
     val s = sessions.firstOrNull { it.changed } ?: run { finish(); return }
     fun next() = this@close.close()
     ui.dialog("Änderungen behalten?", sub = s.name.removeSuffix(".pdf")) { card, dismiss ->

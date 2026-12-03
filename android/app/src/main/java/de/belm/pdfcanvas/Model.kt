@@ -560,6 +560,9 @@ class DocState(val sha: String, val pageCount: Int) {
     /** Anmerkungen aus anderen Programmen sind schon als Notizen übernommen ([AnnotImport]). */
     var annots = false
 
+    /** Unendliche Leinwand: eine Seite, deren Rand beim Schieben in jede Richtung mitwächst; bleibt in der App (Export: Ausschnitt). */
+    var canvas = false
+
     /** Geänderte Dokument-Eigenschaften (title, author, subject, keywords); null = unverändert. Leer = Eintrag entfernen. */
     var meta: Map<String, String>? = null
 
@@ -587,6 +590,7 @@ class DocState(val sha: String, val pageCount: Int) {
         c.bookmarks.putAll(bookmarks)
         c.paper = paper
         c.annots = annots
+        c.canvas = canvas
         c.meta = meta
         for ((id, pg) in pages) c.pages[id] = PageInk().apply {
             marginPt = pg.marginPt; marginL = pg.marginL; marginT = pg.marginT; marginB = pg.marginB; paper = pg.paper; sides = pg.sides
@@ -647,6 +651,7 @@ class DocState(val sha: String, val pageCount: Int) {
         put("sha256", sha)
         put("pageCount", pageCount)
         if (annots) put("annots", 1)
+        if (canvas) put("canvas", 1)
         meta?.let { m -> put("meta", JSONObject().apply { m.forEach { (k, v) -> put(k, v) } }) }
         if (pagesAs != null) put("pages", pagesAs)
         else {
@@ -688,6 +693,7 @@ class DocState(val sha: String, val pageCount: Int) {
             }
             d.paper = Paper.fromJson(o.optJSONObject("paper"))
             d.annots = o.optInt("annots", 0) == 1
+            d.canvas = o.optInt("canvas", 0) == 1
             o.optJSONObject("meta")?.let { m -> d.meta = m.keys().asSequence().associateWith { k -> m.optString(k, "") } }
             val p = o.optJSONObject("pages") ?: return d
             for (k in p.keys()) {

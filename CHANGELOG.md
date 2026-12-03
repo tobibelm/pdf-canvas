@@ -121,6 +121,15 @@ R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über 
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
 
+### Neu in 0.37.0
+- Unendliche Leinwand (Neu / Öffnen → „Unendliche Leinwand“): Papier ohne Seitengrenzen, wächst beim Schieben in jede Richtung mit (bis etwa 7 m je Richtung), alle Werkzeuge wie gewohnt. Bleibt in der App – beim Schließen wird nicht nach einem Speicherort gefragt.
+- Leinwand exportieren (Menü → „Leinwand exportieren …“): alles mit Inhalt oder genau der sichtbare Bereich, als PDF (eine große Seite oder A4-Blätter, leere Blätter fallen weg) oder als PNG-Bild.
+- Rückgängig auf der Leinwand nimmt nur Striche zurück, nicht den schon gewachsenen Platz (die Ansicht springt nicht).
+
+### Neu in 0.36.3
+- Karo verschwand beim Zoomen weiterhin (vor allem nach starkem Hinein- und wieder Herauszoomen, im Rand): Das Grafiksystem gibt eine Weile nicht gezeichnete Muster frei, die App nahm sie dann leer wieder her. Jetzt wird so ein Muster neu aufgenommen – gilt auch für die Tinten-Kacheln.
+- Eingeklappte Werkzeugleiste frei an jeder Kante platzierbar: am Griff ziehen und loslassen, sie rastet an Anfang, Mitte und Ende ein (sonst bleibt sie, wo man sie hinzieht) und merkt sich den Platz. Aufgeklappt sitzt sie wie gewohnt.
+
 ### Neu in 0.36.2
 - Umrechner: Länge, Fläche (mm² … m², a, ha, km²), Volumen (ml, l, cm³, m³ …), Masse, Zeit, Geschwindigkeit und Druck stehen jetzt vorne.
 - Kurz gesetzter dicker Punkt oder kurzer Strich wird nicht mehr zum Kreis: Formen werden erst ab einer sichtbaren Größe erkannt, und das Halten zählt nur, wenn der Stift wirklich stillsteht.

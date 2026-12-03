@@ -350,6 +350,10 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
     var collapsed = false
         private set
     var onCollapsedChanged: ((Boolean) -> Unit)? = null
+    /** Eingeklappt: Lage entlang der Kante (0 = Anfang, ½ = Mitte, 1 = Ende), -1 = Standardplatz. */
+    var along = -1f
+    /** Eingeklappte Leiste vom Nutzer neu platziert: Lage merken, Menü-Knopf usw. neu ausweichen lassen. */
+    var onPlaced: ((Float) -> Unit)? = null
     private val items = ArrayList<View>()
     private var container: LinearLayout? = null
     private lateinit var bar: LinearLayout
@@ -375,7 +379,7 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
 
     fun grip(): ToolButton = ToolButton(ctx, R.drawable.ic_grip, "Leiste verschieben · antippen klappt ein").also { g ->
         g.tag = GRIP
-        var sx = 0f; var sy = 0f
+        var sx = 0f; var sy = 0f; var t0x = 0f; var t0y = 0f
         g.setOnTouchListener { _, e ->
             val c = container ?: return@setOnTouchListener false
             when (e.actionMasked) {
@@ -383,14 +387,14 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
                     // sonst klaut der Scroll-Container der Leiste die Ziehbewegung
                     g.parent.requestDisallowInterceptTouchEvent(true)
                     sx = e.rawX; sy = e.rawY; c.alpha = 0.85f
+                    t0x = c.translationX; t0y = c.translationY
                 }
-                MotionEvent.ACTION_MOVE -> { c.translationX = e.rawX - sx; c.translationY = e.rawY - sy }
-                MotionEvent.ACTION_CANCEL -> { c.alpha = 1f; c.translationX = 0f; c.translationY = 0f }
+                MotionEvent.ACTION_MOVE -> { c.translationX = t0x + e.rawX - sx; c.translationY = t0y + e.rawY - sy }
+                MotionEvent.ACTION_CANCEL -> { c.alpha = 1f; c.translationX = t0x; c.translationY = t0y }
                 MotionEvent.ACTION_UP -> {
                     c.alpha = 1f
                     val moved = kotlin.math.hypot(e.rawX - sx, e.rawY - sy) > 12 * d
-                    c.translationX = 0f; c.translationY = 0f
-                    if (!moved) { setCollapsed(!collapsed); return@setOnTouchListener true }
+                    if (!moved) { c.translationX = t0x; c.translationY = t0y; setCollapsed(!collapsed); return@setOnTouchListener true }
                     val loc = IntArray(2); root.getLocationOnScreen(loc)
                     val x = e.rawX - loc[0]; val y = e.rawY - loc[1]
                     val dists = mapOf(
@@ -398,12 +402,37 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
                         Dock.TOP to y, Dock.BOTTOM to root.height - y,
                     )
                     val next = dists.minBy { it.value }.key
-                    if (next != dock) setDock(next)
+                    if (collapsed) {
+                        // eingeklappt frei entlang der Kante: Mitte der Leiste da, wo losgelassen wurde; rastet an Anfang/Mitte/Ende
+                        val (lo, hi) = range(next, c)
+                        val f = (((if (next.vertical) y - c.height / 2f else x - c.width / 2f) - lo) / (hi - lo).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        along = floatArrayOf(0f, 0.5f, 1f).firstOrNull { kotlin.math.abs(it - f) < SNAP } ?: f
+                    }
+                    if (next != dock) setDock(next) else placeAlong()
+                    if (collapsed) onPlaced?.invoke(along)
                 }
             }
             true
         }
         items.add(g)
+    }
+
+    /** Spielraum der eingeklappten Leiste entlang der Kante [dk] (Anfang/Ende ihrer oberen bzw. linken Kante im root). */
+    private fun range(dk: Dock, c: View): Pair<Float, Float> {
+        val m = 10 * d
+        return if (dk.vertical) m to root.height - c.height - m
+        else (if (dk == Dock.TOP) MENU_ROOM_DP * d else m) to root.width - c.width - m
+    }
+
+    /** Eingeklappt mit eigener Lage: dorthin schieben (über die Verschiebung, das Layout bleibt), sonst Standardplatz. */
+    private fun placeAlong() { container?.let { applyAlong(it) } }
+
+    private fun applyAlong(c: View) {
+        if (!collapsed || along < 0f || c.width == 0) { c.translationX = 0f; c.translationY = 0f; return }
+        val (lo, hi) = range(dock, c)
+        val want = lo + along * (hi - lo).coerceAtLeast(0f)
+        if (dock.vertical) { c.translationX = 0f; c.translationY = want - c.top }
+        else { c.translationY = 0f; c.translationX = want - c.left }
     }
 
     fun setCollapsed(v: Boolean) {
@@ -427,6 +456,7 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
             if (dock.vertical) lp.height = len else lp.width = len
             sv.layoutParams = lp
         }
+        placeAlong()
     }
 
     fun setDock(dk: Dock) {
@@ -522,6 +552,8 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
             },
         ).apply { setMargins(m, m, m, m); if (dock == Dock.TOP) marginStart = (MENU_ROOM_DP * d).toInt() }
         container = outer
+        // Länge ändert sich (eingeklappt/aufgeklappt, anderes Werkzeug): eigene Lage neu anwenden
+        outer.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> applyAlong(v) }
         root.addView(outer)
         refreshCollapsed()
     }
@@ -760,5 +792,7 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
         const val MENU_ROOM_DP = 64
         private const val SEP = "sep"
         private const val GRIP = "grip"
+        /** So nah (Anteil des Spielraums) an Anfang/Mitte/Ende rastet die eingeklappte Leiste ein. */
+        private const val SNAP = 0.07f
     }
 }

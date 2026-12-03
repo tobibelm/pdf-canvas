@@ -740,6 +740,7 @@ internal fun DocumentView.pan(e: MotionEvent) {
     // zurückschieben nimmt zuerst den Zug am Heftende zurück
     if (pull > 0f && ty > ty0) { val use = min(pull, ty - ty0); pull -= use; ty -= use }
     val want = ty
+    growCanvas()
     clamp(); reportPage(); scheduleSettle()
     if (want < ty && canAppend()) {
         val thr = PULL_DP * density

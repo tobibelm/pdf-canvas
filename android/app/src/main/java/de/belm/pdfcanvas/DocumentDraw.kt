@@ -178,7 +178,8 @@ internal fun DocumentView.drawPatternCached(c: Canvas, paper: Paper, r: RectF) {
     val qs = Math.exp(Math.round(Math.log(scale.toDouble()) * 8) / 8.0).toFloat()
     val key = DocumentView.PatternKey(paper, r.left, r.top, r.right, r.bottom, qs, night)
     var n = patternNodes[key]
-    if (n == null) {
+    // eine Weile nicht gezeichnete Display-Listen gibt das Grafiksystem frei – dann leer zurück: neu aufnehmen
+    if (n == null || !n.hasDisplayList()) {
         // beim Zoomen entsteht je Bild ein neuer Schlüssel: Liste nicht endlos wachsen lassen
         // nur vergessen, nicht verwerfen: in diesem Bild schon gezeichnete Muster würden sonst leer bis zum nächsten Neuzeichnen
         if (patternNodes.size > 48) patternNodes.clear()
@@ -340,9 +341,11 @@ internal fun DocumentView.drawInk(canvas: Canvas, i: Int, pg: PageInk) {
         for (cy in y0..y1) for (cx in x0..x1) {
             val cell = cellRect.apply { set(cx * CELL_PT, cy * CELL_PT, (cx + 1) * CELL_PT, (cy + 1) * CELL_PT) }
             if (!cell.intersect(e)) continue
-            val key = (cy + 64) * 256 + (cx + 64)
+            // Leinwand: Kacheln weit im Minus und Plus (je ±4096 Kacheln) ohne Überschneidung
+            val key = (cy + 4096) * 8192 + (cx + 4096)
             var n = ic.cells[key]
-            val stale = n != null && n.dirty
+            // auch: vom Grafiksystem freigegeben (eine Weile nicht gezeichnet) – sonst bliebe die Kachel leer
+            val stale = n != null && (n.dirty || !n.node.hasDisplayList())
             val blurry = n != null && n.px != px
             if (n == null || stale || blurry && !zooming && cellBudget > 0) {
                 if (n != null && !stale) cellBudget--
@@ -373,7 +376,7 @@ internal fun DocumentView.drawInk(canvas: Canvas, i: Int, pg: PageInk) {
     // frische Striche: eigene kleine Ebene, nur neu, wenn ein Strich dazukam
     if (!fr.isNullOrEmpty()) {
         var f = freshNodes[id]
-        if (f == null || f.count != fr.size || f.src !== ic || frameNo - f.seen > 1) {
+        if (f == null || f.count != fr.size || f.src !== ic || frameNo - f.seen > 1 || !f.node.hasDisplayList()) {
             // nur so groß wie die frischen Striche (nicht die ganze Seite: Grafikspeicher)
             val fa = RectF(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
             fr.forEach { fa.union(it.minX - INK_REACH, it.minY - INK_REACH, it.maxX + INK_REACH, it.maxY + INK_REACH) }

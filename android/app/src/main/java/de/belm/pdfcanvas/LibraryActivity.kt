@@ -1079,6 +1079,7 @@ class LibraryActivity : Activity() {
         lateinit var pop: android.widget.PopupWindow
         fun row(icon: Int, label: String, meta: String?, f: () -> Unit) = ui.listRow(card, icon, label, meta) { pop.dismiss(); f() }
         row(R.drawable.ic_file_add, "Neue PDF", "Karo, Linien …") { notebookDialog() }
+        row(R.drawable.ic_grid, "Unendliche Leinwand", "in alle Richtungen, nur in der App") { canvasDialog() }
         // „PDF aus“ mit zwei beschrifteten Knöpfen – so sieht man gleich, dass es Bild UND Kamera gibt
         card.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -1175,6 +1176,33 @@ class LibraryActivity : Activity() {
     private var paperPicker: PaperPicker? = null
 
     /** Leeres Heft: Name, Seiten, Format und Papier wie bei „Neue Seite“. [pick]: gerade hinzugefügte Vorlage gleich auswählen. */
+    /** Unendliche Leinwand: eine leere Seite (A4 quer) mit Papier, die beim Schieben in jede Richtung mitwächst. */
+    private fun canvasDialog() {
+        val editor = getSharedPreferences("editor", MODE_PRIVATE)
+        var paper = (Paper.fromJson(editor.getString("paper", null)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }) ?: Paper.DEFAULT)
+            .copy(template = null)
+        ui.dialog("Unendliche Leinwand", sub = "Bleibt in der App · Export als PDF oder Bild") { c, close ->
+            val name = ui.field(c, "Name", "Leinwand ${stamp()}")
+            ui.label(c, "Papier")
+            val preview = PaperPreview(this, paper)
+            c.addView(preview, LinearLayout.LayoutParams(-1, (64 * ui.d).toInt()).apply { bottomMargin = (6 * ui.d).toInt() })
+            ui.segmented(c, Pattern.entries.map { it.label }, paper.pattern.ordinal) { paper = paper.copy(pattern = Pattern.entries[it]); preview.paper = paper }
+            ui.button(c, "Erstellen", primary = true) {
+                close()
+                val size = PdfMaker.sizeOf("A4", true)
+                build(name.text.toString(), ink = { sha ->
+                    // für die Bibliothek: Leinwand ist kein „nur in der App“-Alarm
+                    editor.edit().putBoolean("canvas_$sha", true).apply()
+                    DocState(sha, 1).apply {
+                        this.paper = paper; canvas = true
+                        // als eingefügte Seite: Papier wie im Rand gezeichnet, also nahtlos
+                        layout[0] = PageRef(0, -1, 0, size.width, size.height, paper)
+                    }
+                }) { out -> PdfMaker.blankNotebook(this, out, 1, size, paper) }
+            }
+        }
+    }
+
     private fun notebookDialog(pick: String? = null) {
         val editor = getSharedPreferences("editor", MODE_PRIVATE)
         val lib = getSharedPreferences("library", MODE_PRIVATE)
@@ -1659,7 +1687,7 @@ class LibraryActivity : Activity() {
         if (!store.hasInk(r.sha)) return null
         val ep = getSharedPreferences("editor", MODE_PRIVATE)
         return when {
-            r.exportUri == null && !nc -> "nur in der App" to Ui.WARN
+            r.exportUri == null && !nc -> if (ep.getBoolean("canvas_${r.sha}", false)) "Leinwand" to Ui.MUTED else "nur in der App" to Ui.WARN
             // mit automatischem Speichern ist das kein Alarm
             ep.getBoolean("pdfDirty_${r.sha}", false) -> if (ep.getBoolean("autoPdf", true)) "PDF folgt" to Ui.MUTED else "nicht gespeichert" to Ui.WARN
             else -> "gespeichert" to Ui.POSITIVE

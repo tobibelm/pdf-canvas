@@ -106,7 +106,8 @@ object PdfExporter {
                   /** Die Notizen schon als Text (spart bei vollen Skripten viele MB, sie nicht noch einmal zu bauen). */ var notesJson: String? = null,
                   /** Nur diese Seiten (Positionen nach der Seitenfolge) schreiben; alle anderen fehlen in der Datei. Für „Seite als Bild/PDF“. */ val onlyPages: Set<Int>? = null,
                   /** Zählt Bilder, die sich nicht einbetten ließen (fehlende/unlesbare Datei, zu wenig Speicher): die PDF gilt dann nicht als vollständig gespeichert. */
-                  val failedImages: java.util.concurrent.atomic.AtomicInteger = java.util.concurrent.atomic.AtomicInteger())
+                  val failedImages: java.util.concurrent.atomic.AtomicInteger = java.util.concurrent.atomic.AtomicInteger(),
+                  /** Unendliche Leinwand: Papier über Seite und Rand in einem Stück. */ val canvas: Boolean = false)
 
     const val ATT_ORIGINAL = "PDF Canvas - Original.pdf"
     const val ATT_NOTES = "PDF Canvas - Notizen.json"
@@ -793,8 +794,10 @@ object PdfExporter {
             if (pg.hasMargin) {
                 // Ränder: Papier füllen (verdeckt auch Inhalt, den die alte CropBox abgeschnitten hatte)
                 val l = -pg.marginL; val t = -pg.marginT; val r = shownW + pg.marginPt; val b = shownH + pg.marginB
+                // Leinwand: Seite und Rand ein Papier in einem Stück (getrennt fehlten an den Seitenkanten Linien)
+                if (opt.canvas) paperRect(cs, opt.defaultPaper, l, t, r, b, fill = true, pattern = true)
                 // Randseiten: 0 links, 1 oben, 2 rechts, 3 unten – jede mit ihrem Papier
-                for ((side, q) in listOf(
+                else for ((side, q) in listOf(
                     0 to floatArrayOf(l, t, 0f, b), 2 to floatArrayOf(shownW, t, r, b),
                     1 to floatArrayOf(0f, t, shownW, 0f), 3 to floatArrayOf(0f, shownH, shownW, b),
                 )) paperRect(cs, pg.sidePaper(side, opt.defaultPaper), q[0], q[1], q[2], q[3], fill = true, pattern = opt.gridInMargin)
