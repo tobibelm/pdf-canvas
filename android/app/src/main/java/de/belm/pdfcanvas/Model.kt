@@ -812,7 +812,7 @@ class PageTextCache {
         for (i in a.indices) {
             val x = a[i]; val y = b[i]
             if (x === y) continue
-            if ((x is Number || x is String || x is Paper) && x == y) continue
+            if ((x is Number || x is String || x is Paper || x is List<*>) && x == y) continue
             return false
         }
         return true
@@ -821,10 +821,12 @@ class PageTextCache {
 
 /** Merkmale einer Seite für [PageTextCache]: Ränder, Papier und die Elemente selbst (Identität). */
 internal fun PageInk.cacheKey(): Array<Any?> {
-    val a = arrayOfNulls<Any?>(9 + 3 * strokes.size + texts.size + highlights.size + images.size + links.size)
+    val a = arrayOfNulls<Any?>(10 + 3 * strokes.size + texts.size + highlights.size + images.size + links.size)
     a[0] = marginPt; a[1] = marginL; a[2] = marginT; a[3] = marginB; a[4] = paper
     a[5] = strokes.size; a[6] = texts.size; a[7] = highlights.size; a[8] = images.size
-    var k = 9
+    // Papier je Randseite (sonst schriebe das Sichern nach einer Änderung nur daran den alten Stand)
+    a[9] = sides
+    var k = 10
     for (s in strokes) { a[k++] = s; a[k++] = s.pts; a[k++] = s.n }
     for (x in texts) a[k++] = x
     for (x in highlights) a[k++] = x

@@ -18,7 +18,7 @@ import org.json.JSONArray
 // EditorActivity: Werkzeugleiste, Werkzeugwahl, Finger-Tipp-Befehle und der Leisten-Editor.
 
 internal fun EditorActivity.defaultSlots(): List<String> =
-    (0 until cfg.pens.size.coerceAtMost(3)).map { "pen:$it" } + listOf("marker:0", "hilite:0", "underline:0", "shape", "text", "table", "note", "eraser", "lasso", "snip", "tape", "ruler", "calc", "graph", "insert")
+    (0 until cfg.pens.size.coerceAtMost(3)).map { "pen:$it" } + listOf("marker:0", "underline:0", "shape", "text", "table", "note", "eraser", "lasso", "snip", "tape", "ruler", "calc", "graph", "insert")
 
 internal fun EditorActivity.loadSlots(): List<String> = runCatching {
     JSONArray(prefs.getString("barItems", null) ?: return@runCatching null).let { a -> (0 until a.length()).map { a.getString(it) } }
@@ -60,6 +60,13 @@ internal fun EditorActivity.loadSlots(): List<String> = runCatching {
         val at = list.indexOf("table").takeIf { it >= 0 } ?: list.indexOf("text")
         val out = if (at >= 0) list.take(at + 1) + "note" + list.drop(at + 1) else list + "note"
         prefs.edit().putBoolean("barMig7", true).putString("barItems", JSONArray(out).toString()).apply()
+        out
+    }
+}?.let { list ->
+    // einmalig: der Textmarker markiert jetzt selbst Text – „Text markieren“ fliegt aus der Leiste (im Katalog bleibt es)
+    if (prefs.getBoolean("barMig8", false) || list.none { it.startsWith("marker") }) list else {
+        val out = list.filterNot { it.startsWith("hilite") }
+        prefs.edit().putBoolean("barMig8", true).putString("barItems", JSONArray(out).toString()).apply()
         out
     }
 }?.let { list ->
@@ -273,7 +280,7 @@ internal fun EditorActivity.applyTool(st: ToolState) {
 /** Werkzeug, solange Stifttaste [k] (0 oder 1) gehalten wird; null = normal weiterschreiben. */
 internal val PEN_BUTTON_TOOLS = listOf("eraser" to Tool.ERASER, "marker" to Tool.MARKER, "hilite" to Tool.HILITE, "lasso" to Tool.LASSO, "none" to null)
 internal fun EditorActivity.penButton(k: Int): Tool? =
-    PEN_BUTTON_TOOLS.firstOrNull { it.first == prefs.getString("penButton$k", "eraser") }?.second ?: Tool.ERASER
+    (PEN_BUTTON_TOOLS.firstOrNull { it.first == prefs.getString("penButton$k", "eraser") } ?: PEN_BUTTON_TOOLS[0]).second
 
 internal fun EditorActivity.tapCmd(fingers: Int) = prefs.getString("fingerTap$fingers", if (fingers == 3) "undo" else "redo")!!
 

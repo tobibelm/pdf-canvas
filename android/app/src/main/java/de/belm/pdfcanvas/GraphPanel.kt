@@ -84,7 +84,8 @@ class GraphPanel(
             if (fns.size < 5) list.addView(TextView(ctx).apply {
                 text = "+ Funktion"; textSize = 14f; setTextColor(Ui.ACCENT)
                 setPadding(px(20f), px(4f), px(8f), px(4f)); foreground = ctx.getDrawable(R.drawable.bar_button)
-                setOnClickListener { fns.add(GraphFn("", GRAPH_COLORS[fns.size % GRAPH_COLORS.size])); rows() }
+                // erste freie Farbe: die Tabelle unterscheidet die Funktionen an der Farbe
+                setOnClickListener { fns.add(GraphFn("", GRAPH_COLORS.firstOrNull { c -> fns.none { it.color == c } } ?: GRAPH_COLORS[fns.size % GRAPH_COLORS.size])); rows() }
             })
         }
         rows()

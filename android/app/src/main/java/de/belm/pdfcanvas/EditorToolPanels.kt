@@ -214,7 +214,7 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
                 ui.slider(card, "Breite", 1.5f, 15f, mk.widthMm, true, { "%.1f mm".format(it) }) {
                     mk.widthMm = it; preview.invalidate(); updateToolUi()
                 }
-                ui.switchRow(card, "Text erkennen", "über PDF-Text wird sauber markiert, sonst frei gemalt", cfg.smartMarker) { cfg.smartMarker = it; cfg.save() }
+                ui.switchRow(card, "Text erkennen", "auf PDF-Text aufgesetzt wird der Text markiert, sonst frei gemalt", mk.smart) { mk.smart = it; cfg.save() }
                 deleteLink(card, Tool.MARKER)
             }
             // eigene Presets fürs Text-Markieren (wie die Stifte)

@@ -28,6 +28,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.pow
@@ -425,6 +426,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         mainHandler.removeCallbacks(straighten); mainHandler.removeCallbacks(longPress); stopEdgeScroll()
         if (frontActive) overlay?.cancelStroke()
         resetInk(); panning = false; rulerDrag = false
+        // Leinwand: gewachsener Platz gehört zum Dokument (wird beim ersten Wachsen aus seinen Rändern übernommen)
+        canvasMax.fill(0f)
         clearSelection()
         clearSearchHighlight()
         renderer = r
@@ -820,13 +823,16 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     internal fun applyEdit(e: Edit?) {
         e ?: return
         e.pages.forEach { pictures.remove(it) }
+        // Leinwand: Rückgängig nimmt Striche zurück, aber nie den schon gewachsenen Platz (der Rand wächst außerhalb der
+        // Rückgängig-Liste, ein Schnappschuss von vorher hätte ihn sonst kleiner)
+        val keepCanvas = doc?.canvas == true && sizes.isNotEmpty() && doc?.peek(pid(0))?.let { pg ->
+            val m0 = floatArrayOf(pg.marginL, pg.marginT, pg.marginPt, pg.marginB)
+            pg.marginL = max(pg.marginL, canvasMax[0]); pg.marginT = max(pg.marginT, canvasMax[1])
+            pg.marginPt = max(pg.marginPt, canvasMax[2]); pg.marginB = max(pg.marginB, canvasMax[3])
+            !m0.contentEquals(floatArrayOf(pg.marginL, pg.marginT, pg.marginPt, pg.marginB))
+        } == true
         if (e.layout != null) layoutChangedKeep()
-        else if (e.marginChanged) {
-            // Leinwand: Rückgängig nimmt Striche zurück, aber nie den schon gewachsenen Platz (sonst springt die Ansicht)
-            if (doc?.canvas == true) doc?.peek(pid(0))?.let { pg ->
-                pg.marginL = max(pg.marginL, canvasMax[0]); pg.marginT = max(pg.marginT, canvasMax[1])
-                pg.marginPt = max(pg.marginPt, canvasMax[2]); pg.marginB = max(pg.marginB, canvasMax[3])
-            }
+        else if (e.marginChanged || keepCanvas) {
             val (ap, off) = anchorAt(height / 2f)
             relayout(); restoreAnchor(ap, off, height / 2f)
         }
@@ -855,6 +861,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     internal val patternNodes = HashMap<PatternKey, android.graphics.RenderNode>()
     /** Leinwand: größte Ränder bisher (links, oben, rechts, unten) – wachsen nur. */
     internal val canvasMax = FloatArray(4)
+    /** Der laufende Textmarker-Strich markiert Text (auf Text aufgesetzt). */
+    internal var markerHilite = false
 
     /** Ziel für das nächste eingefügte Bild (View-Koordinaten, „Bild hier“), sonst mittig. */
     var imageAt: android.graphics.PointF? = null
@@ -944,7 +952,13 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
                 // Leinwand: Seite und Rand als ein Papier in einem Stück – sonst Nähte an der Seitenkante
                 paperPaint.color = if (night) 0xFF1E1F22.toInt() else ref.paper.bgColor
                 canvas.drawRect(e, paperPaint)
-                drawPatternCached(canvas, ref.paper, e)
+                // Muster nur um den sichtbaren Teil (auf ein grobes Raster gerundet, damit der Zwischenspeicher trifft) –
+                // über die ganze, metergroße Leinwand wären das Millionen Punkte
+                visiblePageRect(i)?.let { v ->
+                    val g = CANVAS_PATTERN_CELL
+                    val r = RectF(floor(v.left / g) * g, floor(v.top / g) * g, ceil(v.right / g) * g, ceil(v.bottom / g) * g)
+                    if (r.intersect(e)) drawPatternCached(canvas, ref.paper, r)
+                }
             } else {
             if (e.left < 0f || e.top < 0f || e.right > ow || e.bottom > h) drawMargins(canvas, i, e, ow, h, cached = true)
             paperPaint.color = if (night) 0xFF1E1F22.toInt() else if (ref.blank) ref.paper.bgColor else Color.WHITE
@@ -982,10 +996,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
             d.peek(ref.id)?.let { pg ->
                 if (pg.hasContent) drawInk(canvas, i, pg)
             }
-            if (mode == Mode.HILITE && inkPage == i && hiRects.isNotEmpty()) {
-                val under = tool == Tool.UNDERLINE
-                drawHiRects(canvas, hiRects, if (under) cfg.underline.color else cfg.hilite.color, hiliteKind())
-            }
+            if (mode == Mode.HILITE && inkPage == i && hiRects.isNotEmpty()) drawHiRects(canvas, hiRects, hiliteColor(), hiliteKind())
             if (searchPage == i) {
                 if (searchRects.isNotEmpty()) drawSearchRects(canvas, searchRects, focus = false)
                 if (searchFocus.isNotEmpty()) drawSearchRects(canvas, searchFocus, focus = true)

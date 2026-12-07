@@ -714,6 +714,16 @@ internal fun DocumentView.edgeScroll(sy: Float) {
 internal fun DocumentView.stopEdgeScroll() { edgeV = 0f; mainHandler.removeCallbacks(edgeTick) }
 
 /** Entscheidet, ob markiert werden kann; lädt sonst den Seitentext nach. */
+/** Liegt (sx, sy) auf einem Zeichen von Seite [p]? Dann sind [hiChars]/[hiGroup] für das Markieren gesetzt. */
+internal fun DocumentView.markerOnText(p: Int, sx: Float, sy: Float): Boolean {
+    val (chars, groups) = pageChars(p, quiet = true) ?: return false
+    val x = localX(sx, p); val y = localY(sy, p)
+    // wie beim Erkennen am Strichende: etwas Spielraum über/unter der Zeile
+    if (chars.none { b -> val m = (b.y1 - b.y0) * 0.3f; x >= b.x0 - 1f && x <= b.x1 + 1f && y >= b.y0 - m && y <= b.y1 + m }) return false
+    hiChars = chars; hiGroup = groups
+    return true
+}
+
 internal fun DocumentView.startHilite(p: Int): Mode {
     val c = pageChars(p) ?: return Mode.NONE
     hiChars = c.first; hiGroup = c.second
@@ -828,6 +838,13 @@ internal fun DocumentView.smartHilite(st: Stroke, p: Int): Boolean {
 }
 
 /** Zeichen von a bis b zu Rechtecken pro Zeile zusammenfassen. */
+/** Farbe einer neuen Markierung: Unterstreichen, Textmarker (auf Text aufgesetzt) oder „Text markieren“. */
+internal fun DocumentView.hiliteColor() = when {
+    tool == Tool.UNDERLINE -> cfg.underline.color
+    markerHilite -> cfg.freeMarker.color
+    else -> cfg.hilite.color
+}
+
 internal fun DocumentView.hiliteRects(a: Int, b: Int, chars: List<CharBox> = hiChars): FloatArray {
     if (a < 0 || b < 0) return FloatArray(0)
     val lo = min(a, b); val hi = max(a, b)
@@ -877,9 +894,8 @@ internal fun DocumentView.finishHilite() {
     }
     val text = buildString { for (i in lo..hi) append(hiChars[i].ch) }.trim()
     val id = pid(inkPage)
-    val under = tool == Tool.UNDERLINE
     history.touch(d, id)
-    d.page(id).highlights.add(Highlight(hiRects, if (under) cfg.underline.color else cfg.hilite.color, text, hiliteKind()))
+    d.page(id).highlights.add(Highlight(hiRects, hiliteColor(), text, hiliteKind()))
     changed(listOf(id))
 }
 
@@ -1135,12 +1151,21 @@ internal fun DocumentView.finishSnip(p: Int) {
     try {
         val ref = refs[p]
         val ow = sizes[p].width; val h = sizes[p].height
-        val e = ext(p)
+        // nur der Ausschnitt: auf der metergroßen Leinwand sonst Millionen Musterlinien
+        val e = ext(p).apply { intersect(b) }
         bmpPaint.colorFilter = null
+        val endless = doc?.canvas == true
+        if (endless) {
+            // Leinwand: Papier in einem Stück, wie auf dem Bildschirm (getrennt gäbe es Nähte an der Seitenkante)
+            paperPaint.color = ref.paper.bgColor
+            c.drawRect(e, paperPaint)
+            drawPattern(c, ref.paper, e)
+        } else {
         if (e.left < 0f || e.top < 0f || e.right > ow || e.bottom > h) drawMargins(c, p, e, ow, h, cached = false)
         paperPaint.color = if (ref.blank) ref.paper.bgColor else Color.WHITE
         c.drawRect(0f, 0f, ow, h, paperPaint)
-        if (ref.blank) {
+        }
+        if (endless) Unit else if (ref.blank) {
             val full = RectF(0f, 0f, ow, h)
             ref.paper.template?.let { t -> templateLoader?.invoke(t)?.let { tb -> c.drawBitmap(tb, null, full, bmpPaint) } }
             drawPattern(c, ref.paper, full)

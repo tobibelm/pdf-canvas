@@ -223,6 +223,8 @@ internal fun DocumentView.startInk(e: MotionEvent, idx: Int) {
         tool == Tool.SHAPE || tool == Tool.TAPE -> Mode.SHAPE
         tool == Tool.TEXT -> Mode.TEXT_TAP
         tool == Tool.HILITE || tool == Tool.UNDERLINE -> startHilite(p)
+        // Textmarker auf Text aufgesetzt: wie „Text markieren“ (live Zeichen für Zeichen), sonst frei malen
+        tool == Tool.MARKER && cfg.freeMarker.smart && markerOnText(p, sx, sy) -> { markerHilite = true; Mode.HILITE }
         tool == Tool.NONE -> Mode.NONE
         else -> Mode.DRAW
     }
@@ -565,7 +567,7 @@ internal fun DocumentView.finishInk() {
                 if (tiny) tapSelect(downX, downY, inside = true)
                 val id = pid(inkPage)
                 // smarter Textmarker: auf einer Textzeile wird daraus eine saubere Text-Markierung
-                val smart = !tiny && mode == Mode.DRAW && c.tool == Tool.MARKER && cfg.smartMarker &&
+                val smart = !tiny && mode == Mode.DRAW && c.tool == Tool.MARKER && cfg.freeMarker.smart &&
                     run { history.touch(d, id); smartHilite(c, inkPage) }
                 if (smart) changed(listOf(id))
                 if (!tiny && !smart) {
@@ -647,6 +649,7 @@ internal fun DocumentView.resetInk() {
     frontActive = false; straight = false; shaped = false; rulerEdge = -1
     lassoN = 0
     hiRects = FloatArray(0); hiStart = -1; hiEnd = -1
+    markerHilite = false
     eraserX = Float.NaN
     buttonPrev?.let { tool = it; snip = buttonSnip; buttonPrev = null }
     invalidate()

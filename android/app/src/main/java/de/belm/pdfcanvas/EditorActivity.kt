@@ -474,7 +474,9 @@ class EditorActivity : Activity() {
             dbgZoom = object : android.content.BroadcastReceiver() {
                 override fun onReceive(c: android.content.Context, i: Intent) { active.view.zoomBy(i.getFloatExtra("f", 1.25f)) }
             }
-            registerReceiver(dbgZoom, android.content.IntentFilter("de.belm.pdfcanvas.DBG_ZOOM"))
+            val f = android.content.IntentFilter("de.belm.pdfcanvas.DBG_ZOOM")
+            // ab Android 13 Pflicht anzugeben (sonst Absturz ab 14); exportiert, damit adb ihn erreicht
+            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(dbgZoom, f, RECEIVER_EXPORTED) else registerReceiver(dbgZoom, f)
         }
         // jedes Eingabefeld im Editor (Graph, Rechner, Umrechner …) bekommt die Tastatur – die Sperre gilt nur fürs Schreiben auf der Seite
         window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { old, now ->
