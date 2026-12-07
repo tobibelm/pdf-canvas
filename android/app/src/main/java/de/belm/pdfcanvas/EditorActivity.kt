@@ -71,6 +71,8 @@ class EditorActivity : Activity() {
      */
     class Parked(val session: Session, val doc: DocState)
     @Volatile internal var parked: Parked? = null
+    /** Sitzungen, deren Notizen sich zuletzt nicht sichern ließen (Speicher voll …): beim Wiederöffnen deren Stand nehmen, nicht die ältere Datei. */
+    internal val unsaved = java.util.concurrent.ConcurrentHashMap<String, Session>()
 
     /** Ein Fenster: Zeichenfläche + Front-Buffer + Seitenanzeige. */
     inner class Pane : DocumentView.Listener {
@@ -797,7 +799,8 @@ class EditorActivity : Activity() {
     // ---- Text / Formel / Code: live auf dem Papier tippen ----
 
     /** Laufende Texteingabe (null = keine). [commit] übernimmt, [cancel] verwirft. */
-    internal class TextEdit(val commit: () -> Unit, val cancel: () -> Unit)
+    /** Laufende Texteingabe; [view]: das Fenster, in dem getippt wird. */
+    internal class TextEdit(val commit: () -> Unit, val cancel: () -> Unit, val view: DocumentView? = null)
     internal var textEdit: TextEdit? = null
     /** Während des Tippens auf dem Papier: Cursor an eine Stelle setzen. */
     internal var textCursor: ((Int) -> Unit)? = null
@@ -1081,6 +1084,13 @@ class EditorActivity : Activity() {
             if (leaving && autoPdf && pdfDirty(s.sha) && hasTarget(s.sha)) runExport(s, quiet = true, announce = true)
             if (isFinishing) flushNotes(s)
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // onPause hat das Sichern nur angestoßen: kurz warten, bis es auf der Platte ist – wird die App gleich danach
+        // weggewischt (Prozess beendet), wären die letzten Striche sonst weg
+        runCatching { inkIo.submit(Runnable {}).get(2, java.util.concurrent.TimeUnit.SECONDS) }
     }
 
     /** Zuletzt automatisch angewandter Nachtmodus (null: noch keiner / von Hand). */

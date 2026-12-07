@@ -121,6 +121,22 @@ R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über 
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
 
+### Neu in 0.37.2
+Runde gegen Datenverlust (gezielte Prüfung aller Speicher-, Abgleich- und Exportwege):
+- Wurde die gespeicherte PDF von einem anderen Programm neu geschrieben, überschreibt die App sie nicht mehr still, sondern fragt beim Speichern.
+- Eine fremde annotierte Kopie derselben Vorlage (z. B. von Kommilitonen) wird nicht mehr zum Speicherziel – ihre Notizen werden nicht mit den eigenen überschrieben.
+- Zu wenig Arbeitsspeicher beim Öffnen gilt nicht mehr als „Notizen unlesbar“; beim Laden einer früheren Fassung wird die jetzige vorher gesichert.
+- Nur-WebDAV: ein fehlgeschlagener Upload gilt nicht mehr als gespeicherter Stand (sonst konnte ein späteres Zusammenführen nie hochgeladene Striche löschen).
+- Zusammenführen zweier Geräte: wird eine Seite auf einem gelöscht und auf dem anderen weiterbeschrieben, bleibt sie samt Notizen; Seitenlinks zeigen nach dem Umnummerieren auf die richtige Seite.
+- Nachgeholtes Speichern nimmt den neuesten Stand, auch wenn das Dokument inzwischen wieder geöffnet wurde.
+- Splitscreen: neu Laden im einen Fenster verwirft nicht mehr den Text, der im anderen getippt wird.
+- App gleich nach dem Schreiben weggewischt: die letzten Striche werden jetzt noch fertig gesichert.
+- Zu wenig Speicher beim Speichern bringt die App nicht mehr zum Absturz.
+- Ließen sich Notizen nicht sichern (Speicher voll), geht dieser Stand beim Schließen und Wiederöffnen nicht mehr verloren.
+- „Verwerfen“ legt den verworfenen Stand unter „Frühere Fassungen“ ab.
+- Unlesbare Bibliotheksliste: das Aufräumen räumt dann keine Notizen mehr als „verwaist“ weg.
+- Am PC geänderter Text eines Textfelds: Tabellen-Stil und Breite bleiben; verschwinden nur wenige App-Anmerkungen aus der PDF, werden die Notizen nicht mehr gelöscht.
+
 ### Neu in 0.37.1
 - Textmarker ist jetzt ein Werkzeug für beides: auf PDF-Text aufgesetzt markiert er den Text live Zeichen für Zeichen (wie „Text markieren“, in der Markerfarbe), daneben malt er frei. „Text markieren“ ist deshalb aus der Leiste genommen (im Leisten-Katalog weiter zu finden).
 - „Text erkennen“ wird pro Textmarker gespeichert, nicht mehr für alle gemeinsam.

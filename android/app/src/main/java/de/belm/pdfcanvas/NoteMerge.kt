@@ -73,6 +73,12 @@ object NoteMerge {
                 rp.optJSONObject(old.toString())?.let { rp.remove(old.toString()); rp.put(n.toString(), it) }
                 if (rb.has(old.toString())) { val v = rb.get(old.toString()); rb.remove(old.toString()); rb.put(n.toString(), v) }
             }
+            // Links des anderen Geräts auf so eine Seite zeigen jetzt auf die neue Nummer (sonst sprängen sie auf die falsche Seite)
+            for (pk in rp.keys()) rp.optJSONObject(pk)?.optJSONArray("links")?.let { la ->
+                for (i in 0 until la.length()) la.optJSONObject(i)?.let { o ->
+                    o.optString("t").takeIf { it.startsWith("page:") }?.substringAfter(':')?.toIntOrNull()?.let { map[it] }?.let { o.put("t", "page:$it") }
+                }
+            }
         }
 
         // Seiteninhalte
@@ -80,15 +86,25 @@ object NoteMerge {
         val bp = b?.optJSONObject("pages")
         val ids = LinkedHashSet<String>().apply { lp.keys().forEach { add(it) }; rp.keys().forEach { add(it) } }
         val pages = JSONObject()
+        val lLay = ll.map { it.getInt("id").toString() }.toSet(); val rLay = rl.map { it.getInt("id").toString() }.toSet()
         for (id in ids) {
             val lo = lp.optJSONObject(id); val ro = rp.optJSONObject(id); val bo = bp?.optJSONObject(id)
+            // ganze Seite auf einem Gerät gelöscht, auf dem anderen weiterbeschrieben: die Seite bleibt (siehe mergeLayout) –
+            // dann vollständig, nicht nur mit den neuen Strichen
+            if (b != null && ro == null && id !in rLay && lo != null && !same(lo, bo)) { pages.put(id, lo); continue }
+            if (b != null && lo == null && id !in lLay && ro != null && !same(ro, bo)) { pages.put(id, ro); continue }
             // fehlt eine Seite auf einem Gerät, ist sie dort leer (alles darauf gelöscht)
             pages.put(id, mergePage(bo, lo ?: JSONObject(), ro ?: JSONObject()))
         }
         out.put("pages", pages)
 
         // Seitenfolge zusammenführen
-        val layout = mergeLayout(bl, ll, rl, haveBase = b != null)
+        val layout = mergeLayout(bl, ll, rl, haveBase = b != null) { id, local ->
+            // hat die Seite, die das andere Gerät gelöscht hat, hier (bzw. dort) neue Notizen? Dann bleibt sie – sonst
+            // stünden die Notizen nur noch in den Seiten-Daten, die beim nächsten Sichern wegfallen
+            val mine = (if (local) lp else rp).optJSONObject(id.toString())
+            mine != null && !same(mine, bp?.optJSONObject(id.toString()))
+        }
         out.put("layout", JSONArray().apply { layout.forEach { put(it) } })
 
         // Lesezeichen: Vereinigung (dieses Gerät gewinnt bei gleicher Seite); auf einem Gerät gelöschte fallen weg
@@ -116,7 +132,8 @@ object NoteMerge {
      * Reihenfolge dieses Geräts; was das andere neu eingefügt hat, kommt hinter dieselbe Vorgängerseite; was dort
      * (gegenüber dem gemeinsamen Stand) gelöscht wurde, fällt weg. Drehung u. Ä.: wer geändert hat, gewinnt.
      */
-    private fun mergeLayout(b: List<JSONObject>, l: List<JSONObject>, r: List<JSONObject>, haveBase: Boolean): List<JSONObject> {
+    private fun mergeLayout(b: List<JSONObject>, l: List<JSONObject>, r: List<JSONObject>, haveBase: Boolean,
+                            edited: (id: Int, local: Boolean) -> Boolean): List<JSONObject> {
         val bById = b.associateBy { it.getInt("id") }
         val rById = r.associateBy { it.getInt("id") }
         val lIds = l.map { it.getInt("id") }.toSet()
@@ -125,14 +142,14 @@ object NoteMerge {
             val id = o.getInt("id")
             val ro = rById[id]
             // dort gelöscht (war im gemeinsamen Stand, fehlt jetzt) – ohne gemeinsamen Stand nichts löschen
-            if (ro == null && haveBase && id in bById) continue
+            if (ro == null && haveBase && id in bById && !edited(id, true)) continue
             val bo = bById[id]
             out.add(if (ro != null && bo != null && same(o, bo) && !same(ro, bo)) ro else o)
         }
         // neu vom anderen Gerät: hinter die nächste davorliegende Seite, die es auch hier gibt
         for ((i, o) in r.withIndex()) {
             val id = o.getInt("id")
-            if (id in lIds || (haveBase && id in bById)) continue
+            if (id in lIds || (haveBase && id in bById && !edited(id, false))) continue
             var at = 0
             for (k in i - 1 downTo 0) {
                 val prev = r[k].getInt("id")

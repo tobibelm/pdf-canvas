@@ -692,7 +692,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     // Art gewechselt (Tabelle hat mehr Werkzeuge): neu entscheiden
     val render0 = render
     render = { render0(); barView.post { if (barView.parent != null) arrange(fits()) } }
-    textEdit = TextEdit(commit, cancel)
+    textEdit = TextEdit(commit, cancel, view)
     textWidth = { w -> if (kind == TextKind.TEXT) { wrapW = w; render() } }
     fun keyboard() { if (!input.hasFocus()) input.requestFocus(); imm.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
     textCursor = { i -> clearCells(); input.setSelection(i.coerceIn(0, input.text.length)); keyboard() }

@@ -159,7 +159,8 @@ object AnnotSync {
         }
         // alle Anmerkungen weg und nichts Neues: das war kein Löschen von Hand, sondern ein Programm, das Anmerkungen
         // fest einzeichnet oder verwirft – die Notizen dann auf keinen Fall leeren
-        if (owned >= 5 && missing == owned && fresh == 0) return null
+        // (auch bei wenigen: lieber eine von Hand gelöschte Anmerkung behalten als Notizen verlieren)
+        if (owned > 0 && missing == owned && fresh == 0) return null
         return if (out.isEmpty() && kept == 0) null else Changes(out, kept)
     }
 
@@ -268,7 +269,8 @@ object AnnotSync {
         val t = found.texts.firstOrNull() ?: return null
         // Formel und Code nicht umbrechen (sonst landen Zeilenumbrüche mitten im Code/in der Formel): Text wie geschrieben
         val text = if (old.kind == TextKind.TEXT) t.text else (d.getString(COSName.CONTENTS) ?: t.text).replace("\r\n", "\n").replace('\r', '\n').trimEnd()
-        return listOf(TextBox(t.x - ox, t.y - oy, size, color, text, old.kind, old.lang, TextBox.NO_SPANS, null, 0f, old.font))
+        // Tabellen-Stil und eingestellte Breite bleiben (nur die Formatierung einzelner Zeichen passt nicht mehr zum neuen Wortlaut)
+        return listOf(TextBox(t.x - ox, t.y - oy, size, color, text, old.kind, old.lang, TextBox.NO_SPANS, old.table, old.wrapW, old.font))
     }
 
     // Notizen stehen mit zwei Nachkommastellen in der Datei: Vergleich mit etwas Luft

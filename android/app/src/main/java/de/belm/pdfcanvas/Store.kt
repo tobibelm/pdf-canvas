@@ -101,6 +101,10 @@ class Store(private val ctx: Context) {
         if (f.exists()) try {
             val o = parsed?.invoke() ?: parseInk(f.readText())
             return DocState.fromJson(o, pageCount)
+        } catch (e: OutOfMemoryError) {
+            // Speicher knapp ist kein Schaden an den Notizen: nicht als „unlesbar“ melden (dort böte die App sonst an, eine
+            // ältere Fassung darüberzuschreiben)
+            throw java.io.IOException("Zu wenig Arbeitsspeicher für diese Notizen – andere Apps schließen und noch einmal öffnen", e)
         } catch (e: Throwable) {
             // unlesbare Notizen: NICHT leer weitermachen – der nächste Strich (und der Abgleich) würde sie überschreiben.
             // Kopie, die keine Sicherungs-Runde je löscht; die Datei selbst bleibt unangetastet
@@ -420,7 +424,9 @@ class Store(private val ctx: Context) {
         val now = System.currentTimeMillis()
         if (now - p.getLong("cleanup", 0) < DAY) return
         // Bibliothek war unlesbar (Liste dann fast leer): sonst hielte das Aufräumen alles für verwaist
-        if (recentsFailed || File(recentsFile.parentFile, "recents.json.bad").let { it.exists() && it.lastModified() > now - 60 * DAY }) return
+        // (gilt, solange eine aufgehobene unlesbare Liste da ist – nach Ablauf einer Frist würden sonst alle damals nicht
+        // wieder geöffneten Notizen als verwaist in den Papierkorb und 30 Tage später endgültig gelöscht)
+        if (recentsFailed || recentsFile.parentFile?.listFiles { _, n -> n.startsWith("recents.json.bad") }?.isNotEmpty() == true) return
         p.edit().putLong("cleanup", now).apply()
         val old = now - 30 * DAY
         val shaRe = Regex("[0-9a-f]{64}")
