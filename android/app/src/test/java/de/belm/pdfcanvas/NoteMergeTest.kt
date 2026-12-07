@@ -28,6 +28,34 @@ class NoteMergeTest {
         return (0 until a.length()).map { a.getJSONObject(it).getString("id") }
     }
 
+    private fun layoutIds(json: String): List<Int> {
+        val a = JSONObject(json).getJSONArray("layout")
+        return (0 until a.length()).map { a.getJSONObject(it).getInt("id") }
+    }
+
+    private fun withLayout(json: String, vararg ids: Int) = JSONObject(json)
+        .put("layout", JSONArray().apply { ids.forEach { put(JSONObject().put("id", it).put("src", it).put("rot", 0)) } }).toString()
+
+    @Test fun geloeschteSeiteMitNeuenNotizenBleibt() {
+        val base = withLayout(doc("0" to listOf("a"), "1" to listOf("b")), 0, 1, 2)
+        // dieses Gerät schreibt auf Seite 1 weiter, das andere löscht Seite 1
+        val local = withLayout(doc("0" to listOf("a"), "1" to listOf("b", "neu")), 0, 1, 2)
+        val remote = withLayout(doc("0" to listOf("a")), 0, 2)
+        val m = NoteMerge.merge(base, local, remote, 1)
+        assertTrue(1 in layoutIds(m))
+        assertEquals(listOf("b", "neu"), strokes(m, "1"))
+        // umgekehrt: hier gelöscht, dort weitergeschrieben
+        val m2 = NoteMerge.merge(base, remote, local, 2)
+        assertTrue(1 in layoutIds(m2))
+    }
+
+    @Test fun unbearbeiteteGeloeschteSeiteFaelltWeg() {
+        val base = withLayout(doc("0" to listOf("a"), "1" to listOf("b")), 0, 1, 2)
+        val local = withLayout(doc("0" to listOf("a"), "1" to listOf("b")), 0, 1, 2)
+        val remote = withLayout(doc("0" to listOf("a")), 0, 2)
+        assertTrue(1 !in layoutIds(NoteMerge.merge(base, local, remote, 1)))
+    }
+
     @Test fun beideFuegenHinzu() {
         val base = doc("0" to listOf("a"))
         val local = doc("0" to listOf("a", "l"))

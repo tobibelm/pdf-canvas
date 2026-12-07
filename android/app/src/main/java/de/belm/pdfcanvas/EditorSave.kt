@@ -285,10 +285,12 @@ internal fun EditorActivity.saveInk(s: Session) {
             else store.autoBackup(s.sha, first = !s.savedOnce)   // Stand beim Öffnen und alle 30 Minuten
             s.savedOnce = true
             store.saveInk(text, s.sha); s.lastSha = textSha(text); histStamp[s.sha] = jsonStamp(text)
+            unsaved.remove(s.sha, s)
         }.onFailure { e ->
             // nicht stillschweigend verlieren (Speicher voll): melden und später noch einmal versuchen
             main.post {
                 s.inkDirty = true
+                unsaved[s.sha] = s
                 if (backup) s.doc.droppedInk = true
                 if (!isDestroyed) {
                     toast("Notizen nicht gesichert: ${e.message ?: e.javaClass.simpleName}")
@@ -768,9 +770,11 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
     // „ungespeichert“ bleibt stehen, bis der Export wirklich geklappt hat (sonst ginge es beim Beenden verloren)
     val app = applicationContext
     io.execute {
-        val snapshotJson = snapshot.toJsonText(saved, s.textCache)
+        var snapshotJson = ""
         val tmp = File(cacheDir, "export-$sha.pdf")
         val res = runCatching {
+            // hier drin: zu wenig Speicher beim Zusammenstellen ist ein gemeldeter Fehler, kein Absturz (der nähme ungesicherte Striche mit)
+            snapshotJson = snapshot.toJsonText(saved, s.textCache)
             // derselbe Notizen-Text kommt in die PDF (nicht ein zweites Mal bauen – bei vollen Skripten viele MB)
             opt.notesJson = snapshotJson
             val r = PdfExporter.export(app, store.pdfFile(sha), snapshot, tmp, opt)
@@ -783,7 +787,6 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                 // Notizen in der gespeicherten PDF: gemeinsamer Ausgangsstand, falls ein anderes Gerät diese Datei weiterbearbeitet
                 NoteMerge.saveBase(app, NoteMerge.fileKey(sha), snapshotJson)
             }
-            if (saf == null) remember()
             val msgs = ArrayList<String>()
             // fremde Kommentare/Stempel in der Datei, die die App nicht übernehmen kann: nur auf ausdrücklichen Wunsch überschreiben
             if ((saf != null || nc) && !overwrite && prefs.getString("foreignKept_$sha", null) == targetId(sha)) throw ForeignKept()
@@ -827,6 +830,9 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                     else "WebDAV: nicht hochgeladen (${it.deutsch()}), wird beim nächsten Speichern nachgeholt"
                 })
                 ncFailed = up.isFailure
+                // nur WebDAV: erst jetzt (hochgeladen) ist das der gespeicherte Stand – sonst hielte ein späteres Zusammenführen
+                // nie hochgeladene Striche für „dort gelöscht“
+                if (saf == null && up.isSuccess) remember()
             }
             imgMissing = opt.failedImages.get()
             if (imgMissing > 0) msgs.add("Achtung: ${if (imgMissing == 1) "1 Bild fehlt" else "$imgMissing Bilder fehlen"} in der PDF (Datei nicht lesbar oder zu wenig Speicher). Die Notizen in der App sind vollständig.")
@@ -908,7 +914,8 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                 if (!c.pdfOnly && ss != null && textEdit == null && NoteMerge.hasBase(this, sha)) mergeRemote(ss, auto = true) else showClash(sha, c)
                 return@post
             }
-            val again = exportAgain.remove(sha)
+            // ist das Dokument inzwischen wieder offen, gilt dessen (neuere) Sitzung – nicht die gemerkte geschlossene
+            val again = exportAgain.remove(sha)?.let { a -> sessions.firstOrNull { it.sha == sha } ?: a }
             if (again != null && pdfDirty(sha) && !isDestroyed) {
                 // Nachzügler exportieren (auch wenn der Tab inzwischen zu ist), danach ggf. schließen
                 finishAfterExport = false
@@ -1002,7 +1009,10 @@ internal fun EditorActivity.discard(s: Session) {
         if (p === active) updateUndo()
     }
     val json = s.doc.toJsonText(nextStamp(s))
-    runCatching { inkIo.execute { runCatching { store.saveInk(json, s.sha) } } }
+    // verworfener Stand bleibt unter „Frühere Fassungen“ (falls versehentlich getippt); Fehler melden statt schlucken
+    runCatching { inkIo.execute { runCatching { store.backupInk(s.sha); store.saveInk(json, s.sha) }.onFailure { e ->
+        main.post { android.widget.Toast.makeText(applicationContext, "Verwerfen nicht gespeichert: ${e.message ?: e.javaClass.simpleName}", android.widget.Toast.LENGTH_LONG).show() }
+    } } }
     // ohne PDF-Ziel geht der alte Stand nur so in die Nextcloud (die verworfenen Notizen sind evtl. schon oben)
     if (ncLinked(s.sha) && !ncReady(s.sha)) { notesUpPending.add(s.sha); flushNotes(s) }
     val more = sessions.any { it.changed }

@@ -62,9 +62,11 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                                 runCatching {
                                     // offline hängt der Anbieter (z. B. Nextcloud-App) gern: dann einfach die eigene Fassung öffnen
                                     val imp = importWatched(eu, sizeIn(st), 10_000) { step("Datei lesen", it) }
-                                    if (imp != s0) originalOf(imp, null, s0) { step("Datei prüfen") }
-                                    // Änderungen sind übernommen: ab jetzt gilt dieser Stand der Datei als der eigene
-                                    if (!prefs.getBoolean("foreignPages_$s0", false)) targetStamp(eu)?.let { ts -> prefs.edit().putString("exTail_$s0", ts).apply() }
+                                    // nur wenn die Datei als dieses Dokument erkannt wurde, sind ihre Änderungen übernommen. Sonst (anderes
+                                    // Programm hat sie neu geschrieben, Lesefehler) bleibt der alte Stand gemerkt – Speichern fragt dann
+                                    // statt die fremden Änderungen still zu überschreiben
+                                    val ours = imp == s0 || originalOf(imp, null, s0) { step("Datei prüfen") } == s0
+                                    if (ours && !prefs.getBoolean("foreignPages_$s0", false)) targetStamp(eu)?.let { ts -> prefs.edit().putString("exTail_$s0", ts).apply() }
                                 }
                                 prefs.edit().putString("exStamp_$s0", st).apply()
                             }
@@ -125,11 +127,15 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                             off.sha
                         } else {
                             val imp = imported!!
-                            val it = (if (noMap) null else originalOf(imp, null, store.recents().firstOrNull { r -> r.uri == uri.toString() }?.sha) { step("Datei prüfen") }) ?: imp
+                            val guess = store.recents().firstOrNull { r -> r.uri == uri.toString() }?.sha
+                            val it = (if (noMap) null else originalOf(imp, null, guess) { step("Datei prüfen") }) ?: imp
                             // vor dem Merken des Dateistands: sonst würde die Datei später nicht mehr eingelesen
                             if (it in elsewhere) throw AlreadyOpen(it, nameOf(it))
-                            // eine von PDF Canvas gespeicherte Datei: wieder dorthin speichern, ohne neu zu fragen
-                            val target = if (it != imp && canWrite(uri)) uri.toString() else store.recent(it)?.exportUri
+                            // die eigene, von PDF Canvas gespeicherte Datei: wieder dorthin speichern, ohne neu zu fragen. Eine fremde
+                            // annotierte Kopie derselben Vorlage (z. B. von Kommilitonen) wird NICHT zum Speicherziel – sonst überschriebe
+                            // das nächste Speichern deren Notizen mit den eigenen
+                            val mine = it != imp && (it == guess || store.recent(it)?.exportUri == uri.toString())
+                            val target = if (mine && canWrite(uri)) uri.toString() else store.recent(it)?.exportUri
                             store.touchRecent(uri.toString(), store.recent(it)?.name ?: name, it, target)
                             // eingelesen und zugleich Speicherziel: dieser Stand der Datei ist übernommen
                             if (target == uri.toString() && !prefs.getBoolean("foreignPages_$it", false)) targetStamp(uri)?.let { ts -> prefs.edit().putString("exTail_$it", ts).apply() }
@@ -170,7 +176,10 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
             // eben erst geschlossen und seitdem unverändert: schon ausgewertet im Speicher
             // genau der Inhalt, den die Sitzung zuletzt geschrieben hat? (SHA-256 statt einer zweiten Kopie im Speicher)
             val inkSha = inkText?.let { textSha(it) }
+            // Notizen ließen sich zuletzt nicht sichern: deren Stand im Speicher ist der neueste – nicht die ältere Datei laden
+            val failed = unsaved[s]?.takeIf { !it.superseded }
             val reuse = parked?.takeIf { pk -> pk.session.sha == s && !pk.session.superseded && inkSha != null && pk.session.lastSha == inkSha }
+                ?: failed?.let { EditorActivity.Parked(it, it.doc) }
             parked = null
             // … sonst schon auswerten, während die PDF geöffnet wird
             val parsed = if (reuse != null) null else inkText?.let { t ->
@@ -209,6 +218,8 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                 // eigene Seitenfarbe dieser PDF (sonst die allgemeine)
                 pane.view.night = paperNightFor(pane)
                 session.lastSha = inkSha
+                // übernommener, ungesicherter Stand: gleich noch einmal sichern
+                if (failed != null && ink === failed.doc) { session.inkDirty = true; main.post { saveInk(session) } }
                 pane.setLoading(false)
                 pane.view.history = if (histStamp[s] == startStamp) histories.getOrPut(s) { History() } else History().also { histories[s] = it }
                 histStamp[s] = startStamp
@@ -270,7 +281,8 @@ internal fun EditorActivity.openFailed(pane: Pane, prevSha: String?, msg: String
                 restoring = true; close()
                 pane.setLoading(true)
                 Thread({
-                    val ok = runCatching { store.saveInk(f.readText(), e.sha) }.isSuccess
+                    // die jetzige Datei vorher sichern – vielleicht war sie gar nicht kaputt (dann bleibt sie in „Frühere Fassungen“)
+                    val ok = runCatching { val text = f.readText(); store.backupInk(e.sha); store.saveInk(text, e.sha) }.isSuccess  // erst lesen: das Sichern räumt alte Fassungen auf
                     main.post {
                         if (isDestroyed) return@post
                         if (ok) { toast("Frühere Fassung geladen"); open(pane, sha = e.sha) }
@@ -473,7 +485,8 @@ internal fun EditorActivity.syncNotes(pane: Pane, s: Session) {
 /** Dokument neu aus der App laden, ohne vorher zu speichern (nach „Fassung aus der Nextcloud“). */
 internal fun EditorActivity.reload(pane: Pane) {
     val s = pane.s ?: return
-    textEdit?.cancel?.invoke()
+    // Text in diesem Fenster gehört zum alten Stand (wird verworfen); im anderen Fenster getippter bleibt – übernehmen statt wegwerfen
+    textEdit?.let { if (it.view == null || it.view === pane.view) it.cancel() else it.commit() }
     pane.view.clearSelection()
     detach(pane)
     s.renderer.close(); s.index.close()
