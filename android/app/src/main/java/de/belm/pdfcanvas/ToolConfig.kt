@@ -19,6 +19,8 @@ class ToolStyle(
     var opacity: Float = 1f,
     /** Unterstreichen: wellig statt gerade. */
     var wavy: Boolean = false,
+    /** Textmarker: auf PDF-Text aufgesetzt markiert er den Text (wie „Text markieren“), sonst malt er frei. */
+    var smart: Boolean = true,
 ) {
     val widthPt get() = widthMm * MM
     /** Farbe inkl. Deckkraft als Alpha. */
@@ -97,8 +99,6 @@ class ToolConfig(private val prefs: SharedPreferences) {
     var shapeFill = 0
     /** Formen gestrichelt zeichnen. */
     var shapeDash = false
-    /** Textmarker auf einer Textzeile wird zur Text-Markierung (sonst normaler Strich). */
-    var smartMarker = true
     /** Stil der gerade gewählten Form. */
     val shape: ToolStyle get() = shapeStyles.getOrPut(shapeKind) {
         ToolStyle(prefs.getInt("shape_${shapeKind.key}_Color", shapeBase.color), prefs.getFloat("shape_${shapeKind.key}_Width", shapeBase.widthMm))
@@ -160,6 +160,8 @@ class ToolConfig(private val prefs: SharedPreferences) {
                 markers[i].widthMm = prefs.getFloat("mk${i}Width", markers[i].widthMm)
             }
         }
+        // „Text erkennen“ je Marker; früher ein Schalter für alle – der gilt dann als Startwert
+        for (i in markers.indices) markers[i].smart = prefs.getBoolean("mk${i}Smart", prefs.getBoolean("smartMarker", true))
         activeMarker = prefs.getInt("activeMarker", 0).coerceIn(0, markers.size - 1)
         val nh = prefs.getInt("hiliteCount", -1)
         if (nh < 0) {
@@ -199,7 +201,6 @@ class ToolConfig(private val prefs: SharedPreferences) {
         shapeKind = Shape.of(prefs.getString("shapeKind", null))
         shapeFill = prefs.getInt("shapeFill", 0)
         shapeDash = prefs.getBoolean("shapeDash", false)
-        smartMarker = prefs.getBoolean("smartMarker", true)
         text.color = prefs.getInt("textColor", text.color)
         tape.color = prefs.getInt("tapeColor", tape.color)
         tape.widthMm = prefs.getFloat("tapeWidth", tape.widthMm)
@@ -228,7 +229,7 @@ class ToolConfig(private val prefs: SharedPreferences) {
                 .putBoolean("pen${i}Pressure", pens[i].pressure).putFloat("pen${i}Strength", pens[i].strength)
                 .putFloat("pen${i}Opacity", pens[i].opacity)
         }
-        for (i in markers.indices) e.putInt("mk${i}Color", markers[i].color).putFloat("mk${i}Width", markers[i].widthMm)
+        for (i in markers.indices) e.putInt("mk${i}Color", markers[i].color).putFloat("mk${i}Width", markers[i].widthMm).putBoolean("mk${i}Smart", markers[i].smart)
         for (i in hilites.indices) e.putInt("hl${i}Color", hilites[i].color)
         for (i in underlines.indices) e.putInt("ul${i}Color", underlines[i].color).putBoolean("ul${i}Wavy", underlines[i].wavy)
         for ((k, st) in shapeStyles) e.putInt("shape_${k.key}_Color", st.color).putFloat("shape_${k.key}_Width", st.widthMm)
@@ -238,7 +239,7 @@ class ToolConfig(private val prefs: SharedPreferences) {
             .putInt("underlineCount", underlines.size).putInt("activeUnderline", activeUnderline)
             .putString("paper", paper.toJson().toString()).putBoolean("eraserPartial", eraserPartial)
             .putString("lassoWhat", lassoWhat.joinToString(",")).putString("eraseWhat", eraseWhat.joinToString(",")).putBoolean("autoShape", autoShape).putBoolean("autoLine", autoLine).putBoolean("lassoRect", lassoRect).putBoolean("snipRect", snipRect)
-            .putString("shapeKind", shapeKind.key).putInt("shapeFill", shapeFill).putBoolean("shapeDash", shapeDash).putBoolean("smartMarker", smartMarker).remove("underlineWavy")
+            .putString("shapeKind", shapeKind.key).putInt("shapeFill", shapeFill).putBoolean("shapeDash", shapeDash).remove("underlineWavy")
             .putInt("textColor", text.color).putFloat("textSize", textSizePt)
             .putInt("tapeColor", tape.color).putFloat("tapeWidth", tape.widthMm).putInt("tapeStyle", tapeStyle)
             .putFloat("eraserDp", eraserDp)

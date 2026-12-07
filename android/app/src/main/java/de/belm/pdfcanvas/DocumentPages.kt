@@ -171,6 +171,8 @@ fun DocumentView.setNotebookPaper(own: Paper, all: Boolean) {
 internal const val CANVAS_GROW_PT = 300 * MM
 /** … bis höchstens so weit je Richtung (≈ 7 m; PDF-Seiten dürfen nicht beliebig groß werden). */
 internal const val CANVAS_MAX_PT = 20000f
+/** Leinwand-Muster wird in Blöcken dieser Größe (pt) um den sichtbaren Teil aufgenommen. */
+internal const val CANVAS_PATTERN_CELL = 1024f
 
 /**
  * Unendliche Leinwand: kommt die Ansicht einem Rand näher als eine Bildschirmbreite/-höhe, wächst er in diese Richtung
@@ -178,7 +180,8 @@ internal const val CANVAS_MAX_PT = 20000f
  */
 internal fun DocumentView.growCanvas() {
     val d = doc ?: return
-    if (!d.canvas || sizes.isEmpty() || width == 0 || !initialized) return
+    // während eines Flings nicht: computeScroll überschriebe die Ausgleichs-Verschiebung (Inhalt spränge); danach kommt settle
+    if (!d.canvas || sizes.isEmpty() || width == 0 || !initialized || !scroller.isFinished) return
     val pg = d.page(pid(0))
     val e = ext(0)
     val vl = -tx / scale - lefts[0]; val vr = (width - tx) / scale - lefts[0]

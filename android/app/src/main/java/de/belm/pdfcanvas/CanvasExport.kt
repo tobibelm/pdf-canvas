@@ -35,9 +35,17 @@ object CanvasExport {
             pg.images.any { RectF.intersects(r, it.bounds()) } ||
             pg.highlights.any { h -> (0 until h.rects.size / 4).any { k -> r.intersects(h.rects[4 * k], h.rects[4 * k + 1], h.rects[4 * k + 2], h.rects[4 * k + 3]) } }
 
-    /** Snapshot so verändern, dass der Rand von Seite 0 genau bis [r] reicht (dort wird Papier gezeichnet). */
+    /**
+     * Snapshot so verändern, dass der Rand von Seite 0 genau bis [r] reicht (dort wird Papier gezeichnet), und alles
+     * außerhalb weglassen – sonst stünde es unsichtbar (nur weggeschnitten) mit in der Datei.
+     */
     fun fitMargins(snap: DocState, w: Float, h: Float, r: RectF) {
         val pg = snap.page(snap.layout[0].id)
+        pg.strokes.retainAll { r.intersects(it.minX, it.minY, it.maxX, it.maxY) }
+        pg.texts.retainAll { RectF.intersects(r, it.bounds()) }
+        pg.images.retainAll { RectF.intersects(r, it.bounds()) }
+        pg.highlights.retainAll { h -> (0 until h.rects.size / 4).any { k -> r.intersects(h.rects[4 * k], h.rects[4 * k + 1], h.rects[4 * k + 2], h.rects[4 * k + 3]) } }
+        pg.links.clear()
         pg.marginL = max(0f, -r.left); pg.marginT = max(0f, -r.top)
         pg.marginPt = max(0f, r.right - w); pg.marginB = max(0f, r.bottom - h)
     }

@@ -121,6 +121,14 @@ R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über 
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
 
+### Neu in 0.37.1
+- Textmarker ist jetzt ein Werkzeug für beides: auf PDF-Text aufgesetzt markiert er den Text live Zeichen für Zeichen (wie „Text markieren“, in der Markerfarbe), daneben malt er frei. „Text markieren“ ist deshalb aus der Leiste genommen (im Leisten-Katalog weiter zu finden).
+- „Text erkennen“ wird pro Textmarker gespeichert, nicht mehr für alle gemeinsam.
+- Behoben: Papier je Randseite ging beim Speichern verloren, wenn sich sonst nichts an der Seite geändert hatte; beim Zusammenführen mit einem anderen Gerät wurde es nicht übernommen.
+- Behoben: Stifttaste „Normal schreiben“ war nach dem Neustart wieder Radierer.
+- Leinwand: Punktpapier bremste beim Zoomen stark (Muster wurde über die ganze Leinwand gezeichnet); Schwung in Richtung Rand ließ den Inhalt springen; Rückgängig konnte den gewachsenen Platz wieder verkleinern; Ausschnitt-Export enthielt unsichtbar alles außerhalb des Ausschnitts – jetzt nur noch den Ausschnitt.
+- Graph: nach Löschen und Neuanlegen einer Funktion bekamen zwei Funktionen dieselbe Farbe (Tabelle zeigte falsche Namen / „?“).
+
 ### Neu in 0.37.0
 - Unendliche Leinwand (Neu / Öffnen → „Unendliche Leinwand“): Papier ohne Seitengrenzen, wächst beim Schieben in jede Richtung mit (bis etwa 7 m je Richtung), alle Werkzeuge wie gewohnt. Bleibt in der App – beim Schließen wird nicht nach einem Speicherort gefragt.
 - Leinwand exportieren (Menü → „Leinwand exportieren …“): alles mit Inhalt oder genau der sichtbare Bereich, als PDF (eine große Seite oder A4-Blätter, leere Blätter fallen weg) oder als PNG-Bild.

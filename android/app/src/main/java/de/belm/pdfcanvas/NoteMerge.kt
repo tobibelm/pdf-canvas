@@ -154,7 +154,7 @@ object NoteMerge {
 
     private fun mergePage(b: JSONObject?, l: JSONObject, r: JSONObject): JSONObject {
         val out = JSONObject(l.toString())
-        for (k in listOf("margin", "ml", "mt", "mb", "paper")) pick(b, l, r, k)?.let { out.put(k, it) } ?: out.remove(k)
+        for (k in listOf("margin", "ml", "mt", "mb", "paper", "sides")) pick(b, l, r, k)?.let { out.put(k, it) } ?: out.remove(k)
         for (k in LISTS) {
             val la = l.optJSONArray(k) ?: JSONArray()
             val ra = r.optJSONArray(k) ?: JSONArray()

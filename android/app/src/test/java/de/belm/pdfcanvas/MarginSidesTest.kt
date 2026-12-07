@@ -25,6 +25,17 @@ class MarginSidesTest {
         assertEquals(dots, back.sidePaper(0, Paper.DEFAULT))
     }
 
+    @Test fun seitenAenderungTrotzCacheGespeichert() {
+        val d = DocState("a".repeat(64), 1)
+        d.page(0).marginPt = 90 * MM
+        val cache = PageTextCache()
+        d.toJsonText(cache = cache)
+        // nur das Papier rechts ändert sich: der Zwischenspeicher darf nicht den alten Stand liefern
+        d.page(0).sides = listOf(null, null, lines, null)
+        val back = DocState.fromJson(JSONObject(d.toJsonText(cache = cache)), 1).page(0)
+        assertEquals(lines, back.sidePaper(2, Paper.DEFAULT))
+    }
+
     @Test fun ohneSeitenKeinFeld() {
         val d = DocState("a".repeat(64), 1)
         d.page(0).marginPt = 90 * MM
