@@ -256,7 +256,7 @@ fun DocumentView.selectionKinds(): List<Pair<String, Int>> {
     return out.toList()
 }
 
-internal fun DocumentView.kindOf(st: Stroke) = when { st.tool == Tool.MARKER -> "marker"; st.shape != null -> "shape"; else -> "pen" }
+internal fun DocumentView.kindOf(st: Stroke) = when { st.tool == Tool.TAPE -> "tape"; st.tool == Tool.MARKER -> "marker"; st.shape != null -> "shape"; else -> "pen" }
 
 /** Nur eine Art umfärben ([kind] wie in [selectionKinds]), null = alles. */
 fun DocumentView.recolorSelection(color: Int, kind: String?) {

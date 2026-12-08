@@ -135,6 +135,21 @@ internal fun trimWs(c: List<CharBox>, lo0: Int, hi0: Int): Pair<Int, Int> {
     return lo to hi
 }
 
+/** Bearbeitete Markierung umfärben (Deckkraft bleibt, ein Rückgängig-Schritt). */
+internal fun DocumentView.recolorEditedHighlight(color: Int) {
+    val h = tsEdit ?: return
+    val d = doc ?: return
+    val id = pid(tsEditPage)
+    val pg = d.page(id)
+    val k = pg.highlights.indexOf(h)
+    if (k < 0) return
+    history.touch(d, id)
+    val nh = Highlight(h.rects, (color and 0xFFFFFF) or (h.color and 0xFF000000.toInt()), h.text, h.kind)
+    pg.highlights[k] = nh
+    tsEdit = nh
+    changed(listOf(id))
+}
+
 /** Bearbeitete Markierung löschen. */
 internal fun DocumentView.deleteEditedHighlight() {
     val h = tsEdit ?: return

@@ -156,8 +156,14 @@ internal fun EditorActivity.recognizeSelection() {
                 // Bruch / Wurzel: Teile einzeln erkennen und zusammensetzen (steht dann als erster Vorschlag)
                 val plan = MathLayout.parse(strokes)
                 if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) android.util.Log.d("MathLayout", "plan=" + plan.map { it.javaClass.simpleName } + " strokes=" + strokes.joinToString { s -> (0 until s.n).joinToString(",", "[", "]") { "%.0f/%.0f".format(s.x(it), s.y(it)) } })
-                if (MathLayout.isPlain(plan) || MathLayout.onlyScripts(plan) && InkRecog.wordy(c.firstOrNull().orEmpty())) {
-                    if (c.isEmpty()) toast("Nichts erkannt") else recognizedDialog(s.page, RectF(s.bounds), strokes, c, null)
+                // gewählte Art (oben im Ergebnis umstellbar): Text = nur Schrift, Formel = als Rechnung/Formel lesen
+                val mode = prefs.getInt("recogMode", RECOG_AUTO)
+                val asText = mode == RECOG_TEXT || mode == RECOG_AUTO && (MathLayout.isPlain(plan) || MathLayout.onlyScripts(plan) && InkRecog.wordy(c.firstOrNull().orEmpty()))
+                if (c.isEmpty() && (asText || MathLayout.isPlain(plan))) toast("Nichts erkannt")
+                else if (asText) recognizedDialog(s.page, RectF(s.bounds), strokes, c, null)
+                else if (MathLayout.isPlain(plan)) {
+                    // Formel ohne Bruch/Wurzel: Vorschläge, die sich ausrechnen lassen, nach vorn
+                    recognizedDialog(s.page, RectF(s.bounds), strokes, c.sortedByDescending { t -> InkRecog.calcExpr(t)?.let { e -> calc.peek(e) != null } == true }, null)
                 } else {
                     val busy2 = ui.busy("Erkenne Formel …")
                     MathLayout.eval(plan, InkRecog::leaf) { out ->
@@ -183,14 +189,24 @@ internal fun EditorActivity.recognizeSelection() {
 }
 
 /** Erkannter Text (änderbar) + was man damit machen kann. */
+private const val RECOG_AUTO = 0
+private const val RECOG_TEXT = 1
+private const val RECOG_FORMULA = 2
+
 private fun EditorActivity.recognizedDialog(page: Int, area: RectF, strokes: List<Stroke>, cands: List<String>, tex: String?) {
     val v = active.view
+    val mode = prefs.getInt("recogMode", RECOG_AUTO)
     // Größe und Farbe wie die Handschrift: Schrifthöhe ≈ 60 % der Zeilenhöhe der Auswahl (mehrzeilig: grob geteilt)
     val color = strokes.groupingBy { it.color }.eachCount().maxByOrNull { it.value }?.key ?: cfg.text.color
     ui.dialog("Erkannt", width = 440) { c, close ->
-        // sieht es nach Rechnung aus, den Vorschlag nehmen, der sich auch ausrechnen lässt (z. B. „sin(30)“ statt „Sin 30“)
-        val first = cands.firstOrNull { t -> InkRecog.calcExpr(t)?.let { e -> calc.peek(e) != null } == true }
-            ?.takeIf { cands[0].any { it.isDigit() } } ?: cands[0]
+        // Art umstellen: noch einmal erkennen (die Auswahl ist noch da)
+        ui.segmented(c, listOf("Automatisch", "Text", "Formel"), mode) { m ->
+            if (m == mode) return@segmented
+            prefs.edit().putInt("recogMode", m).apply(); close(); recognizeSelection()
+        }
+        // sieht es nach Rechnung aus, den Vorschlag nehmen, der sich auch ausrechnen lässt (z. B. „sin(30)“ statt „Sin 30“) – nicht bei „Text“
+        val first = if (mode == RECOG_TEXT) cands[0] else cands.firstOrNull { t -> InkRecog.calcExpr(t)?.let { e -> calc.peek(e) != null } == true }
+            ?.takeIf { mode == RECOG_FORMULA || cands[0].any { it.isDigit() } } ?: cands[0]
         val field = ui.field(c, "Text (zum Korrigieren antippen)", first)
         if (cands.size > 1) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
