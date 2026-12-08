@@ -224,7 +224,7 @@ internal fun DocumentView.startInk(e: MotionEvent, idx: Int) {
         tool == Tool.TEXT -> Mode.TEXT_TAP
         tool == Tool.HILITE || tool == Tool.UNDERLINE -> startHilite(p)
         // Textmarker auf Text aufgesetzt: wie „Text markieren“ (live Zeichen für Zeichen), sonst frei malen
-        tool == Tool.MARKER && cfg.freeMarker.smart && markerOnText(p, sx, sy) -> { markerHilite = true; Mode.HILITE }
+        tool == Tool.MARKER && cfg.smarting && buttonPrev == null && markerOnText(p, sx, sy) -> { markerHilite = true; Mode.HILITE }
         tool == Tool.NONE -> Mode.NONE
         else -> Mode.DRAW
     }
@@ -278,7 +278,7 @@ internal fun DocumentView.startInk(e: MotionEvent, idx: Int) {
 /** Strich auf [inkPage] anfangen: beim Aufsetzen oder sobald der Stift von außen die Seite erreicht. */
 internal fun DocumentView.beginStroke(e: MotionEvent, idx: Int, sx: Float, sy: Float) {
     val marker = tool == Tool.MARKER
-    cur = Stroke(if (marker) Tool.MARKER else Tool.PEN, if (marker) cfg.marker.color else cfg.pen.inkColor)
+    cur = Stroke(if (marker) Tool.MARKER else Tool.PEN, if (marker) inkMarker().color else cfg.pen.inkColor)
     lastW = 0f
     straight = false; shaped = false
     // Halbtransparentes (Marker, Stift mit Deckkraft) würde sich im Front-Buffer an den Fugen verdunkeln
@@ -414,7 +414,7 @@ internal fun DocumentView.addPoint(sxIn: Float, syIn: Float, pressure: Float) {
     // Punkte unter ~1,2 px Abstand sind Digitizer-Zittern, keine Bewegung
     if (c.n > 0 && hypot(x - c.x(c.n - 1), y - c.y(c.n - 1)) < 1.2f / scale) return
     val w = if (c.tool == Tool.MARKER) {
-        cfg.marker.widthPt
+        inkMarker().widthPt
     } else {
         val target = cfg.penWidth(cfg.pen, pressure, inkIsStylus)
         // Druck leicht glätten, sonst flackert die Breite
@@ -567,7 +567,7 @@ internal fun DocumentView.finishInk() {
                 if (tiny) tapSelect(downX, downY, inside = true)
                 val id = pid(inkPage)
                 // smarter Textmarker: auf einer Textzeile wird daraus eine saubere Text-Markierung
-                val smart = !tiny && mode == Mode.DRAW && c.tool == Tool.MARKER && cfg.freeMarker.smart &&
+                val smart = !tiny && mode == Mode.DRAW && c.tool == Tool.MARKER && cfg.smarting && buttonPrev == null &&
                     run { history.touch(d, id); smartHilite(c, inkPage) }
                 if (smart) changed(listOf(id))
                 if (!tiny && !smart) {
@@ -779,7 +779,7 @@ internal fun DocumentView.textTapAt(p: Int, sx: Float, sy: Float) {
         // in den gerade getippten Text: nur den Cursor setzen
         listener?.onDraftCursor(draftIndexAt(dr, lx, ly))
     } else {
-        val hit = doc?.peek(pid(p))?.texts?.lastOrNull { it.bounds().apply { inset(-tol, -tol) }.contains(lx, ly) }
+        val hit = doc?.peek(pid(p))?.texts?.lastOrNull { it !== draftHides && it.bounds().apply { inset(-tol, -tol) }.contains(lx, ly) }
         // vorhandenes Feld: erst auswählen (verschieben, Größe), nochmal antippen = bearbeiten
         if (hit != null) { tapSelect(sx, sy); return }
         listener?.onTextRequest(p, lx, ly - cfg.textSizePt * 0.6f, null)

@@ -37,7 +37,10 @@ object OfflineSync {
                 val l = Nextcloud.link(app, sha) ?: continue
                 if (store.inkSavedAt(sha) <= l.syncedAt) continue
                 val json = store.inkJson(sha) ?: continue
-                if (runCatching { Nextcloud.pushInk(app, sha, json, img) }.getOrDefault(false)) n++
+                val r = runCatching { Nextcloud.pushInk(app, sha, json, img) }
+                if (r.getOrDefault(false)) n++
+                // Server nicht erreichbar: die übrigen nicht auch noch einzeln durchprobieren (je bis zu 15 s)
+                if (r.exceptionOrNull()?.let { Nextcloud.isOffline(it) } == true) break
             }
             return n
         } finally { running.set(false) }

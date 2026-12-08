@@ -160,7 +160,8 @@ object AnnotSync {
         // alle Anmerkungen weg und nichts Neues: das war kein Löschen von Hand, sondern ein Programm, das Anmerkungen
         // fest einzeichnet oder verwirft – die Notizen dann auf keinen Fall leeren
         // (auch bei wenigen: lieber eine von Hand gelöschte Anmerkung behalten als Notizen verlieren)
-        if (owned > 0 && missing == owned && fresh == 0) return null
+        // (nur wenn auch nichts Fremdes dazukam – sonst würde das Fremde nicht als „nicht überschreiben“ vermerkt)
+        if (owned > 0 && missing == owned && fresh == 0 && kept == 0) return null
         return if (out.isEmpty() && kept == 0) null else Changes(out, kept)
     }
 
@@ -236,6 +237,13 @@ object AnnotSync {
         }
     }
 
+    // obere linke Ecke auf der Seite, wie angezeigt: bei gedrehten Seiten ist das nicht (llx, ury) im PDF-Raum
+    // (sonst wanderte eine Notiz bei jedem Einlesen um die Symbolgröße)
+    private fun left(f: AnnotImport.Frame, r: com.tom_roush.pdfbox.pdmodel.common.PDRectangle) =
+        minOf(f.x(r.lowerLeftX, r.lowerLeftY), f.x(r.upperRightX, r.upperRightY))
+    private fun top(f: AnnotImport.Frame, r: com.tom_roush.pdfbox.pdmodel.common.PDRectangle) =
+        minOf(f.y(r.lowerLeftX, r.lowerLeftY), f.y(r.upperRightX, r.upperRightY))
+
     private fun norm(s: String) = s.replace("\r\n", "\n").replace('\r', '\n').trimEnd()
 
     /** Der Text einer Textfeld-Anmerkung, wie sie jetzt in der PDF steht. null = unverändert, leer = Text gelöscht. */
@@ -246,7 +254,10 @@ object AnnotSync {
             // Notiz: Wortlaut und Lage übernehmen (Symbolgröße bleibt)
             val raw = norm(d.getString(COSName.CONTENTS) ?: "")
             if (raw.isBlank()) return emptyList()
-            val x = f.x(r.lowerLeftX, r.upperRightY) - ox; val y = f.y(r.lowerLeftX, r.upperRightY) - oy
+            // Notiz-Symbol: Programme setzen es auf ihre eigene Größe (z. B. 18 × 20) und halten dabei die obere linke Ecke im
+            // PDF-Raum fest – also von dort aus mit der eigenen Symbolgröße rechnen (bei gedrehten Seiten zählt das)
+            val sq = com.tom_roush.pdfbox.pdmodel.common.PDRectangle(r.lowerLeftX, r.upperRightY - TextBox.NOTE_ICON_PT, TextBox.NOTE_ICON_PT, TextBox.NOTE_ICON_PT)
+            val x = left(f, sq) - ox; val y = top(f, sq) - oy
             val moved = abs(x - old.x) > EPS || abs(y - old.y) > EPS
             if (raw == norm(old.text) && !moved) return null
             return listOf(old.with(text = raw).at(if (moved) x else old.x, if (moved) y else old.y))
@@ -257,7 +268,7 @@ object AnnotSync {
         val (size1, col1) = AnnotImport.textStyle(d)
         val size = if (abs(size1 - old.size.coerceIn(4f, 144f)) > 0.01f) size1 else old.size
         val color = if (near(col1, old.color)) old.color else recolor(old.color, col1)
-        val x = f.x(r.lowerLeftX, r.upperRightY) + TEXT_PAD - ox; val y = f.y(r.lowerLeftX, r.upperRightY) + TEXT_PAD - oy
+        val x = left(f, r) + TEXT_PAD - ox; val y = top(f, r) + TEXT_PAD - oy
         val moved = abs(x - old.x) > EPS || abs(y - old.y) > EPS
         if (raw == norm(old.text)) {
             if (!moved && size == old.size && color == old.color) return null

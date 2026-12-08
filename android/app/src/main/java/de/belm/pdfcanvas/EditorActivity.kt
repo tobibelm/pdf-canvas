@@ -406,6 +406,8 @@ class EditorActivity : Activity() {
     internal var tableTool = false
     /** Notiz-Knopf: Tippen setzt eine Notiz (Zettel mit Symbol) statt eines Textfelds. */
     internal var noteTool = false
+    /** Smart-Marker (Werkzeug MARKER, markiert auf Text den Text) statt des freien Textmarkers. */
+    internal var smartTool = false
     /** Leiste über ausgewähltem PDF-Text */
     internal var textBar: PopupWindow? = null
     /** Sprachausgabe (Vorlesen), erst beim ersten Gebrauch angelegt */
@@ -537,6 +539,8 @@ class EditorActivity : Activity() {
         }
         hiliteMode = currentTool == Tool.HILITE || (currentTool != Tool.MARKER && prefs.getBoolean("hiliteMode", false))
         cfg.hiliting = currentTool == Tool.HILITE
+        smartTool = currentTool == Tool.MARKER && prefs.getBoolean("smartTool", false)
+        cfg.smarting = smartTool
         runCatching { JSONArray(prefs.getString("tabs", "[]")).let { a -> for (i in 0 until a.length()) tabs.add(a.getString(i)) } }
         tabs.retainAll { store.pdfFile(it).exists() }
 
@@ -699,6 +703,8 @@ class EditorActivity : Activity() {
     internal fun activate(p: Pane) {
         if (!::active.isInitialized || active === p) { if (::active.isInitialized) panes.forEach { it.showActive(it === active) }; return }
         active.view.clearSelection()
+        // Suchtreffer gehören zum Dokument des vorigen Fensters – sonst sprängen Weiter/Zurück im anderen
+        if (searchBar.visibility == View.VISIBLE) closeSearchNav()
         active = p
         panes.forEach { it.showActive(it === active); updateLabel(it) }
         updateUndo(); updateSaveBadge()
@@ -736,7 +742,7 @@ class EditorActivity : Activity() {
     internal var redoBtn: ToolButton? = null
 
     /** Womit gerade geschrieben wird – für „Letztes Werkzeug“ und den Radierer auf Fingertipp. */
-    internal data class ToolState(val tool: Tool, val snip: Boolean, val idx: Int, val shape: Shape?)
+    internal data class ToolState(val tool: Tool, val snip: Boolean, val idx: Int, val shape: Shape?, val smart: Boolean = false)
     internal var toolNow: ToolState? = null
     internal var toolPrev: ToolState? = null
 
@@ -1148,7 +1154,8 @@ class EditorActivity : Activity() {
                 // offene Dokumente: mit dem Server abgleichen (holt Änderungen anderer Geräte, lädt eigene hoch, führt zusammen)
                 for (p in panes) { val ps = p.s ?: continue; if (ncLinked(ps.sha) && ps.sha !in clashPending && !ps.superseded) syncNotes(p, ps) }
                 val skip = sessions.map { it.sha }.toSet()
-                io.execute { OfflineSync.pushPending(this, skip) }
+                // eigener Faden: hängt der Server, wartet das Speichern der PDF (io) nicht dahinter
+                Thread({ OfflineSync.pushPending(this, skip) }, "offline-push").start()
             }
         }
     }
@@ -1257,7 +1264,8 @@ class EditorActivity : Activity() {
         /** Alle Werkzeuge und Aktionen, die in die Leiste können: Schlüssel, Icon, Name. */
         internal val CATALOG = listOf(
             Triple("pen", R.drawable.ic_pen, "Stift"), Triple("marker", R.drawable.ic_marker, "Textmarker"),
-            Triple("hilite", R.drawable.ic_hilite, "Text markieren"), Triple("underline", R.drawable.ic_underline, "Unterstreichen"),
+            Triple("hilite", R.drawable.ic_hilite, "Text markieren"), Triple("smart", R.drawable.ic_smartmarker, "Smart-Marker"),
+            Triple("underline", R.drawable.ic_underline, "Unterstreichen"),
             Triple("text", R.drawable.ic_text, "Text"), Triple("table", R.drawable.ic_table, "Tabelle"), Triple("note", R.drawable.ic_note, "Notiz"),
             Triple("eraser", R.drawable.ic_eraser, "Radierer"), Triple("lasso", R.drawable.ic_lasso, "Auswahl"), Triple("snip", R.drawable.ic_snip, "Ausschnitt"),
             Triple("tape", R.drawable.ic_tape, "Abdeckband"),
@@ -1268,7 +1276,7 @@ class EditorActivity : Activity() {
             Triple("calc", R.drawable.ic_calc, "Rechner"), Triple("graph", R.drawable.ic_graph, "Graph"), Triple("margin", R.drawable.ic_margin, "Rand & Papier"),
         )
         internal val CATALOG_GROUPS = listOf(
-            "Schreiben" to listOf("pen", "marker", "hilite", "underline", "text", "table", "note", "eraser", "lasso", "snip", "tape"),
+            "Schreiben" to listOf("pen", "marker", "hilite", "smart", "underline", "text", "table", "note", "eraser", "lasso", "snip", "tape"),
             "Zeichnen" to listOf("shape", "ruler", "calc", "graph"),
             "Einfügen" to listOf("insert", "image", "camera", "page", "margin"),
         )

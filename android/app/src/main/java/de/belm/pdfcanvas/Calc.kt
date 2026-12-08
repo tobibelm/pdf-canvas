@@ -362,7 +362,14 @@ class EtCalc {
             return x.pow(Cx(1 / k))
         }
 
-        fun fn(name: String, a: Cx): Cx = fin(fn0(name, a))
+        fun fn(name: String, a: Cx): Cx {
+            // diese rechnen nur mit dem Realteil: bei komplexem Argument still falsch (sin(j) = 0) – lieber melden
+            // (winziger Imaginärteil aus Rundung, z. B. e^(jπ)+1, zählt als reell)
+            if (name in REAL_ONLY && !a.isReal && abs(a.im) >= 1e-12 * maxOf(1.0, abs(a.re))) throw CalcError("Math ERROR: $name nur für reelle Zahlen")
+            return fin(fn0(name, a))
+        }
+        private val REAL_ONLY = setOf("sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+            "asinh", "acosh", "atanh", "cbrt", "floor", "ceil")
 
         private fun fn0(name: String, a: Cx): Cx = when (name) {
             "sqrt" -> if (a.im == 0.0 && a.re < 0) Cx(0.0, kotlin.math.sqrt(-a.re)) else a.pow(Cx(0.5))

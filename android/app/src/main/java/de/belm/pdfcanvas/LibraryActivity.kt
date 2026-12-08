@@ -1410,6 +1410,7 @@ class LibraryActivity : Activity() {
         val base = rawName.trim().ifEmpty { "Neu ${stamp()}" }.replace(Regex("[\\\\/:*?\"<>|]"), "_").removeSuffix(".pdf")
         val pd = ui.busy("Erstelle $base.pdf …")
         net.execute {
+            var folderErr: String? = null
             val r = runCatching {
                 val out = File.createTempFile("new", ".pdf", cacheDir)
                 make(out)
@@ -1423,12 +1424,16 @@ class LibraryActivity : Activity() {
                 while (name.lowercase() in taken) name = "$base (${i++}).pdf"
                 store.touchRecent("local:$name", name, sha)
                 // aus einem Ordner heraus angelegt: gleich dort speichern und damit verbinden
-                if (target?.tree != null && target.docId != null) {
-                    val dst = Folders.copyFileInto(this, store.pdfFile(sha), target.tree, target.docId, name)
-                    store.touchRecent(dst.toString(), name, sha, dst.toString())
-                } else if (target?.acc != null && target.folder != null) {
-                    Nextcloud.uploadNew(this, sha, store.pdfFile(sha), target.folder, name, target.acc)
-                }
+                // klappt das nicht (gleicher Name schon im Ordner, offline …), ist das Dokument trotzdem angelegt: öffnen und sagen,
+                // statt „fehlgeschlagen“ zu melden und es still in der Bibliothek liegen zu lassen
+                runCatching {
+                    if (target?.tree != null && target.docId != null) {
+                        val dst = Folders.copyFileInto(this, store.pdfFile(sha), target.tree, target.docId, name)
+                        store.touchRecent(dst.toString(), name, sha, dst.toString())
+                    } else if (target?.acc != null && target.folder != null) {
+                        Nextcloud.uploadNew(this, sha, store.pdfFile(sha), target.folder, name, target.acc)
+                    }
+                }.onFailure { folderErr = it.deutsch() }
                 sha to name
             }
             if (r.isSuccess) runCatching { after?.invoke() }
@@ -1436,6 +1441,7 @@ class LibraryActivity : Activity() {
                 if (dead()) return@post
                 pd.dismiss()
                 r.onSuccess { (sha, name) ->
+                    folderErr?.let { toast("Angelegt, aber nicht im Ordner gespeichert: $it – beim Speichern Ort wählen") }
                     grid.pause()
                     startActivity(Intent(this, EditorActivity::class.java).putExtra(EditorActivity.EXTRA_SHA, sha).putExtra(EditorActivity.EXTRA_NAME, name))
                 }.onFailure { toast("Erstellen fehlgeschlagen: ${it.deutsch()}") }

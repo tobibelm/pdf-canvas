@@ -71,8 +71,8 @@ internal fun EditorActivity.insertImage(pane: Pane, uri: Uri, temp: File? = null
             r.onSuccess { (name, w, h) ->
                 val place = place@{
                     if (sha0 != null && pane.s?.sha != sha0) { pane.view.imageAt = null; toast("Bild nicht eingefügt – inzwischen ist ein anderes Dokument offen", long = true); return@place }
-                    currentTool = Tool.LASSO; cfg.hiliting = false; snip = false
-                    panes.forEach { it.view.tool = Tool.LASSO }
+                    currentTool = Tool.LASSO; cfg.hiliting = false; cfg.smarting = false; snip = false
+                    panes.forEach { it.view.buttonPrev = null; it.view.tool = Tool.LASSO }
                     updateToolUi()
                     val p = pane.view.addImage(name, w, h)
                     toast("Bild auf Seite ${p + 1}. Ziehen verschiebt, Lupe skaliert", long = true)

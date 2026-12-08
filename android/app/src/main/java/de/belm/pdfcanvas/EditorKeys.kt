@@ -56,7 +56,7 @@ private fun EditorActivity.tool(key: String, t: Tool): Boolean {
     val slot = slots.firstOrNull { it.key == key || it.key.startsWith("$key:") }
     when (t) {
         Tool.PEN -> pick(Tool.PEN, -1, slot?.btn ?: root, openPanel = false)
-        Tool.MARKER -> pick(Tool.MARKER, -1, slot?.btn ?: root, openPanel = false)
+        Tool.MARKER -> { smartTool = false; pick(Tool.MARKER, -1, slot?.btn ?: root, openPanel = false) }
         else -> pick(t, -1, slot?.btn ?: root, openPanel = false)
     }
     return true

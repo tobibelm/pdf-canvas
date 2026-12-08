@@ -211,20 +211,21 @@ class GraphView(ctx: Context) : View(ctx) {
         c.drawColor(Ui.RAISED)
         grid.color = Ui.LINE
         val sxStep = GraphMath.niceStep(x1 - x0, 8); val syStep = GraphMath.niceStep(y1 - y0, 6)
+        // (Schleifen brechen ab, wenn ein Schritt bei riesigen Werten nichts mehr ändert – z. B. 1e17 + x)
         var gx = ceil(x0 / sxStep) * sxStep
-        while (gx <= x1) { val p = sx(gx); c.drawLine(p, 0f, p, h, grid); gx += sxStep }
+        while (gx <= x1) { val p = sx(gx); c.drawLine(p, 0f, p, h, grid); gx = (gx + sxStep).takeIf { it != gx } ?: break }
         var gy = ceil(y0 / syStep) * syStep
-        while (gy <= y1) { val p = sy(gy); c.drawLine(0f, p, w, p, grid); gy += syStep }
+        while (gy <= y1) { val p = sy(gy); c.drawLine(0f, p, w, p, grid); gy = (gy + syStep).takeIf { it != gy } ?: break }
         // Achsen (am Rand, wenn 0 nicht sichtbar) mit Beschriftung
         axis.color = Ui.TEXT2
         val ax = sy(0.0).coerceIn(0f, h - 1); val ay = sx(0.0).coerceIn(0f, w - 1)
         c.drawLine(0f, ax, w, ax, axis); c.drawLine(ay, 0f, ay, h, axis)
         text.color = Ui.MUTED; text.textAlign = Paint.Align.CENTER
         gx = ceil(x0 / sxStep) * sxStep
-        while (gx <= x1) { if (abs(gx) > sxStep / 2) c.drawText(GraphMath.short(gx, x1 - x0), sx(gx), (ax + 13 * d).coerceAtMost(h - 3 * d), text); gx += sxStep }
+        while (gx <= x1) { if (abs(gx) > sxStep / 2) c.drawText(GraphMath.short(gx, x1 - x0), sx(gx), (ax + 13 * d).coerceAtMost(h - 3 * d), text); gx = (gx + sxStep).takeIf { it != gx } ?: break }
         text.textAlign = Paint.Align.LEFT
         gy = ceil(y0 / syStep) * syStep
-        while (gy <= y1) { if (abs(gy) > syStep / 2) c.drawText(GraphMath.short(gy, y1 - y0), (ay + 4 * d).coerceAtMost(w - 30 * d), sy(gy) - 3 * d, text); gy += syStep }
+        while (gy <= y1) { if (abs(gy) > syStep / 2) c.drawText(GraphMath.short(gy, y1 - y0), (ay + 4 * d).coerceAtMost(w - 30 * d), sy(gy) - 3 * d, text); gy = (gy + syStep).takeIf { it != gy } ?: break }
         // Kurven
         val m = math
         if (m != null) for ((fi, fn) in fns.withIndex()) {
@@ -403,9 +404,9 @@ object GraphRender {
         val gridS = Stroke(Tool.PEN, 0xFFD3D1C7.toInt())
         val sxStep = GraphMath.niceStep(x1 - x0, 8); val syStep = GraphMath.niceStep(y1 - y0, 6)
         var gx = ceil(x0 / sxStep) * sxStep
-        while (gx <= x1) { val p = px(gx); gridS.add(p, 0f, 0.35f); gridS.add(p, hPt, 0.35f); gridS.lift(); gx += sxStep }
+        while (gx <= x1) { val p = px(gx); gridS.add(p, 0f, 0.35f); gridS.add(p, hPt, 0.35f); gridS.lift(); gx = (gx + sxStep).takeIf { it != gx } ?: break }
         var gy = ceil(y0 / syStep) * syStep
-        while (gy <= y1) { val p = py(gy); gridS.add(0f, p, 0.35f); gridS.add(wPt, p, 0.35f); gridS.lift(); gy += syStep }
+        while (gy <= y1) { val p = py(gy); gridS.add(0f, p, 0.35f); gridS.add(wPt, p, 0.35f); gridS.lift(); gy = (gy + syStep).takeIf { it != gy } ?: break }
         strokes.add(gridS)
         val ax = py(0.0).coerceIn(0f, hPt); val ay = px(0.0).coerceIn(0f, wPt)
         val axisX = Stroke(Tool.PEN, 0xFF444441.toInt(), Shape.ARROW)
@@ -414,9 +415,9 @@ object GraphRender {
         Shapes.build(axisY, Shape.ARROW, ay, hPt, ay, -6f, 0.9f); strokes.add(axisY)
         val gray = 0xFF5F5E5A.toInt()
         gx = ceil(x0 / sxStep) * sxStep
-        while (gx <= x1) { if (abs(gx) > sxStep / 2) texts.add(TextBox(px(gx) - 6f, (ax + 2f).coerceAtMost(hPt - 9f), 7f, gray, GraphMath.short(gx, x1 - x0))); gx += sxStep }
+        while (gx <= x1) { if (abs(gx) > sxStep / 2) texts.add(TextBox(px(gx) - 6f, (ax + 2f).coerceAtMost(hPt - 9f), 7f, gray, GraphMath.short(gx, x1 - x0))); gx = (gx + sxStep).takeIf { it != gx } ?: break }
         gy = ceil(y0 / syStep) * syStep
-        while (gy <= y1) { if (abs(gy) > syStep / 2) texts.add(TextBox((ay + 2f).coerceAtMost(wPt - 20f), py(gy) - 9f, 7f, gray, GraphMath.short(gy, y1 - y0))); gy += syStep }
+        while (gy <= y1) { if (abs(gy) > syStep / 2) texts.add(TextBox((ay + 2f).coerceAtMost(wPt - 20f), py(gy) - 9f, 7f, gray, GraphMath.short(gy, y1 - y0))); gy = (gy + syStep).takeIf { it != gy } ?: break }
         texts.add(TextBox(wPt + 4f, ax - 10f, 8f, gray, "x")); texts.add(TextBox(ay + 4f, -12f, 8f, gray, "y"))
         var legendY = 2f
         spec.fns.forEachIndexed { idx, fn ->

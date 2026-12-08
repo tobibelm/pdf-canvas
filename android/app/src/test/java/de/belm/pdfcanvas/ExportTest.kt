@@ -208,6 +208,29 @@ class ExportTest {
         assertEquals(state.page(1).strokes.size, back.page(1).strokes.size)
     }
 
+    @Test fun notizUndTextAufGedrehterSeiteWandernNichtBeimEinlesen() {
+        // Seite 2 ist um 90° gedreht: Notiz und Textfeld dürfen beim Einlesen einer anderswo geänderten PDF nicht verrutschen
+        val pid = state.layout[1].id
+        state.page(pid).texts.add(TextBox(120f, 80f, 12f, 0xFF1A1A1A.toInt(), "Notiz", TextKind.NOTE))
+        state.page(pid).texts.add(TextBox(60f, 200f, 12f, 0xFF1A1A1A.toInt(), "Feld"))
+        val out = export(true, textAnnots = true)
+        val edited = File(dir, "edited-rot.pdf")
+        PDDocument.load(out).use { d ->
+            // anderswo etwas geändert (Marker auf Seite 1 gelöscht), damit die App die Datei abgleicht
+            val page = d.getPage(0)
+            page.annotations = page.annotations.filter { it.annotationName?.startsWith("${AnnotSync.PREFIX}0-s4") != true }
+            d.save(edited)
+        }
+        val emb = PdfExporter.readEmbedded(ctx, edited, dir, null)
+        val back = DocState.fromJson(JSONObject(emb.notes!!), 3)
+        emb.changes?.let { AnnotSync.apply(back, it) }
+        val texts = back.page(pid).texts
+        val note = texts.first { it.text == "Notiz" }; val box = texts.first { it.text == "Feld" }
+        val all = "note ${note.x},${note.y} box ${box.x},${box.y}"
+        assertEquals(all, 120f, note.x, 0.5f); assertEquals(all, 80f, note.y, 0.5f)
+        assertEquals(all, 60f, box.x, 0.5f); assertEquals(all, 200f, box.y, 0.5f)
+    }
+
     @Test fun welligUndGestricheltUeberstehenSpeichernUndExport() {
         // wellig unterstrichen: in der PDF eine echte Wellenlinie (Squiggly), in den Notizen bleibt die Art
         val pg = state.page(0)

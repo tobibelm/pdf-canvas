@@ -920,7 +920,8 @@ internal fun EditorActivity.tablePicker(pane: Pane, page: Int, x: Float, y: Floa
             close()
             prefs.edit().putInt("tableRows", rows).putInt("tableCols", cols).putFloat("tableLinePt", linePt).apply()
             // Breite: wächst mit dem Inhalt; Spaltenlinien ziehen setzt sie fest (dann bricht der Text um)
-            textEditor(pane, page, x, y, null, TextKind.TABLE, TextFormat.newTable(cols, rows), size, startLineWidth = linePt)
+            // 1×1 wäre leer nicht von einem leeren Textfeld zu unterscheiden (verschwände beim Fertig): mindestens zwei Zellen
+            textEditor(pane, page, x, y, null, TextKind.TABLE, TextFormat.newTable(if (cols * rows < 2) 2 else cols, rows), size, startLineWidth = linePt)
         }
     }
 }

@@ -121,6 +121,41 @@ R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über 
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
 
+### Neu in 0.37.5
+Zweite Fehlersuche (Text/Tabellen/Navigation/Rechner, WebDAV/Xodo-Abgleich, Gegenprüfung der letzten Fixes) – behoben:
+- Fremde annotierte Kopie: der Schutz vor dem Überschreiben griff doch nicht (die App hielt die Datei schon beim Öffnen für die eigene) – jetzt zählt nur, was die App selbst gespeichert hat.
+- Ungesicherter Stand ging verloren, wenn das Wiederöffnen abgebrochen wurde.
+- Bearbeitetes Textfeld: die ausgeblendete alte Fassung ließ sich antippen – das Feld wurde dann verdoppelt.
+- Notizen und Textfelder auf gedrehten Seiten wanderten bei jedem Einlesen einer anderswo geänderten PDF um ein Stück.
+- WebDAV: auf dem Server gelöschte Notizen-/PDF-Datei blockierte das Hochladen dauerhaft; „Als Kopie daneben“ überschrieb eine schon vorhandene fremde „… annotiert.pdf“ ohne Nachfrage; große Notizen galten als „unlesbar“; ab- und wieder angemeldet waren alle Dokumente nicht mehr verknüpft; Server mit vollen Adressen in der Ordnerliste; doppelter Abgleich kurz hintereinander.
+- Hängender Server hält das Speichern der PDF nicht mehr auf.
+- Xodo: Stempel/Kommentare werden auch erkannt, wenn zugleich alle eigenen Anmerkungen gelöscht wurden.
+- Rechner: „Auf Seite“ setzte bei einer fehlerhaften Eingabe das vorige Ergebnis ein; zweimal AC (auch nach DEL halten) löschte unbeabsichtigt den ganzen Verlauf; ENG auf eine nicht gerechnete Eingabe; STO blieb über andere Tasten hängen; winzige Rundungsreste zählten als komplexe Zahl.
+- Splitscreen: Suche sprang im falschen Fenster; Inhaltsverzeichnis überschrieb einen inzwischen gewählten anderen Reiter; seltener Absturz in Handschrift-Suchtreffern.
+- Tabelle 1 × 1 verschwand beim Fertig (jetzt mindestens zwei Zellen).
+- Aufräumen bei kaputter Bibliotheksliste gibt keine Ordnerrechte benutzter Dateien mehr frei.
+
+### Neu in 0.37.4
+Große Fehlersuche (Editor, Bibliothek/Export/Rechner, letzte Änderungen) – behoben:
+- Absturz, wenn ein Upload/eine Ordnerauswahl erst nach dem Schließen des Editors fertig wurde.
+- Absturz bei sehr langer Seitenzahl in „PDF aufteilen“; Hänger bei riesigem Seitenbereich im Seiten-Feld.
+- Graph mit riesigen Werten (z. B. 1e17 + x) hing endlos – auch beim Zeichnen der Seite mit dem Graph.
+- Seiten-Übersicht: Vorschaubilder nach Rückgängig/Wiederholen aktualisiert; Drehen mit Notizen im Rand sagt jetzt, warum es nicht geht.
+- Rechner: sin, cos, tan usw. mit komplexer Zahl melden einen Fehler statt still falsch zu rechnen.
+- Neue PDF im Ordner, wenn der Name dort schon existiert: wird angelegt und geöffnet (mit Hinweis) statt „fehlgeschlagen“.
+- Reine Text-Markierungen ausgewählt: der Finger schiebt die Seite statt zu malen.
+- Lineal bleibt stehen, wenn die Leinwand nach links/oben wächst oder ein linker Rand dazukommt.
+- Auswahl nur angetippt: verrutscht nicht mehr und erzeugt keinen Rückgängig-Schritt.
+- Werkzeug gewählt, während die Stifttaste gehalten wird: die Wahl gilt danach. Stifttaste „Textmarker“ malt immer als normaler Textmarker.
+- „Zurück zum vorigen Werkzeug“ kennt den Smart-Marker; Taste M wählt den normalen Textmarker.
+- Aus der Leiste entfernte Werkzeuge kommen nicht mehr von selbst zurück.
+- Zu wenig Speicher beim Öffnen meldet nicht mehr „Notizen unlesbar“; fremde annotierte Kopie wird auch beim zweiten Öffnen nicht Speicherziel; nach einmal kaputter Bibliotheksliste wird wieder aufgeräumt (Papierkorb, Zwischendateien); ein ungesicherter Stand überschreibt keinen später zusammengeführten mehr.
+
+### Neu in 0.37.3
+- Smart-Marker als eigenes Werkzeug (Symbol: Textmarker mit „A“): auf PDF-Text aufgesetzt markiert er den Text live wie „Text markieren“, daneben malt er frei. Eigene Farbe und Breite.
+- Textmarker malt wieder nur frei, „Text markieren“ ist zurück in der Leiste (0.37.1 hatte es herausgenommen).
+- Leiste bearbeiten bei „Ein Knopf“: Stifte, Textmarker, Markieren und Unterstreichen stehen je als eine Kachel; die Farben verwaltet man im Ausklappmenü des Knopfs – dort jetzt auch „Nach vorn / Nach hinten“.
+
 ### Neu in 0.37.2
 Runde gegen Datenverlust (gezielte Prüfung aller Speicher-, Abgleich- und Exportwege):
 - Wurde die gespeicherte PDF von einem anderen Programm neu geschrieben, überschreibt die App sie nicht mehr still, sondern fragt beim Speichern.

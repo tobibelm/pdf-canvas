@@ -200,6 +200,7 @@ internal fun DocumentView.growCanvas() {
     val top0 = tops[0]
     relayout()
     ty -= (tops[0] - top0) * scale
+    ruler.cy += tops[0] - top0
     pictures.remove(pid(0))
     listener?.onInkChanged()
     invalidate()

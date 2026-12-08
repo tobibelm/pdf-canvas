@@ -204,6 +204,16 @@ object Nextcloud {
             .putString(k(c.acc, "pass"), encrypt(c.pass)).putString(k(c.acc, "folder"), normFolder(c.folder)).putBoolean(k(c.acc, "raw"), c.raw)
         val ids = extraIds(ctx)
         if (c.acc.isNotEmpty() && c.acc !in ids) e.putString("accounts", JSONArray(ids + c.acc).toString())
+        // früher abgemeldetes Konto mit demselben Server und Benutzer: dessen Dokumente sind wieder verknüpft
+        val me = c.url.trim().trimEnd('/') + "|" + c.user.trim()
+        val p = prefs(ctx)
+        for ((key, v) in p.all) if (key.startsWith("orphan_") && v == me) {
+            val old = key.removePrefix("orphan_")
+            if (old != c.acc) for (sha in linkedShas(ctx)) p.getString("link_$sha", null)?.let { j ->
+                runCatching { JSONObject(j) }.getOrNull()?.takeIf { it.optString("acc") == old }?.let { o -> e.putString("link_$sha", o.put("acc", c.acc).toString()) }
+            }
+            e.remove(key)
+        }
         e.apply()
     }
 
@@ -225,6 +235,9 @@ object Nextcloud {
      * Ein weiteres Konto verschwindet dabei aus der Liste (seine Dokumente bleiben in der App).
      */
     fun forget(ctx: Context, acc: String = "") {
+        // Server/Benutzer merken: meldet man sich dort wieder an (neue Kennung), gehören die Verknüpfungen wieder dazu (siehe save)
+        val p0 = prefs(ctx)
+        p0.getString(k(acc, "url"), null)?.let { u -> p0.edit().putString("orphan_$acc", u + "|" + (p0.getString(k(acc, "user"), "") ?: "")).apply() }
         val e = prefs(ctx).edit().remove(k(acc, "url")).remove(k(acc, "user")).remove(k(acc, "pass")).remove(k(acc, "folder"))
         if (acc.isNotEmpty()) e.remove(k(acc, "raw")).putString("accounts", JSONArray(extraIds(ctx) - acc).toString())
         e.apply()
@@ -353,7 +366,9 @@ object Nextcloud {
                 }
                 XmlPullParser.END_TAG -> {
                     if (p.name == "response") {
-                        var path = URLDecoder.decode(href.trim().replace("+", "%2B"), "UTF-8")
+                        // href darf auch eine volle Adresse sein (https://host/dav/…): nur den Pfad nehmen
+                        val rawHref = href.trim().let { h -> if (h.startsWith("http")) runCatching { java.net.URI(h).rawPath }.getOrNull() ?: h else h }
+                        var path = URLDecoder.decode(rawHref.replace("+", "%2B"), "UTF-8")
                         val pre = URLDecoder.decode(prefix, "UTF-8")
                         if (path.startsWith(pre)) path = path.substring(pre.length)
                         path = "/" + path.trim('/')
@@ -520,6 +535,9 @@ object Nextcloud {
         if (!force) {
             val inkNow = stat(c, l.inkPath(sha))
             val pdfNow = stat(c, target)
+            // auf dem Server gelöscht: neu anlegen statt mit altem ETag (gäbe 412 – Notizen kämen nie wieder hoch)
+            if (inkNow == null) l.inkEtag = null
+            if (pdfNow == null) l.pdfEtag = null
             val inkClash = inkNow != null && inkNow != l.inkEtag
             // Original: ETag vom Öffnen · Kopie: erst prüfen, wenn es sie schon gibt und wir sie nicht kennen
             val pdfClash = pdfNow != null && pdfNow != l.pdfEtag
@@ -585,7 +603,10 @@ object Nextcloud {
                 if (got.exists() && got.readText() == inkJson) { l.inkEtag = et ?: stat(c, l.inkPath(sha)); true } else false
             }.getOrDefault(false)
             got.delete()
-            if (!same) return false
+            // dort gar nicht (mehr) vorhanden: neu anlegen
+            val gone = !same && runCatching { stat(c, l.inkPath(sha)) == null }.getOrDefault(false)
+            if (gone) l.inkEtag = upload(c, l.inkPath(sha), tmp, null, mustBeNew = true) ?: stat(c, l.inkPath(sha))
+            else if (!same) return false
         } finally { tmp.delete() }
         l.syncedAt = inkSavedIn(inkJson)
         setLink(ctx, sha, l)
@@ -688,7 +709,8 @@ object Nextcloud {
         val l = link(ctx, sha) ?: return null
         val c = config(ctx, l.acc) ?: return null
         followMove(ctx, c, l, sha)
-        val tmp = File(ctx.cacheDir, "ink-down-$sha.json")
+        // eigener Name je Abruf: zwei gleichzeitige Abrufe löschten sich sonst gegenseitig die Datei (→ „keine Notizen“)
+        val tmp = File.createTempFile("ink-down-", ".json", ctx.cacheDir).apply { delete() }
         var etag = download(c, l.inkPath(sha), tmp, pull)
         // neu verknüpft, Notizen aber noch am alten Ort (von einer älteren App-Fassung): dort lesen.
         // Sie gelten dann als noch nicht abgeglichen – das nächste Sichern legt sie zentral ab.
@@ -698,7 +720,8 @@ object Nextcloud {
         val text = tmp.readText()
         tmp.delete()
         // keine Fehlerseite/abgeschnittene Datei als Notizen übernehmen
-        runCatching { org.json.JSONObject(text) }.getOrElse { throw java.io.IOException("Notizen vom Server unlesbar") }
+        // (nur die Form prüfen: ein ganzer org.json-Baum bräuchte bei vollen Skripten Hunderte MB – gelesen wird später sparsam)
+        text.trim().let { t -> if (!t.startsWith("{") || !t.endsWith("}")) throw java.io.IOException("Notizen vom Server unlesbar") }
         val r = Remote(text, if (fromOld) null else etag ?: stat(c, l.inkPath(sha)))
         if (imgDir != null) for (n in imageNames(r.json)) {
             val f = File(imgDir, n)
@@ -739,7 +762,10 @@ object Nextcloud {
         val l = link(ctx, sha) ?: return
         val c = config(ctx, l.acc) ?: return
         l.mode = mode
-        l.pdfEtag = if (mode == Mode.ORIGINAL) l.origEtag ?: stat(c, l.path) else stat(c, l.annoPath)
+        // Kopie: eine schon vorhandene „… annotiert.pdf“ gilt nur als bekannt, wenn eines der eigenen Geräte sie geschrieben hat –
+        // sonst fragt das Speichern (Konflikt) statt sie still zu überschreiben
+        l.pdfEtag = if (mode == Mode.ORIGINAL) l.origEtag ?: stat(c, l.path)
+            else stat(c, l.annoPath)?.takeIf { it == readMark(ctx, c, l, sha) }
         setLink(ctx, sha, l)
     }
 
