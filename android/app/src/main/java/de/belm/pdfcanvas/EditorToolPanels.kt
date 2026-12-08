@@ -30,7 +30,7 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
     val presetTool = t == Tool.PEN || t == Tool.MARKER || t == Tool.HILITE || t == Tool.UNDERLINE
     // „Ein Knopf“: zuerst nur die Liste der Stifte/Marker; der Stil liegt hinter „Bearbeiten“
     // Markieren/Unterstreichen wie der Textmarker: erst die Liste, der Stil (Farbe) hinter „Bearbeiten“
-    var listMode = penGroup && (t == Tool.PEN || t == Tool.MARKER) || t == Tool.HILITE || t == Tool.UNDERLINE
+    var listMode = penGroup && (t == Tool.PEN || t == Tool.MARKER && !smartTool) || t == Tool.HILITE || t == Tool.UNDERLINE
     val back: (() -> Unit)? = if (listMode) ({ listMode = true; styleFor() }) else null
 
     fun presetMeta(kind: Tool) = when (kind) {
@@ -117,6 +117,20 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
     fun deleteLink(card: LinearLayout, kind: Tool, requireBack: Boolean = true) {
         val (styles, _, pre) = presetMeta(kind)
         if (requireBack && back == null) return
+        // „Ein Knopf“: Reihenfolge im Ausklappmenü hier ändern (die Leiste zeigt die Gruppe nur als einen Knopf)
+        if (penGroup && styles.size > 1) {
+            val cur = activeIdx(kind)
+            fun move(to: Int) {
+                if (to !in styles.indices) return
+                java.util.Collections.swap(styles, cur, to)
+                setActiveIdx(kind, to)
+                cfg.save(); updateToolUi(); styleFor()
+            }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            if (cur > 0) row.addView(ui.textLink("‹ Nach vorn") { move(cur - 1) })
+            if (cur < styles.size - 1) row.addView(ui.textLink("Nach hinten ›") { move(cur + 1) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (16 * ui.d).toInt() })
+            card.addView(row)
+        }
         // immer da und immer gleich rot (bei allen Arten); der letzte bleibt, dann nur ein Hinweis
         val only = styles.size < 2
         card.addView(TextView(this).apply {
@@ -205,7 +219,18 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
                 ui.switchRow(feel, "Gerade Linie beim Halten", null, cfg.autoLine) { cfg.autoLine = it; cfg.save() }
                 deleteLink(feel, Tool.PEN)
             }
-            Tool.MARKER -> page { card ->
+            // Smart-Marker: ein eigener Stil (Farbe, Breite), keine Vorlagen-Liste
+            Tool.MARKER -> if (smartTool) page { card ->
+                ui.header(card, "Smart-Marker", onBack = null)
+                val st = cfg.smart
+                val preview = StrokePreview(this, cfg, true).apply { style = st }
+                card.addView(preview)
+                colorLine(card, st.color, ToolConfig.MARKER_COLORS) { st.color = it }
+                ui.slider(card, "Breite", 1.5f, 15f, st.widthMm, true, { "%.1f mm".format(it) }) {
+                    st.widthMm = it; preview.invalidate(); updateToolUi()
+                }
+                ui.hint(card, "Auf PDF-Text aufsetzen markiert den Text (wie „Text markieren“), daneben malt er frei wie ein Textmarker.")
+            } else page { card ->
                 ui.header(card, "Textmarker bearbeiten", onBack = back)
                 val mk = cfg.freeMarker
                 val preview = StrokePreview(this, cfg, true).apply { style = mk }
@@ -214,7 +239,6 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
                 ui.slider(card, "Breite", 1.5f, 15f, mk.widthMm, true, { "%.1f mm".format(it) }) {
                     mk.widthMm = it; preview.invalidate(); updateToolUi()
                 }
-                ui.switchRow(card, "Text erkennen", "auf PDF-Text aufgesetzt wird der Text markiert, sonst frei gemalt", mk.smart) { mk.smart = it; cfg.save() }
                 deleteLink(card, Tool.MARKER)
             }
             // eigene Presets fürs Text-Markieren (wie die Stifte)

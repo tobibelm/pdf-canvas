@@ -43,8 +43,9 @@ object PdfTools {
             val t = raw.trim()
             if (t.isEmpty()) continue
             val m = Regex("^(\\d+)(?:-(\\d*))?$").matchEntire(t) ?: return null
-            val a = m.groupValues[1].toInt()
-            val b = when { m.groups[2] == null -> a; m.groupValues[2].isEmpty() -> pages; else -> m.groupValues[2].toInt() }
+            // zu lange Zahl (über Int): ungültig statt Absturz
+            val a = m.groupValues[1].toIntOrNull() ?: return null
+            val b = when { m.groups[2] == null -> a; m.groupValues[2].isEmpty() -> pages; else -> m.groupValues[2].toIntOrNull() ?: return null }
             if (a < 1 || b < a || b > pages) return null
             out.add((a - 1 until b).toList())
         }

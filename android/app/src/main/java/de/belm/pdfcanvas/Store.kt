@@ -101,11 +101,11 @@ class Store(private val ctx: Context) {
         if (f.exists()) try {
             val o = parsed?.invoke() ?: parseInk(f.readText())
             return DocState.fromJson(o, pageCount)
-        } catch (e: OutOfMemoryError) {
-            // Speicher knapp ist kein Schaden an den Notizen: nicht als „unlesbar“ melden (dort böte die App sonst an, eine
-            // ältere Fassung darüberzuschreiben)
-            throw java.io.IOException("Zu wenig Arbeitsspeicher für diese Notizen – andere Apps schließen und noch einmal öffnen", e)
         } catch (e: Throwable) {
+            // Speicher knapp ist kein Schaden an den Notizen: nicht als „unlesbar“ melden (dort böte die App sonst an, eine
+            // ältere Fassung darüberzuschreiben) – auch nicht, wenn es im Lese-Thread passierte (dann als Ursache verpackt)
+            if (e is OutOfMemoryError || e.cause is OutOfMemoryError)
+                throw java.io.IOException("Zu wenig Arbeitsspeicher für diese Notizen – andere Apps schließen und noch einmal öffnen", e)
             // unlesbare Notizen: NICHT leer weitermachen – der nächste Strich (und der Abgleich) würde sie überschreiben.
             // Kopie, die keine Sicherungs-Runde je löscht; die Datei selbst bleibt unangetastet
             if (f.length() > 0) runCatching {
@@ -426,7 +426,7 @@ class Store(private val ctx: Context) {
         // Bibliothek war unlesbar (Liste dann fast leer): sonst hielte das Aufräumen alles für verwaist
         // (gilt, solange eine aufgehobene unlesbare Liste da ist – nach Ablauf einer Frist würden sonst alle damals nicht
         // wieder geöffneten Notizen als verwaist in den Papierkorb und 30 Tage später endgültig gelöscht)
-        if (recentsFailed || recentsFile.parentFile?.listFiles { _, n -> n.startsWith("recents.json.bad") }?.isNotEmpty() == true) return
+        val listBroken = recentsFailed || recentsFile.parentFile?.listFiles { _, n -> n.startsWith("recents.json.bad") }?.isNotEmpty() == true
         p.edit().putLong("cleanup", now).apply()
         val old = now - 30 * DAY
         val shaRe = Regex("[0-9a-f]{64}")
@@ -436,7 +436,7 @@ class Store(private val ctx: Context) {
         // offene Tabs im Editor ebenfalls behalten
         ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).getString("tabs", null)?.let { t -> shaRe.findAll(t).forEach { keep.add(it.value) } }
         fun orphan(sha: String) = sha.matches(shaRe) && sha !in keep
-        inkDir.listFiles()?.forEach { f ->
+        if (!listBroken) inkDir.listFiles()?.forEach { f ->
             val n = f.name
             when {
                 n.endsWith(".json") && orphan(n.removeSuffix(".json")) && f.lastModified() < old -> {
@@ -449,11 +449,12 @@ class Store(private val ctx: Context) {
                 n.endsWith(".json.tmp") && f.lastModified() < old -> f.delete()
             }
         }
-        pdfDir.listFiles()?.forEach { f ->
+        if (!listBroken) pdfDir.listFiles()?.forEach { f ->
             val sha = f.name.removeSuffix(".pdf").removeSuffix(".view")
             if (f.name.endsWith(".pdf") && orphan(sha) && f.lastModified() < old && !File(inkDir, "$sha.json").exists()) f.delete()
         }
-        trashDir.listFiles()?.forEach { if (it.lastModified() < old) { if (it.name.endsWith(".recent")) releaseTrashed(it); it.delete() } }
+        // Papierkorb leeren gibt Ordner-Rechte frei, die laut Bibliothek niemand mehr braucht – bei kaputter Liste nicht (sonst auch benutzte)
+        if (!listBroken) trashDir.listFiles()?.forEach { if (it.lastModified() < old) { if (it.name.endsWith(".recent")) releaseTrashed(it); it.delete() } }
         // Kamera-Reste (Fotos, aus denen nie eine PDF wurde)
         File(ctx.cacheDir, "camera").listFiles()?.forEach { if (it.lastModified() < now - DAY) it.delete() }
         // Zwischendateien eines abgebrochenen Exports (PDFBox, App beendet) – teils viele MB

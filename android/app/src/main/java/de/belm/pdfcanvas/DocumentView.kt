@@ -480,7 +480,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         // Originale bleiben in Spalten; linke Ränder ragen in den Platz davor
         val maxL = sizes.indices.maxOfOrNull { mL(it) } ?: 0f
         // ein neuer linker Rand schiebt die Spalte nach rechts: Ansicht mitnehmen, die Seiten bleiben, wo sie waren
-        if (initialized) tx -= (maxL - layoutL) * scale
+        if (initialized) { tx -= (maxL - layoutL) * scale; ruler.cx += maxL - layoutL }  // das Lineal bleibt mit der Seite stehen
         layoutL = maxL
         val cols = columns.coerceIn(1, 3)
         val off = if (coverAlone && cols > 1) 1 else 0
@@ -859,6 +859,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
 
     internal data class PatternKey(val paper: Paper, val l: Float, val t: Float, val r: Float, val b: Float, val scale: Float, val night: Boolean)
     internal val patternNodes = HashMap<PatternKey, android.graphics.RenderNode>()
+    /** Stil für Marker-Tinte: mit gehaltener Stifttaste immer der freie Textmarker (nicht der Stil des gewählten Werkzeugs). */
+    internal fun inkMarker() = if (buttonPrev != null) cfg.freeMarker else cfg.marker
     /** Leinwand: größte Ränder bisher (links, oben, rechts, unten) – wachsen nur. */
     internal val canvasMax = FloatArray(4)
     /** Der laufende Textmarker-Strich markiert Text (auf Text aufgesetzt). */
@@ -1241,7 +1243,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
                     if (h != 0) { tsDrag = h; panning = false; invalidate(); return true }
                     if (isPen(e, 0) || wantsInk(e, 0)) clearTextSel()
                 }
-                val grab = sel != null && e.pointerCount == 1 && (selHandle(e.x, e.y) >= 0 || selectionHit(e.x, e.y))
+                // nur verschiebbare Auswahl: reine Markierungen kleben am Text – der Finger schiebt dann die Seite
+                val grab = sel?.movable == true && e.pointerCount == 1 && (selHandle(e.x, e.y) >= 0 || selectionHit(e.x, e.y))
                 if (wantsInk(e, 0) || grab) startInk(e, 0) else startPan(e)
                 // Finger auf der Auswahl: lange halten = Menü statt Verschieben
                 if (mode == Mode.MOVE_SEL && inkIsFinger) {

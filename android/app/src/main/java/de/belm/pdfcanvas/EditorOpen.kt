@@ -134,7 +134,9 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                             // die eigene, von PDF Canvas gespeicherte Datei: wieder dorthin speichern, ohne neu zu fragen. Eine fremde
                             // annotierte Kopie derselben Vorlage (z. B. von Kommilitonen) wird NICHT zum Speicherziel – sonst überschriebe
                             // das nächste Speichern deren Notizen mit den eigenen
-                            val mine = it != imp && (it == guess || store.recent(it)?.exportUri == uri.toString())
+                            // (nicht „schon einmal von hier geöffnet“: auch die fremde Kopie steht nach dem ersten Öffnen in der Liste)
+                            // ownSha_ setzt nur das eigene Speichern (exSha_ setzt originalOf() auch beim bloßen Öffnen – taugt nicht als Beweis)
+                            val mine = it != imp && (store.recent(it)?.exportUri == uri.toString() || prefs.getString("ownSha_$it", null) == imp)
                             val target = if (mine && canWrite(uri)) uri.toString() else store.recent(it)?.exportUri
                             store.touchRecent(uri.toString(), store.recent(it)?.name ?: name, it, target)
                             // eingelesen und zugleich Speicherziel: dieser Stand der Datei ist übernommen
@@ -177,6 +179,8 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
             // genau der Inhalt, den die Sitzung zuletzt geschrieben hat? (SHA-256 statt einer zweiten Kopie im Speicher)
             val inkSha = inkText?.let { textSha(it) }
             // Notizen ließen sich zuletzt nicht sichern: deren Stand im Speicher ist der neueste – nicht die ältere Datei laden
+            // (beim Übernehmen austragen: sonst nähme ein späteres Neuladen – nach Zusammenführen/Abgleich – wieder diesen alten Stand)
+            // (erst austragen, wenn der Stand wirklich übernommen ist – bricht das Öffnen ab, bleibt er für den nächsten Versuch)
             val failed = unsaved[s]?.takeIf { !it.superseded }
             val reuse = parked?.takeIf { pk -> pk.session.sha == s && !pk.session.superseded && inkSha != null && pk.session.lastSha == inkSha }
                 ?: failed?.let { EditorActivity.Parked(it, it.doc) }
@@ -219,7 +223,7 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                 pane.view.night = paperNightFor(pane)
                 session.lastSha = inkSha
                 // übernommener, ungesicherter Stand: gleich noch einmal sichern
-                if (failed != null && ink === failed.doc) { session.inkDirty = true; main.post { saveInk(session) } }
+                if (failed != null && ink === failed.doc) { unsaved.remove(s, failed); session.inkDirty = true; main.post { saveInk(session) } }
                 pane.setLoading(false)
                 pane.view.history = if (histStamp[s] == startStamp) histories.getOrPut(s) { History() } else History().also { histories[s] = it }
                 histStamp[s] = startStamp
@@ -446,7 +450,8 @@ internal fun EditorActivity.syncNotes(pane: Pane, s: Session) {
             if (local != null && sameNotes(local, remote.json)) { Nextcloud.markSynced(this, sha, remote.etag, remote.saved, json = remote.json); return@runCatching }
             val untouched = local == null || store.inkSavedAt(sha) <= l.syncedAt
             main.post {
-                if (isDestroyed || pane.s !== s || sha in clashPending) return@post
+                // (zweiter Abgleich kurz danach: die Sitzung ist schon ersetzt – nicht noch einmal zusammenführen)
+                if (isDestroyed || pane.s !== s || s.superseded || sha in clashPending) return@post
                 if (!untouched || s.edits != edits0 || s.inkDirty || textEdit != null) {
                     // beide geändert: mit bekanntem gemeinsamen Stand still zusammenführen, sonst fragen
                     if (textEdit == null && NoteMerge.hasBase(this, sha)) mergeRemote(s, auto = true)

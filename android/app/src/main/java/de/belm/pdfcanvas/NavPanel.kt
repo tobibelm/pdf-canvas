@@ -428,6 +428,8 @@ class NavPanel(
         body.addView(ProgressBar(ctx), FrameLayout.LayoutParams(px(40f), px(40f), Gravity.CENTER))
         val doc = view.doc ?: return
         index.loadOutline { entries ->
+            // inzwischen anderer Reiter: dessen Inhalt nicht ersetzen
+            if (curTab != 0) return@loadOutline
             body.removeAllViews()
             if (entries.isEmpty()) { body.addView(msg("Kein Inhaltsverzeichnis")); return@loadOutline }
             val items = entries.map { e ->
@@ -513,7 +515,9 @@ class NavPanel(
             val act = ctx as? EditorActivity
             val sess = act?.panes?.firstOrNull { it.view === view }?.s
             if (act != null && sess != null) for ((disp, l) in act.inkHits(sess, words)) {
-                val low = searchFold(l.text).let { if (it.length == l.text.length) it else l.text }.lowercase()   // gleiche Länge: Treffer-Stellen passen
+                // gleiche Länge wie der angezeigte Text, sonst passen die Treffer-Stellen nicht (z. B. „İ“ wird klein zwei Zeichen)
+                val low = searchFold(l.text).lowercase().takeIf { it.length == l.text.length }
+                    ?: l.text.lowercase().takeIf { it.length == l.text.length } ?: l.text
                 val snip = SpannableString("✎ " + l.text)
                 for (w in words) {
                     var m = low.indexOf(w)

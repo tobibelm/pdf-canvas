@@ -19,8 +19,6 @@ class ToolStyle(
     var opacity: Float = 1f,
     /** Unterstreichen: wellig statt gerade. */
     var wavy: Boolean = false,
-    /** Textmarker: auf PDF-Text aufgesetzt markiert er den Text (wie „Text markieren“), sonst malt er frei. */
-    var smart: Boolean = true,
 ) {
     val widthPt get() = widthMm * MM
     /** Farbe inkl. Deckkraft als Alpha. */
@@ -72,8 +70,12 @@ class ToolConfig(private val prefs: SharedPreferences) {
     val underline get() = underlines[activeUnderline]
     /** Gerade „Text markieren“ gewählt? Dann liefert [marker] dessen Stil. */
     var hiliting = false
-    /** Stil für Marker-Tinte im gewählten Werkzeug: freier Textmarker oder „Text markieren“ (die Zeichenfläche liest nur diesen). */
-    val marker get() = if (hiliting) hilite else markers[activeMarker]
+    /** Smart-Marker: eigenes Werkzeug – auf PDF-Text aufgesetzt markiert er den Text, sonst malt er frei. */
+    val smart = ToolStyle(0xFFFFE14D.toInt(), 5f)
+    /** Gerade der Smart-Marker gewählt? Dann liefert [marker] dessen Stil. */
+    var smarting = false
+    /** Stil für Marker-Tinte im gewählten Werkzeug: freier Textmarker, Smart-Marker oder „Text markieren“ (die Zeichenfläche liest nur diesen). */
+    val marker get() = when { hiliting -> hilite; smarting -> smart; else -> markers[activeMarker] }
     /** Papier für Ränder und neue Seiten (als Standard gemerkt). */
     var paper = Paper.DEFAULT
     /** Radierer: ganze Striche (false) oder nur den berührten Teil (true). */
@@ -160,8 +162,8 @@ class ToolConfig(private val prefs: SharedPreferences) {
                 markers[i].widthMm = prefs.getFloat("mk${i}Width", markers[i].widthMm)
             }
         }
-        // „Text erkennen“ je Marker; früher ein Schalter für alle – der gilt dann als Startwert
-        for (i in markers.indices) markers[i].smart = prefs.getBoolean("mk${i}Smart", prefs.getBoolean("smartMarker", true))
+        smart.color = prefs.getInt("smartColor", smart.color)
+        smart.widthMm = prefs.getFloat("smartWidth", smart.widthMm)
         activeMarker = prefs.getInt("activeMarker", 0).coerceIn(0, markers.size - 1)
         val nh = prefs.getInt("hiliteCount", -1)
         if (nh < 0) {
@@ -229,7 +231,8 @@ class ToolConfig(private val prefs: SharedPreferences) {
                 .putBoolean("pen${i}Pressure", pens[i].pressure).putFloat("pen${i}Strength", pens[i].strength)
                 .putFloat("pen${i}Opacity", pens[i].opacity)
         }
-        for (i in markers.indices) e.putInt("mk${i}Color", markers[i].color).putFloat("mk${i}Width", markers[i].widthMm).putBoolean("mk${i}Smart", markers[i].smart)
+        for (i in markers.indices) e.putInt("mk${i}Color", markers[i].color).putFloat("mk${i}Width", markers[i].widthMm)
+        e.putInt("smartColor", smart.color).putFloat("smartWidth", smart.widthMm)
         for (i in hilites.indices) e.putInt("hl${i}Color", hilites[i].color)
         for (i in underlines.indices) e.putInt("ul${i}Color", underlines[i].color).putBoolean("ul${i}Wavy", underlines[i].wavy)
         for ((k, st) in shapeStyles) e.putInt("shape_${k.key}_Color", st.color).putFloat("shape_${k.key}_Width", st.widthMm)

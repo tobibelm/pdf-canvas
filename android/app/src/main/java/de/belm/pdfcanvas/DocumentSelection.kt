@@ -121,7 +121,8 @@ internal fun DocumentView.tapSelect(sx: Float, sy: Float, open: Boolean = true, 
     val x = localX(sx, p); val y = localY(sy, p)
     // Trefferfläche um die Linie: mit dem Stift muss man nicht aufs Pixel treffen (im Formen-Werkzeug noch großzügiger)
     val tol = (if (inside) 28f else 18f) * density / scale
-    pg?.texts?.lastOrNull { it.bounds().apply { inset(-tol / 2, -tol / 2) }.contains(x, y) }?.let { t ->
+    // das gerade bearbeitete Feld ist ausgeblendet (der Entwurf steht an seiner Stelle): nicht treffen – sonst doppelt
+    pg?.texts?.lastOrNull { it !== draftHides && it.bounds().apply { inset(-tol / 2, -tol / 2) }.contains(x, y) }?.let { t ->
         // Notiz: Antippen öffnet sie (wie in Xodo); verschieben geht mit dem Lasso
         if (t.kind == TextKind.NOTE && open) { clearSelection(); listener?.onTextRequest(p, t.x, t.y, t); return true }
         // schon ausgewählt: nochmal antippen = bearbeiten (geht so auch mit dem Finger)
@@ -833,7 +834,7 @@ internal fun DocumentView.smartHilite(st: Stroke, p: Int): Boolean {
     val rects = hiliteRects(a, b, chars)
     if (rects.isEmpty()) return false
     val text = buildString { for (i in a..b) append(chars[i].ch) }.trim()
-    d.page(pid(p)).highlights.add(Highlight(rects, cfg.freeMarker.color, text, Highlight.HL_MARK))
+    d.page(pid(p)).highlights.add(Highlight(rects, cfg.marker.color, text, Highlight.HL_MARK))
     return true
 }
 
@@ -841,7 +842,7 @@ internal fun DocumentView.smartHilite(st: Stroke, p: Int): Boolean {
 /** Farbe einer neuen Markierung: Unterstreichen, Textmarker (auf Text aufgesetzt) oder „Text markieren“. */
 internal fun DocumentView.hiliteColor() = when {
     tool == Tool.UNDERLINE -> cfg.underline.color
-    markerHilite -> cfg.freeMarker.color
+    markerHilite -> cfg.marker.color
     else -> cfg.hilite.color
 }
 
@@ -1084,7 +1085,7 @@ internal fun DocumentView.finishLasso() {
         while (i < s.n) { if (s.w(i) > 0f) { total++; if (inLasso(s.x(i), s.y(i))) inside++ }; i += step }
         total > 0 && inside * 2 >= total
     }
-    val texts = if ("text" !in what) emptyList() else pg.texts.filter { t -> val b = t.bounds(); inLasso(b.centerX(), b.centerY()) }
+    val texts = if ("text" !in what) emptyList() else pg.texts.filter { t -> t !== draftHides && t.bounds().let { b -> inLasso(b.centerX(), b.centerY()) } }
     val images = if ("image" !in what) emptyList() else pg.images.filter { im -> val b = im.bounds(); inLasso(b.centerX(), b.centerY()) }
     // Markierungen auf PDF-Text (die in ausgewählten Textfeldern gehören zum Feld und wandern mit)
     val ownHl = highlightsIn(pg, texts).toHashSet()
@@ -1241,7 +1242,8 @@ internal fun DocumentView.selectionHit(sx: Float, sy: Float, loose: Boolean = tr
 internal fun DocumentView.finishMove() {
     val s = sel ?: return
     val d = doc ?: return
-    if (abs(selDx) < 0.01f && abs(selDy) < 0.01f) return
+    // nur angetippt (Zittern des Stifts): nicht verschieben – sonst ein Rückgängig-Schritt und „PDF ungespeichert“ für nichts
+    if (hypot(selDx, selDy) * scale < 4 * density) { selDx = 0f; selDy = 0f; return }
     // Zielseite: die unter dem Finger (sonst bleibt sie auf ihrer Seite)
     val t = pageAtScreen(lastSx, lastSy).takeIf { it >= 0 } ?: s.page
     // Versatz in Koordinaten der Zielseite, dann ganz auf die Seite einpassen
@@ -1463,7 +1465,7 @@ internal fun DocumentView.toggleBoxAt(sx: Float, sy: Float): Boolean {
     val x = localX(sx, p); val y = localY(sy, p)
     val tol = 6 * density / scale
     for (t in pg.texts.asReversed()) {
-        if (t.kind != TextKind.TEXT && t.kind != TextKind.TABLE) continue
+        if (t === draftHides || t.kind != TextKind.TEXT && t.kind != TextKind.TABLE) continue
         if (!t.bounds().apply { inset(-tol, -tol) }.contains(x, y)) continue
         val c = t.layout().carets ?: continue
         for (i in t.text.indices) {

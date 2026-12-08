@@ -30,7 +30,8 @@ internal fun EditorActivity.parseRange(s: String, n: Int): List<Int> {
         val ab = part.split('-', '–')
         val a = ab[0].toIntOrNull() ?: if (ab[0].isEmpty()) 1 else continue
         val b = if (ab.size > 1) ab[1].toIntOrNull() ?: n else a
-        for (i in minOf(a, b)..maxOf(a, b)) if (i in 1..n) out.add(i - 1)
+        // nur über die vorhandenen Seiten laufen (eingetippt „1-2000000000“ hinge sonst bei jedem Tastendruck)
+        for (i in maxOf(1, minOf(a, b))..minOf(n, maxOf(a, b))) out.add(i - 1)
     }
     return out.toList()
 }
@@ -398,6 +399,7 @@ private fun EditorActivity.saveBrowse(s: Session, tree: Uri, path: List<Pair<Str
                                 io.execute {
                                     val m = runCatching { Folders.createFolder(this, tree, docId, n) }
                                     main.post {
+                                        if (isDestroyed) return@post
                                         m.onFailure { toast(it.message ?: "Fehlgeschlagen", long = true); saveBrowse(s, tree, path, finish) }
                                         m.onSuccess { u -> saveBrowse(s, tree, path + (DocumentsContract.getDocumentId(u) to n), finish) }
                                     }
@@ -481,6 +483,8 @@ internal fun EditorActivity.uploadToNextcloud(s: Session, c: Nextcloud.Config) {
         io.execute {
             val r = runCatching { Nextcloud.uploadNew(this, s.sha, store.pdfFile(s.sha), folder, s.name, c.acc) }
             main.post {
+                // Editor inzwischen zu: kein Dialog mehr auf einem beendeten Fenster (Absturz)
+                if (isDestroyed) return@post
                 pane?.setLoading(false)
                 r.onFailure { toast("Nicht hochgeladen: ${it.deutsch()}", long = true) }
                 r.onSuccess { path ->
@@ -500,6 +504,7 @@ internal fun EditorActivity.pickFolder(c: Nextcloud.Config, folder: String, file
     io.execute {
         val r = runCatching { Nextcloud.list(c, folder).filter { it.dir && !it.name.startsWith(".") } }
         main.post {
+            if (isDestroyed) return@post
             busy.dismiss()
             r.onFailure { e ->
                 if (folder != "/") pickFolder(c, "/", fileName, onPick) else toast("WebDAV: ${e.deutsch()}", long = true)
@@ -522,6 +527,7 @@ internal fun EditorActivity.pickFolder(c: Nextcloud.Config, folder: String, file
                                 io.execute {
                                     val m = runCatching { Nextcloud.makeFolder(c, path) }
                                     main.post {
+                                        if (isDestroyed) return@post
                                         m.onFailure { toast(it.message ?: "Fehlgeschlagen", long = true) }
                                         pickFolder(c, if (m.isSuccess) path else folder, fileName, onPick)
                                     }
@@ -783,7 +789,7 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
             // (erst nach dem erfolgreichen Schreiben des Ziels – sonst gälte ein Strich als „dort gelöscht“, wenn das Ziel
             // geändert war oder das Schreiben scheitert)
             val remember = {
-                runCatching { prefs.edit().putString("exSha_$sha", store.shaOf(tmp)).putLong("exSaved_$sha", saved).putInt("exPages_$sha", snapshot.layout.size).apply() }
+                runCatching { val own = store.shaOf(tmp); prefs.edit().putString("exSha_$sha", own).putString("ownSha_$sha", own).putLong("exSaved_$sha", saved).putInt("exPages_$sha", snapshot.layout.size).apply() }
                 // Notizen in der gespeicherten PDF: gemeinsamer Ausgangsstand, falls ein anderes Gerät diese Datei weiterbearbeitet
                 NoteMerge.saveBase(app, NoteMerge.fileKey(sha), snapshotJson)
             }

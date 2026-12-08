@@ -176,14 +176,15 @@ internal class PageManager(
             if (embedded) {
                 topBar.addView(selectChip, LinearLayout.LayoutParams(-2, px(48f)))
                 topBar.addView(View(act), LinearLayout.LayoutParams(0, 1, 1f))
-                add(icon(R.drawable.ic_undo, if (canUndo) Ui.TEXT else Ui.MUTED) { if (view.history.canUndo) { view.undo(); afterEdit() } })
-                add(icon(R.drawable.ic_redo, if (canRedo) Ui.TEXT else Ui.MUTED) { if (view.history.canRedo) { view.redo(); afterEdit() } })
+                add(icon(R.drawable.ic_undo, if (canUndo) Ui.TEXT else Ui.MUTED) { if (view.history.canUndo) { view.undo(); composed.evictAll(); afterEdit() } })
+                add(icon(R.drawable.ic_redo, if (canRedo) Ui.TEXT else Ui.MUTED) { if (view.history.canRedo) { view.redo(); composed.evictAll(); afterEdit() } })
             } else {
                 add(icon(R.drawable.ic_back) { close() })
                 title.text = "Seiten"
                 topBar.addView(title, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(8f) })
-                add(icon(R.drawable.ic_undo, if (canUndo) Ui.TEXT else Ui.MUTED) { if (view.history.canUndo) { view.undo(); afterEdit() } })
-                add(icon(R.drawable.ic_redo, if (canRedo) Ui.TEXT else Ui.MUTED) { if (view.history.canRedo) { view.redo(); afterEdit() } })
+                // Vorschaubilder neu (Drehen/Notizen rückgängig gemacht)
+                add(icon(R.drawable.ic_undo, if (canUndo) Ui.TEXT else Ui.MUTED) { if (view.history.canUndo) { view.undo(); composed.evictAll(); afterEdit() } })
+                add(icon(R.drawable.ic_redo, if (canRedo) Ui.TEXT else Ui.MUTED) { if (view.history.canRedo) { view.redo(); composed.evictAll(); afterEdit() } })
                 topBar.addView(selectChip, LinearLayout.LayoutParams(-2, px(48f)))
             }
         }
@@ -201,8 +202,10 @@ internal class PageManager(
     private fun exitSelect() { selecting = false; selected.clear(); refresh() }
 
     private fun rotateSelected() {
-        for (p in selIndices()) { composed.remove(view.pid(p)); view.rotatePage(p) }
+        // Ablehnungen (z. B. Notizen im Rand) melden statt still nichts zu tun
+        val refused = selIndices().mapNotNull { p -> composed.remove(view.pid(p)); view.rotatePage(p).takeUnless { it.isEmpty() || it.endsWith("gedreht") } }
         afterEdit()
+        refused.firstOrNull()?.let { act.toast(it, long = true) }
     }
 
     private fun deleteSelected() {

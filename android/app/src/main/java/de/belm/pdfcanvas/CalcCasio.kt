@@ -168,6 +168,8 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
     private var shiftOn = false
     private var alphaOn = false
     private var storePending = false
+    /** Ziele für STO (wie beim Casio); jede andere Taste bricht das Speichern ab. */
+    private val STO_VARS = setOf("A", "B", "C", "D", "X", "Y")
     /** Ergebnis als Bruch (S⇔D) bzw. ENG-Verschiebung; null = normal. */
     private var asFraction = false
     private var engShift: Int? = null
@@ -443,7 +445,8 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 press(used.ins)
                 if (wasMod) buildPad()
             }
-            if (k.main.ins == "#DEL") setOnLongClickListener { press("#AC"); true }
+            // DEL halten leert die Eingabe – zählt nicht als erstes AC (sonst löschte ein AC danach den ganzen Verlauf)
+            if (k.main.ins == "#DEL") setOnLongClickListener { press("#AC"); lastWasAc = false; true }
         }, LinearLayout.LayoutParams(-1, -2))
         return cell
     }
@@ -473,11 +476,14 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
 
     /** Die Taste davor war „AC“: ein zweites AC leert das ganze Display (Verlauf und Ans), nicht nur die Eingabe. */
     private var lastWasAc = false
+    private var lastAcAt = 0L
 
     private fun press(x: String) {
-        val doubleAc = x == "#AC" && lastWasAc
-        lastWasAc = x == "#AC"
-        if (storePending && x.length == 1 && x[0].isUpperCase()) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val doubleAc = x == "#AC" && lastWasAc && now - lastAcAt < 1500
+        lastWasAc = x == "#AC"; if (lastWasAc) lastAcAt = now
+        if (storePending && x !in STO_VARS) storePending = false   // andere Taste: Speichern abgebrochen
+        if (storePending) {
             // STO → Variable: letztes Ergebnis speichern
             storePending = false
             last?.let { calc.vars[x] = it; error = "→ $x gespeichert"; saveState() }
@@ -525,8 +531,8 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 addHistory(expr to CasioFmt.show(r.re)); saveState()
             }
             "#SD" -> if (done && last?.isReal == true) { asFraction = !asFraction; engShift = null }
-            "#ENG" -> if (last?.isReal == true) { engShift = (engShift ?: 0) - 1; asFraction = false; done = true }
-            "#ENGL" -> if (last?.isReal == true) { engShift = (engShift ?: 0) + 1; asFraction = false; done = true }
+            "#ENG" -> if (done && last?.isReal == true) { engShift = (engShift ?: 0) - 1; asFraction = false; done = true }
+            "#ENGL" -> if (done && last?.isReal == true) { engShift = (engShift ?: 0) + 1; asFraction = false; done = true }
             else -> insert(x)
         }
         refresh()
@@ -603,7 +609,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 foreground = ctx.getDrawable(R.drawable.bar_button)
-                setOnClickListener { expr = e; cur = e.length; done = false; error = ""; histPos = i; refresh() }
+                setOnClickListener { expr = e; cur = e.length; done = false; error = ""; histPos = i; lastWasAc = false; refresh() }
             }
             row.addView(MathView(ctx).apply {
                 textColor = if (histPos == i) Ui.TEXT else Ui.TEXT2; sizeSp = 14f
@@ -841,7 +847,8 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
     private fun copy() { val v = last ?: return; clip(if (v.isReal) resultText(v) else EtCalc.show(v).lineSequence().first()) }
 
     private fun toPage() {
-        if (!done && expr.isNotBlank()) { evaluate(); refresh() }
+        // ließ sich die Eingabe nicht rechnen: nichts einsetzen (sonst käme das vorige Ergebnis auf die Seite)
+        if (!done && expr.isNotBlank()) { evaluate(); refresh(); if (!done) return }
         val v = last ?: return
         val lhs = lastExpr.replace("||", "‖").replace("*", "·").replace("ans", "Ans").replace(Regex("\\bpi\\b"), "π")
         val res = EtCalc.formula(v)
@@ -887,8 +894,8 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 setOnClickListener { input.setText(e); input.setSelection(e.length) }
             })
         }
-        fun run() {
-            val e = input.text.toString().ifBlank { return }
+        fun run(): Boolean {
+            val e = input.text.toString().ifBlank { return false }
             try {
                 val (name, v) = calc.eval(e)
                 last = v; lastExpr = e; done = true
@@ -897,7 +904,9 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 result.setTextColor(Ui.TEXT)
                 result.text = (if (name != null) "$name = " else "") + shown
                 err.text = ""; renderHistory()
+                return true
             } catch (x: Exception) { err.text = x.message ?: "Fehler" } catch (x: StackOverflowError) { err.text = "Ausdruck zu verschachtelt" }
+            return false
         }
         input.setOnEditorActionListener { _, a, ev -> if (a == EditorInfo.IME_ACTION_DONE || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { run(); true } else false }
         fun wordAtCursor(): Pair<Int, String> {
@@ -957,7 +966,8 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             setOnClickListener { f() }
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(px(3f), px(8f), px(3f), 0) })
         act("Kopieren", false) { copy() }
-        act("Auf Seite", true) { if (input.text.isNotBlank()) run(); toPage() }
+        // ließ sich die Eingabe nicht rechnen: nichts einsetzen
+        act("Auf Seite", true) { if (input.text.isNotBlank() && !run()) return@act; toPage() }
         root.addView(acts)
         root.addView(hist)
         renderHistory()
