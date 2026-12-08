@@ -53,6 +53,22 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
     }
     fun paletteFor(kind: Tool) = if (kind == Tool.MARKER || kind == Tool.HILITE) ToolConfig.MARKER_COLORS else ToolConfig.PEN_COLORS
 
+    /** Vorlage [from] an Stelle [to] schieben; die gewählte bleibt gewählt, die Leiste behält jede Farbe an ihrem Knopf. */
+    fun moveStyle(kind: Tool, from: Int, to: Int) {
+        val (styles, _, pre) = presetMeta(kind)
+        val active = styles[activeIdx(kind)]
+        val order = styles.indices.toMutableList().apply { add(to, removeAt(from)) }   // neue Stelle → alter Index
+        val moved = order.map { styles[it] }
+        styles.clear(); styles.addAll(moved)
+        setActiveIdx(kind, styles.indexOf(active))
+        // Leisten-Knöpfe zeigen auf Indizes: umschreiben, damit jeder Knopf seine Farbe behält
+        val newOf = IntArray(order.size).also { a -> order.forEachIndexed { nu, old -> a[old] = nu } }
+        saveSlots(loadSlots().map { k -> if (k.startsWith(pre)) k.substringAfter(':').toIntOrNull()?.let { pre + newOf.getOrElse(it) { it } } ?: k else k })
+        cfg.save()
+        if (!penGroup) { fillBar(); bar.build(); updateUndo() }
+        updateToolUi()
+    }
+
     /** Reihe aller Presets eines Werkzeugs zum Wählen, „+“ legt einen neuen an. */
     fun chooser(card: LinearLayout, kind: Tool, editOnReTap: Boolean = true) {
         val (styles, icon, pre) = presetMeta(kind)
@@ -77,7 +93,25 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
                     setActiveIdx(kind, i)
                     updateToolUi(); styleFor()
                 }
+                // halten und ziehen: Reihenfolge ändern (gilt im Ausklappmenü und in der Leiste)
+                if (styles.size > 1) setOnLongClickListener { v ->
+                    v.startDragAndDrop(null, View.DragShadowBuilder(v), i, 0); v.alpha = 0.3f; true
+                }
             }, LinearLayout.LayoutParams(s, s))
+        }
+        row.setOnDragListener { _, e ->
+            val from = e.localState as? Int ?: return@setOnDragListener false
+            when (e.action) {
+                android.view.DragEvent.ACTION_DROP -> {
+                    // Ziel: vor dem ersten Knopf, dessen Mitte rechts vom Finger liegt
+                    var to = (0 until styles.size).firstOrNull { k -> row.getChildAt(k).let { e.x < it.left + it.width / 2f } } ?: styles.size
+                    if (to > from) to--
+                    if (to != from) moveStyle(kind, from, to)
+                    true
+                }
+                android.view.DragEvent.ACTION_DRAG_ENDED -> { styleFor(); true }
+                else -> true
+            }
         }
         if (styles.size < ToolConfig.MAX_PENS) row.addView(ToolButton(this, R.drawable.ic_add, "Neu").apply {
             setOnClickListener {
@@ -117,20 +151,6 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
     fun deleteLink(card: LinearLayout, kind: Tool, requireBack: Boolean = true) {
         val (styles, _, pre) = presetMeta(kind)
         if (requireBack && back == null) return
-        // „Ein Knopf“: Reihenfolge im Ausklappmenü hier ändern (die Leiste zeigt die Gruppe nur als einen Knopf)
-        if (penGroup && styles.size > 1) {
-            val cur = activeIdx(kind)
-            fun move(to: Int) {
-                if (to !in styles.indices) return
-                java.util.Collections.swap(styles, cur, to)
-                setActiveIdx(kind, to)
-                cfg.save(); updateToolUi(); styleFor()
-            }
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            if (cur > 0) row.addView(ui.textLink("‹ Nach vorn") { move(cur - 1) })
-            if (cur < styles.size - 1) row.addView(ui.textLink("Nach hinten ›") { move(cur + 1) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = (16 * ui.d).toInt() })
-            card.addView(row)
-        }
         // immer da und immer gleich rot (bei allen Arten); der letzte bleibt, dann nur ein Hinweis
         val only = styles.size < 2
         card.addView(TextView(this).apply {

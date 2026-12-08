@@ -121,6 +121,14 @@ R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über 
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
 
+### Neu in 0.38.0
+- Umrechnen wie Raycast im Rechner (Tastatur): frei tippen „12 $ in €“, „12 dollar to euro“, „100 euro in pfund“, „5 km in mi“, „100 °F in °C“, „3 stunden nach minuten“, „1000000 mm2 to m2“, „20 % von 80“ – deutsch und englisch. Währungen mit den Tageskursen der EZB (einmal Internet, danach letzter Kurs offline). „Auf Seite“ setzt die Umrechnung ein.
+- Erkennen (Lasso → Erkennen): oben wählbar Automatisch · Text · Formel – Text liest nur Schrift, Formel bevorzugt Rechnungen/Brüche/Wurzeln; die Wahl bleibt gemerkt.
+- Export: „Mit dabei“ – Handschrift, Textmarker, Markierungen, Text, Formen, Abdeckband, Bilder einzeln abwählbar (PDF exportieren und Exportieren als …); der Dateiname sagt, was fehlt.
+- Reihenfolge der Stifte, Textmarker, Markierungen und Unterstreichungen im Ausklappmenü: Farbe halten und an die neue Stelle ziehen (statt Knöpfen).
+- Angetippte Text-Markierung/Unterstreichung: neues Farb-Symbol zum Umfärben. „Farbe ändern“ in der Auswahl kennt jetzt auch das Abdeckband.
+- Speichern: „Neben dem Original speichern“ legt „… annotiert.pdf“ direkt neben die PDF (verknüpfte Ordner ohne Nachfrage, sonst öffnet der Speichern-Dialog gleich in deren Ordner).
+
 ### Neu in 0.37.5
 Zweite Fehlersuche (Text/Tabellen/Navigation/Rechner, WebDAV/Xodo-Abgleich, Gegenprüfung der letzten Fixes) – behoben:
 - Fremde annotierte Kopie: der Schutz vor dem Überschreiben griff doch nicht (die App hielt die Datei schon beim Öffnen für die eigene) – jetzt zählt nur, was die App selbst gespeichert hat.

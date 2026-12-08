@@ -175,7 +175,7 @@ internal fun EditorActivity.recolorDialog() {
     val kinds = v.selectionKinds()
     if (kinds.isEmpty()) return // nur Bilder
     if (kinds.size == 1) { pickRecolor(kinds[0].first, v.selectionColor() ?: cfg.pen.color) { }; return }
-    val names = mapOf("pen" to "Stift", "shape" to "Formen", "marker" to "Textmarker", "text" to "Text", "hilite" to "Markierung")
+    val names = mapOf("pen" to "Stift", "shape" to "Formen", "marker" to "Textmarker", "text" to "Text", "hilite" to "Markierung", "tape" to "Abdeckband")
     ui.dialog("Farbe ändern") { c, close ->
         ui.listRow(c, R.drawable.ic_palette, "Alle") { close(); pickRecolor(null, v.selectionColor() ?: cfg.pen.color) { recolorDialog() } }
         for ((k, col) in kinds) ui.colorRow(c, col or 0xFF000000.toInt(), names[k] ?: k) { close(); pickRecolor(k, col) { recolorDialog() } }
@@ -413,6 +413,20 @@ internal fun EditorActivity.textSelBar(pane: Pane, r: android.graphics.RectF?) {
             setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, 1, 0)
         }, Highlight.HL_MARK in has) { v.hiliteTextSel() }
     }
+    // angetippte Markierung umfärben (Textmarker-Farben bei Flächen, sonst Stiftfarben)
+    if (edit != null) row.addView(android.widget.ImageView(this).apply {
+        setImageResource(R.drawable.ic_palette)
+        imageTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT)
+        contentDescription = "Farbe ändern"; tooltipText = "Farbe ändern"
+        setPadding(px(9f), px(9f), px(9f), px(9f))
+        setOnClickListener {
+            var picked = edit.color or 0xFF000000.toInt()
+            ui.dialog("Farbe ändern") { c, close ->
+                ui.colorPicker(c, picked, if (edit.kind == Highlight.HL_MARK) ToolConfig.MARKER_COLORS else ToolConfig.PEN_COLORS) { picked = it }
+                ui.buttonRow(c, "Abbrechen", { close() }, "Übernehmen") { v.recolorEditedHighlight(picked); close() }
+            }
+        }
+    }, LinearLayout.LayoutParams(px(40f), px(40f)))
     // Löschen wie bei Objekten: Papierkorb-Symbol (rot) ganz rechts
     if (edit != null) addCopy()
     if (edit != null) row.addView(android.widget.ImageView(this).apply {

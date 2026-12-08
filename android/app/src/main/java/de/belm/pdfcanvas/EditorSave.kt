@@ -43,9 +43,25 @@ internal enum class PdfVariant(val label: String, val hint: String) {
     NONE("Ohne Notizen", "Nur die Seiten, ohne Handschrift, Text und Markierungen (eingefügte Seiten bleiben leer)."),
 }
 
+/** Was beim Export mitkommen kann (Chips im Export-Dialog; Schlüssel wie beim Radierer). */
+internal val EXPORT_KINDS = listOf("pen" to "Handschrift", "marker" to "Textmarker", "hilite" to "Markierungen", "text" to "Text",
+    "shape" to "Formen", "tape" to "Abdeckband", "image" to "Bilder")
+
+/** Aus der Kopie [snap] weglassen, was in [omit] steht (Schlüssel aus [EXPORT_KINDS]); das Dokument selbst bleibt unberührt. */
+internal fun omitKinds(snap: DocState, omit: Set<String>) {
+    if (omit.isEmpty()) return
+    for (pg in snap.layout.mapNotNull { snap.peek(it.id) }) {
+        pg.strokes.removeAll { s -> when { s.tool == Tool.TAPE -> "tape"; s.shape != null -> "shape"; s.tool == Tool.MARKER -> "marker"; else -> "pen" } in omit }
+        if ("hilite" in omit) pg.highlights.clear()
+        if ("text" in omit) pg.texts.clear()
+        if ("image" in omit) pg.images.clear()
+    }
+}
+
 /** Annotierte Fassung in eine Temp-Datei schreiben (gleicher Weg wie Speichern). */
-internal fun EditorActivity.exportTemp(sha: String, snap: DocState, pages: Set<Int>? = null, variant: PdfVariant = PdfVariant.BURNED): File {
+internal fun EditorActivity.exportTemp(sha: String, snap: DocState, pages: Set<Int>? = null, variant: PdfVariant = PdfVariant.BURNED, omit: Set<String> = emptySet()): File {
     val f = File(cacheDir, "pages-$sha.pdf")
+    omitKinds(snap, omit)
     // ohne Notizen: die Kopie leeren (Seitenfolge, eingefügte und gedrehte Seiten bleiben)
     if (variant == PdfVariant.NONE) for (pg in snap.layout.mapNotNull { snap.peek(it.id) }) {
         pg.strokes.clear(); pg.texts.clear(); pg.highlights.clear(); pg.images.clear(); pg.links.clear()
@@ -83,6 +99,13 @@ internal fun EditorActivity.exportPagesDialog(start: Set<Int>? = null) {
               variant = PdfVariant.entries[i]; prefs.edit().putInt("pdfVariant", i).apply(); hint.text = variant.hint
           }
           hint = ui.hint(card, variant.hint)
+          // einzeln abwählbar, was mitkommt (z. B. ohne Markierungen, nur die Handschrift) – gemerkt
+          var omit = prefs.getString("exportOmit", "")!!.split(',').filter { it.isNotEmpty() }.toSet()
+          ui.label(card, "Mit dabei")
+          ui.chips(card, EXPORT_KINDS.map { it.second }, EXPORT_KINDS.indices.filter { EXPORT_KINDS[it].first !in omit }.toSet(), perRow = 4) { i, on ->
+              omit = if (on) omit - EXPORT_KINDS[i].first else omit + EXPORT_KINDS[i].first
+              prefs.edit().putString("exportOmit", omit.joinToString(",")).apply()
+          }
           // Knöpfe über den Vorschaubildern: bleiben immer sichtbar
           shareOrSave(card) { share ->
             val pages = picked()
@@ -93,10 +116,14 @@ internal fun EditorActivity.exportPagesDialog(start: Set<Int>? = null) {
             val contiguous = pages.zipWithNext().all { (a, b) -> b == a + 1 }
             val label = if (pages.size == n) "" else " " + (if (pages.size == 1) "S${pages[0] + 1}" else if (contiguous) "S${pages.first() + 1}-${pages.last() + 1}"
                 else "S" + pages.take(6).joinToString(",") { "${it + 1}" } + if (pages.size > 6) ",…" else "")
-            val suffix = when (variant) { PdfVariant.NONE -> " (ohne Notizen)"; else -> "" }
+            val suffix = when {
+                variant == PdfVariant.NONE -> " (ohne Notizen)"
+                omit.isNotEmpty() -> " (ohne " + EXPORT_KINDS.filter { it.first in omit }.joinToString(", ") { it.second } + ")"
+                else -> ""
+            }
             buildThenSave(s, "$base$label$suffix.pdf", "application/pdf", if (pages.size == 1) "1 Seite gespeichert" else "${pages.size} Seiten gespeichert", share) { snap, out ->
                 // nur die gewählten Seiten werden überhaupt gebaut
-                exportTemp(s.sha, snap, pages.toSet(), variant).let { it.copyTo(out, overwrite = true); it.delete() }
+                exportTemp(s.sha, snap, pages.toSet(), variant, omit).let { it.copyTo(out, overwrite = true); it.delete() }
                 null
             }
           }
@@ -145,6 +172,12 @@ internal fun EditorActivity.exportAsDialog(kind: Int? = null, doc: Int? = null) 
             }
             rebuild()
             card.addView(opts)
+            var omit = prefs.getString("exportOmit", "")!!.split(',').filter { it.isNotEmpty() }.toSet()
+            ui.label(card, "Mit dabei")
+            ui.chips(card, EXPORT_KINDS.map { it.second }, EXPORT_KINDS.indices.filter { EXPORT_KINDS[it].first !in omit }.toSet(), perRow = 4) { i, on ->
+                omit = if (on) omit - EXPORT_KINDS[i].first else omit + EXPORT_KINDS[i].first
+                prefs.edit().putString("exportOmit", omit.joinToString(",")).apply()
+            }
             shareOrSave(card) { share ->
                 val pages = picked()
                 if (pages.isEmpty()) { toast("Keine Seiten gewählt"); return@shareOrSave }
@@ -161,7 +194,7 @@ internal fun EditorActivity.exportAsDialog(kind: Int? = null, doc: Int? = null) 
                     val files = ArrayList<File>()
                     var noText = false
                     try {
-                        val tmp = exportTemp(s.sha, snap, pages.toSet()); files.add(tmp)
+                        val tmp = exportTemp(s.sha, snap, pages.toSet(), omit = omit); files.add(tmp)
                         java.io.BufferedOutputStream(outFile.outputStream()).use { out ->
                             if (fmt.images) {
                                 val cf = when (fmt) {
@@ -331,6 +364,7 @@ internal fun EditorActivity.askWhere(s: Session) {
             // in der App angelegt (Heft, Fotos, Zusammengefügt): kein Original – einfach „speichern“, ohne „annotiert“
             val own = isOwn(s.sha)
             if (orig != null) ui.listRow(c, R.drawable.ic_save, "Original überschreiben", r.name) { picked = true; close(); overwriteLocal(s, orig) }
+            if (orig != null && !own) ui.listRow(c, R.drawable.ic_copy, "Neben dem Original speichern", fileNameFor(s)) { picked = true; close(); saveBesideOriginal(s, orig) }
             ui.listRow(c, if (own) R.drawable.ic_saveas else R.drawable.ic_copy, if (own) "Speichern unter …" else "Als Kopie speichern …", "Ort wählen") { picked = true; close(); askTarget(s) }
             // verknüpfte Ordner nicht einzeln in der Hauptliste (allgemein halten), sondern gesammelt in einer Zeile
             val folders = Folders.usable(this)
@@ -718,13 +752,35 @@ internal fun EditorActivity.keepRemote(s: Session, pdfOnly: Boolean) {
     }
 }
 
-internal fun EditorActivity.askTarget(s: Session) {
+internal fun EditorActivity.askTarget(s: Session, near: Uri? = null) {
     pendingTargetSha = s.sha
     val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
         .addCategory(Intent.CATEGORY_OPENABLE)
         .setType("application/pdf")
         .putExtra(Intent.EXTRA_TITLE, fileNameFor(s))
+    // im Ordner dieser Datei anfangen (z. B. neben dem Original)
+    if (near != null) i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, near)
     startActivityForResult(i, REQ_EXPORT)
+}
+
+/**
+ * „Neben dem Original“: liegt es in einem verknüpften Ordner, direkt dort als „… annotiert.pdf“ anlegen; sonst den
+ * Speichern-Dialog von Android gleich in dessen Ordner öffnen (Name schon eingetragen – ein Tipp).
+ */
+internal fun EditorActivity.saveBesideOriginal(s: Session, orig: Uri) {
+    io.execute {
+        val tree = Folders.containing(this, orig)
+        val parent = tree?.let { t ->
+            runCatching {
+                DocumentsContract.findDocumentPath(contentResolver, DocumentsContract.buildDocumentUriUsingTree(t, DocumentsContract.getDocumentId(orig)))
+                    ?.path?.let { p -> p.getOrNull(p.size - 2) }
+            }.getOrNull()
+        }
+        main.post {
+            if (isDestroyed) return@post
+            if (tree != null && parent != null) saveIntoFolder(s, tree, parent, fileNameFor(s)) else askTarget(s, near = orig)
+        }
+    }
 }
 
 internal fun EditorActivity.canWrite(u: Uri) = contentResolver.persistedUriPermissions.any { it.uri == u && it.isWritePermission } || Folders.covers(this, u)

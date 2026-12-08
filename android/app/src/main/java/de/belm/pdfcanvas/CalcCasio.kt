@@ -894,8 +894,32 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 setOnClickListener { input.setText(e); input.setSelection(e.length) }
             })
         }
+        lateinit var runRef: () -> Boolean
+        /** Letzte Umrechnung („12 $ = 11,05 €“) – „Auf Seite“ setzt dann sie ein. */
+        var convText: String? = null
         fun run(): Boolean {
+            convText = null
             val e = input.text.toString().ifBlank { return false }
+            // „12 $ in €“, „5 km in mi“, „20 % von 80“ … (wie Raycast) – sonst normal rechnen
+            when (val q = QuickConvert.answer(e, Fx.rates(ctx))) {
+                is QuickConvert.Answer.Done -> {
+                    val cur = QuickConvert.currency(e.substringAfterLast(' ')) != null && Fx.date(ctx) != null
+                    val shown = q.text.substringAfter(" = ") + if (cur) "  (EZB-Kurs vom ${Fx.date(ctx)})" else ""
+                    addHistory(e to q.text.substringAfter(" = ")); saveState()
+                    result.setTextColor(Ui.TEXT); result.text = shown; err.text = ""; renderHistory()
+                    // Kurse älter als ein halber Tag: still im Hintergrund auffrischen
+                    if (cur && Fx.stale(ctx)) Fx.load(ctx) { }
+                    convText = q.text
+                    return true
+                }
+                is QuickConvert.Answer.NeedRates -> {
+                    err.text = "Wechselkurse werden geladen …"
+                    Fx.load(ctx) { ok -> if (ok) { err.text = ""; runRef() } else err.text = "Wechselkurse nicht ladbar (kein Internet?)" }
+                    return false
+                }
+                is QuickConvert.Answer.Fail -> { err.text = q.msg; return false }
+                null -> Unit
+            }
             try {
                 val (name, v) = calc.eval(e)
                 last = v; lastExpr = e; done = true
@@ -908,6 +932,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             } catch (x: Exception) { err.text = x.message ?: "Fehler" } catch (x: StackOverflowError) { err.text = "Ausdruck zu verschachtelt" }
             return false
         }
+        runRef = ::run
         input.setOnEditorActionListener { _, a, ev -> if (a == EditorInfo.IME_ACTION_DONE || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { run(); true } else false }
         fun wordAtCursor(): Pair<Int, String> {
             val t = input.text; var a = input.selectionStart.coerceIn(0, t.length); val end = a
@@ -967,7 +992,11 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(px(3f), px(8f), px(3f), 0) })
         act("Kopieren", false) { copy() }
         // ließ sich die Eingabe nicht rechnen: nichts einsetzen
-        act("Auf Seite", true) { if (input.text.isNotBlank() && !run()) return@act; toPage() }
+        act("Auf Seite", true) {
+            if (input.text.isNotBlank() && !run()) return@act
+            convText?.let { onInsert(it); return@act }
+            toPage()
+        }
         root.addView(acts)
         root.addView(hist)
         renderHistory()
