@@ -219,13 +219,6 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         val th = tabHost
         if (th != null) { th.removeAllViews(); th.addView(tabs()) }
         else root.addView(tabs(), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8f) })
-        // Schnelleingabe ganz oben (wie Raycast) – nicht im Tastatur-Modus (dessen Feld kann dasselbe) und nicht bei den
-        // Konstanten (die haben ihr eigenes Suchfeld)
-        if (tab != 1 && !(tab == 0 && calcKb)) {
-            val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-            QuickBar(ctx, calc, onPage = onInsert, onKonst = { takeOver(it) }, maxHits = 4).build(box)
-            root.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6f) })
-        }
         when (tab) {
             1 -> konstPage()
             2 -> convPage()
@@ -263,18 +256,18 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
     }
 
     /** Kleiner Umschalter „Tasten | Tastatur“ (oben rechts im Display bzw. über dem Eingabefeld). */
-    private fun modeToggle(): View {
+    private fun modeToggle(kb: Boolean = calcKb, set: (Boolean) -> Unit = { calcKb = it; render() }): View {
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 8 * d; setStroke(px(1f), Ui.LINE) }
         }
         for ((i, l) in listOf("Tasten", "Tastatur").withIndex()) box.addView(TextView(ctx).apply {
             text = l; textSize = 12f; gravity = Gravity.CENTER
-            val on = (i == 1) == calcKb
+            val on = (i == 1) == kb
             setTextColor(if (on) Ui.TEXT else Ui.TEXT2)
             if (on) background = GradientDrawable().apply { setColor(Ui.RAISED); cornerRadius = 7 * d; setStroke(px(1f), Ui.LINE_STRONG) }
             setPadding(px(10f), px(2f), px(10f), px(2f))
-            setOnClickListener { if (!on) { calcKb = i == 1; render() } }
+            setOnClickListener { if (!on) set(i == 1) }
         })
         return box
     }
@@ -727,129 +720,293 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
     }
 
     /**
-     * Umrechner wie bei CalcES, aber übersichtlicher: Größe als Chips, oben „von“ mit Eingabe, unten „nach“ mit
-     * großem Ergebnis, ⇅ tauscht. Alle Einheiten der Größe stehen zusätzlich als Liste darunter.
+     * Umrechner, umschaltbar wie der Rechner: „Tasten“ = Größe und Einheiten auswählen (kompakt: Auswahlfelder statt
+     * Chip-Wänden, alle Einheiten nur auf Wunsch), „Tastatur“ = frei tippen wie bei Raycast („12 $ in €“, „5 km in mi“).
      */
     private fun convPage() {
-        var cat = lastConv.coerceIn(0, CONVERSIONS.size - 1)
-        val cats = FlowLayout(ctx, px(6f))
-        root.addView(cats)
-        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(box)
-        var from = 0; var to = 1
-        var valueText = last?.takeIf { it.isReal }?.re?.let { EtCalc.fmt(it).replace(" × 10", "e").let { s -> if (s.contains('e')) "" else s } }?.ifBlank { null } ?: "1"
-        fun chip(t: String, on: Boolean, f: () -> Unit) = TextView(ctx).apply {
-            text = t; textSize = 13f; gravity = Gravity.CENTER
-            setTextColor(if (on) Ui.TEXT else Ui.TEXT2)
-            background = GradientDrawable().apply {
-                setColor(if (on) (Ui.ACCENT and 0xFFFFFF) or 0x2E000000 else Ui.TILE); cornerRadius = 14 * d
-                setStroke(px(if (on) 1.5f else 1f), if (on) Ui.ACCENT else Ui.LINE)
+        root.addView(modeToggle(convKb) { convKb = it; render() }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END; bottomMargin = px(6f) })
+        if (convKb) convKeyboard() else convKeys()
+    }
+
+    /** Auswahlfeld „Text ▾“: antippen zeigt die Liste. */
+    private fun dropdown(label: String, items: List<String>, size: Float = 15f, pick: (Int) -> Unit) = TextView(ctx).apply {
+        text = "$label  ▾"; textSize = size; setTextColor(Ui.TEXT); gravity = Gravity.CENTER_VERTICAL; maxLines = 1
+        background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 10 * d; setStroke(px(1f), Ui.LINE_STRONG) }
+        foreground = ctx.getDrawable(R.drawable.bar_button)
+        setPadding(px(12f), px(7f), px(12f), px(7f))
+        setOnClickListener { v ->
+            // eigene Liste im App-Stil (das Android-Menü ist dunkel und holt die Statusleiste herein); lange Listen scrollen
+            lateinit var pw: android.widget.PopupWindow
+            val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(px(6f), px(6f), px(6f), px(6f)) }
+            items.forEachIndexed { i, s ->
+                val chosen = s == label
+                list.addView(TextView(ctx).apply {
+                    text = s; textSize = 16f; gravity = Gravity.CENTER_VERTICAL
+                    setTextColor(if (chosen) Ui.ACCENT else Ui.TEXT)
+                    setPadding(px(14f), 0, px(24f), 0)
+                    background = if (chosen) android.graphics.drawable.LayerDrawable(arrayOf(
+                        GradientDrawable().apply { setColor((Ui.ACCENT and 0xFFFFFF) or 0x2E000000); cornerRadius = 8 * d },
+                        ctx.getDrawable(R.drawable.bar_button))) else ctx.getDrawable(R.drawable.bar_button)
+                    setOnClickListener { pw.dismiss(); pick(i) }
+                }, LinearLayout.LayoutParams(-1, px(40f)))
             }
-            foreground = ctx.getDrawable(R.drawable.bar_button)
-            setPadding(px(12f), px(6f), px(12f), px(6f))
-            setOnClickListener { f() }
+            val scroll = ScrollView(ctx).apply {
+                addView(list)
+                background = GradientDrawable().apply { setColor(Ui.PANEL); cornerRadius = 12 * d; setStroke(px(1f), Ui.LINE_STRONG) }
+            }
+            list.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            val maxH = (v.rootView.height * 0.6f).toInt()
+            pw = android.widget.PopupWindow(scroll, maxOf(v.width, list.measuredWidth), minOf(list.measuredHeight, maxH), false).apply {
+                elevation = 10 * d; isOutsideTouchable = true
+                setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            }
+            (ctx as? EditorActivity)?.keepImmersive(scroll)
+            pw.showAsDropDown(v)
+            // gewählten Eintrag gleich sichtbar
+            items.indexOf(label).takeIf { it > 3 }?.let { i -> scroll.post { scroll.scrollTo(0, px(40f) * (i - 2)) } }
         }
-        lateinit var show: () -> Unit
-        fun catChips() {
-            cats.removeAllViews()
-            CONVERSIONS.forEachIndexed { i, c -> cats.addView(chip(c.label, i == cat) { cat = i; lastConv = i; from = 0; to = 1; catChips(); show() },
-                android.view.ViewGroup.MarginLayoutParams(-2, -2).apply { rightMargin = px(6f); bottomMargin = px(6f) }) }
-        }
-        show = {
-            box.removeAllViews()
-            val conv = CONVERSIONS[cat]
-            to = to.coerceIn(0, conv.units.size - 1); from = from.coerceIn(0, conv.units.size - 1)
-            fun parse(t: String) = t.replace(',', '.').replace("−", "-").replace(" ", "").replace(" ", "").toDoubleOrNull()
-            fun convert(v: Double, a: Int, b: Int) = runCatching { conv.units[b].third(conv.units[a].second(v)) }.getOrNull()
-            // „von“
-            val fromCard = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(px(12f), px(8f), px(12f), px(10f))
-                background = GradientDrawable().apply { setColor(Ui.RAISED); cornerRadius = 12 * d; setStroke(px(1f), Ui.LINE) }
-            }
-            val unitsFrom = FlowLayout(ctx, px(4f))
-            val value = EditText(ctx).apply {
-                setText(valueText); textSize = 26f; setTextColor(Ui.TEXT); typeface = Fonts.sans
-                background = null; setPadding(0, px(2f), 0, px(2f))
-                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
-                showSoftInputOnFocus = true
-            }
-            fromCard.addView(value, LinearLayout.LayoutParams(-1, -2))
-            fromCard.addView(unitsFrom)
-            box.addView(fromCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(4f) })
-            // ⇅ tauschen
-            box.addView(TextView(ctx).apply {
-                text = "⇅"; textSize = 20f; gravity = Gravity.CENTER; setTextColor(Ui.TEXT)
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.TILE); setStroke(px(1f), Ui.LINE) }
-                foreground = ctx.getDrawable(R.drawable.bar_button)
-                contentDescription = "Einheiten tauschen"
-                setOnClickListener { val t = from; from = to; to = t; valueText = value.text.toString(); show() }
-            }, LinearLayout.LayoutParams(px(40f), px(40f)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(4f); bottomMargin = px(4f) })
-            // „nach“
-            val toCard = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(px(12f), px(8f), px(12f), px(10f))
-                background = GradientDrawable().apply { setColor(Ui.RAISED); cornerRadius = 12 * d; setStroke(px(1f), Ui.LINE) }
-            }
-            val out = TextView(ctx).apply { textSize = 26f; setTextColor(Ui.TEXT); setPadding(0, px(2f), 0, px(2f)); setTextIsSelectable(true) }
-            val unitsTo = FlowLayout(ctx, px(4f))
-            toCard.addView(out); toCard.addView(unitsTo)
-            box.addView(toCard, LinearLayout.LayoutParams(-1, -2))
-            // alle Einheiten auf einen Blick
-            val all = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(px(4f), px(8f), px(4f), 0) }
-            box.addView(all)
-            var res: Double? = null
-            fun calcOut() {
-                valueText = value.text.toString()
-                val v = parse(valueText)
-                res = v?.let { convert(it, from, to) }
-                out.text = res?.let { CasioFmt.show(it) } ?: "—"
-                all.removeAllViews()
-                if (v != null) for ((i, u) in conv.units.withIndex()) if (i != from) {
-                    val r = convert(v, from, i) ?: continue
-                    all.addView(LinearLayout(ctx).apply {
-                        orientation = LinearLayout.HORIZONTAL; setPadding(px(6f), px(5f), px(6f), px(5f)); background = ctx.getDrawable(R.drawable.bar_button)
-                        addView(TextView(ctx).apply { text = u.first; textSize = 13f; setTextColor(Ui.TEXT2) }, LinearLayout.LayoutParams(0, -2, 1f))
-                        addView(TextView(ctx).apply { text = CasioFmt.show(r); textSize = 14f; setTextColor(if (i == to) Ui.TEXT else Ui.TEXT2) })
-                        setOnClickListener { to = i; show() }
-                    })
-                }
-            }
-            fun unitChips() {
-                unitsFrom.removeAllViews(); unitsTo.removeAllViews()
-                conv.units.forEachIndexed { i, u ->
-                    unitsFrom.addView(chip(u.first, i == from) { from = i; valueText = value.text.toString(); show() },
-                        android.view.ViewGroup.MarginLayoutParams(-2, -2).apply { rightMargin = px(4f); topMargin = px(4f) })
-                    unitsTo.addView(chip(u.first, i == to) { to = i; valueText = value.text.toString(); show() },
-                        android.view.ViewGroup.MarginLayoutParams(-2, -2).apply { rightMargin = px(4f); topMargin = px(4f) })
-                }
-            }
-            unitChips()
-            value.addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) = calcOut()
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c2: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c2: Int) {}
-            })
-            calcOut()
-            val acts = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            fun act(label: String, primary: Boolean, f: () -> Unit) = acts.addView(TextView(ctx).apply {
+    }
+
+    private fun actRow(): Pair<LinearLayout, (String, Boolean, () -> Unit) -> Unit> {
+        val acts = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        return acts to { label, primary, f ->
+            acts.addView(TextView(ctx).apply {
                 text = label; textSize = 13f; gravity = Gravity.CENTER
                 setTextColor(if (primary) Ui.PRIMARY_TEXT else Ui.TEXT)
                 background = GradientDrawable().apply { setColor(if (primary) Ui.TEXT else Ui.TILE); cornerRadius = 10 * d; if (!primary) setStroke(px(1f), Ui.LINE) }
                 foreground = ctx.getDrawable(R.drawable.bar_button)
-                setPadding(px(8f), px(6f), px(8f), px(6f))
+                setPadding(px(8f), px(8f), px(8f), px(8f))
                 setOnClickListener { f() }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(px(3f), px(10f), px(3f), 0) })
-            act("Ans übernehmen", false) {
+        }
+    }
+
+    /** Umrechnen mit Tasten: Größe ▾, darunter „von“ (Wert + Einheit ▾), ⇅, „nach“ (Ergebnis + Einheit ▾). */
+    private fun convKeys() {
+        val curIdx = CONVERSIONS.size   // letzte Größe: Währung (EZB-Kurse)
+        val labels = CONVERSIONS.map { it.label } + "Währung"
+        var cat = lastConv.coerceIn(0, curIdx)
+        var from = convFrom; var to = convTo
+        var valueText = last?.takeIf { it.isReal }?.re?.let { EtCalc.fmt(it).replace(" × 10", "e").let { s -> if (s.contains('e')) "" else s } }?.ifBlank { null } ?: "1"
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(box)
+        lateinit var show: () -> Unit
+        show = show@{
+            box.removeAllViews()
+            // Einheiten der Größe: Namen und Umrechnung a → b
+            val rates = if (cat == curIdx) Fx.rates(ctx) else null
+            val names: List<String> = if (cat == curIdx) {
+                val first = listOf("EUR", "USD", "GBP", "CHF", "JPY")
+                first + (rates?.keys.orEmpty() + "EUR").filter { it !in first }.sorted()
+            } else CONVERSIONS[cat].units.map { it.first }
+            fun convert(v: Double, a: Int, b: Int): Double? = if (cat == curIdx) {
+                val r = rates ?: return null
+                val ra = if (names[a] == "EUR") 1.0 else r[names[a]] ?: return null
+                val rb = if (names[b] == "EUR") 1.0 else r[names[b]] ?: return null
+                v / ra * rb
+            } else runCatching { CONVERSIONS[cat].units[b].third(CONVERSIONS[cat].units[a].second(v)) }.getOrNull()?.takeIf { it.isFinite() }
+            from = from.coerceIn(0, names.size - 1); to = to.coerceIn(0, names.size - 1)
+            if (from == to && names.size > 1) to = if (from == 0) 1 else 0
+            fun pickCat(i: Int) { cat = i; lastConv = i; from = 0; to = 1; convFrom = 0; convTo = 1; show() }
+            // Größe
+            val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            head.addView(TextView(ctx).apply { text = "Größe"; textSize = 13f; setTextColor(Ui.TEXT2); setPadding(px(2f), 0, px(10f), 0) })
+            head.addView(dropdown(labels[cat], labels) { pickCat(it) }, LinearLayout.LayoutParams(0, -2, 1f))
+            box.addView(head, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8f) })
+            if (cat == curIdx && rates == null) {
+                ui.hint(box, "Wechselkurse werden geladen …")
+                Fx.load(ctx) { ok -> if (root.isAttachedToWindow && tab == 2 && !convKb) { if (ok) show() else { box.removeAllViews(); ui.hint(box, "Wechselkurse nicht ladbar (kein Internet?)") } } }
+                return@show
+            }
+            fun parse(t: String) = t.replace(',', '.').replace("−", "-").replace(" ", "").replace(" ", "").toDoubleOrNull()
+            fun card() = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(12f), px(6f), px(8f), px(6f))
+                background = GradientDrawable().apply { setColor(Ui.RAISED); cornerRadius = 12 * d; setStroke(px(1f), Ui.LINE) }
+            }
+            // „von“: Wert tippen, Einheit wählen
+            val fromCard = card()
+            val value = EditText(ctx).apply {
+                setText(valueText); textSize = 24f; setTextColor(Ui.TEXT); typeface = Fonts.sans
+                background = null; setPadding(0, px(4f), 0, px(4f)); isSingleLine = true
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+                ui.bindIme(this)
+            }
+            fromCard.addView(value, LinearLayout.LayoutParams(0, -2, 1f))
+            fromCard.addView(dropdown(names[from], names) { from = it; convFrom = it; valueText = value.text.toString(); show() })
+            box.addView(fromCard, LinearLayout.LayoutParams(-1, -2))
+            // ⇅ tauschen
+            box.addView(TextView(ctx).apply {
+                text = "⇅"; textSize = 18f; gravity = Gravity.CENTER; setTextColor(Ui.TEXT)
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.TILE); setStroke(px(1f), Ui.LINE) }
+                foreground = ctx.getDrawable(R.drawable.bar_button)
+                contentDescription = "Einheiten tauschen"
+                setOnClickListener { val t = from; from = to; to = t; convFrom = from; convTo = to; valueText = value.text.toString(); show() }
+            }, LinearLayout.LayoutParams(px(36f), px(36f)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(4f); bottomMargin = px(4f) })
+            // „nach“: Ergebnis, Einheit wählen
+            val toCard = card()
+            val out = TextView(ctx).apply { textSize = 24f; setTextColor(Ui.TEXT); setPadding(0, px(4f), 0, px(4f)); setTextIsSelectable(true); maxLines = 1 }
+            toCard.addView(out, LinearLayout.LayoutParams(0, -2, 1f))
+            toCard.addView(dropdown(names[to], names) { to = it; convTo = it; valueText = value.text.toString(); show() })
+            box.addView(toCard, LinearLayout.LayoutParams(-1, -2))
+            if (cat == curIdx) ui.hint(box, "EZB-Kurs vom ${Fx.date(ctx) ?: "?"}")
+            // alle Einheiten nur auf Wunsch
+            val allToggle = TextView(ctx).apply {
+                textSize = 13f; setTextColor(Ui.TEXT2); setPadding(px(4f), px(10f), px(4f), px(4f))
+                foreground = ctx.getDrawable(R.drawable.bar_button)
+            }
+            val all = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(px(4f), 0, px(4f), 0) }
+            box.addView(allToggle); box.addView(all)
+            var res: Double? = null
+            fun fill() {
+                valueText = value.text.toString()
+                val v = parse(valueText)
+                res = v?.let { convert(it, from, to) }
+                out.text = res?.let { CasioFmt.show(it) } ?: "—"
+                allToggle.text = if (convAllOpen) "▾ Alle Einheiten" else "▸ Alle Einheiten anzeigen"
+                all.removeAllViews()
+                if (!convAllOpen || v == null) return
+                for ((i, u) in names.withIndex()) if (i != from) {
+                    val r = convert(v, from, i) ?: continue
+                    all.addView(LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL; setPadding(px(6f), px(5f), px(6f), px(5f)); background = ctx.getDrawable(R.drawable.bar_button)
+                        addView(TextView(ctx).apply { text = u; textSize = 13f; setTextColor(Ui.TEXT2) }, LinearLayout.LayoutParams(0, -2, 1f))
+                        addView(TextView(ctx).apply { text = CasioFmt.show(r); textSize = 14f; setTextColor(if (i == to) Ui.TEXT else Ui.TEXT2) })
+                        setOnClickListener { to = i; convTo = i; show() }
+                    })
+                }
+            }
+            allToggle.setOnClickListener { convAllOpen = !convAllOpen; fill() }
+            value.addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(s: android.text.Editable?) = fill()
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c2: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c2: Int) {}
+            })
+            fill()
+            val (acts, act) = actRow()
+            act("Ans", false) {
                 val a = last?.takeIf { it.isReal }?.re?.let { CasioFmt.plain12(it) } ?: return@act   // ∞/NaN: nichts übernehmen
                 value.setText(a)
             }
-            act("In die Rechnung", true) {
-                val r = res?.let { CasioFmt.plain12(it) } ?: return@act
-                takeOver(r)
+            act("Kopieren", false) { res?.let { clip("${CasioFmt.show(it)} ${names[to]}") } }
+            act("In Rechnung", false) { res?.let { CasioFmt.plain12(it) }?.let { takeOver(it) } }
+            act("Auf Seite", true) {
+                val r = res ?: return@act
+                val v = parse(value.text.toString()) ?: return@act
+                onInsert("${CasioFmt.show(v)} ${names[from]} = ${CasioFmt.show(r)} ${names[to]}")
             }
             box.addView(acts)
         }
-        catChips()
         show()
+    }
+
+    /** Umrechnen mit Tastatur: frei tippen, Ergebnis beim Tippen, Vorschläge für Einheiten, letzte Umrechnungen. */
+    private fun convKeyboard() {
+        val input = EditText(ctx).apply {
+            hint = "z. B.  12 $ in €   ·   5 km in mi   ·   100 °F in °C"
+            setTextColor(Ui.TEXT); setHintTextColor(Ui.TEXT2); textSize = 20f; typeface = Fonts.sans
+            ui.styleInput(this)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = imeOptions or EditorInfo.IME_ACTION_DONE
+            isSingleLine = true
+        }
+        val sugg = FlowLayout(ctx, px(4f)).apply { setPadding(0, px(4f), 0, 0) }
+        val result = TextView(ctx).apply { textSize = 24f; setTextColor(Ui.TEXT); gravity = Gravity.END; setPadding(px(6f), px(10f), px(6f), 0); setTextIsSelectable(true) }
+        val sub = TextView(ctx).apply { textSize = 12f; setTextColor(Ui.TEXT2); gravity = Gravity.END; setPadding(px(6f), 0, px(6f), px(4f)) }
+        val hist = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(8f), 0, 0) }
+        root.addView(input); root.addView(sugg); root.addView(result); root.addView(sub)
+        var done: QuickConvert.Answer.Done? = null
+        var loading = false
+        fun renderHist() {
+            hist.removeAllViews()
+            for ((e, r) in convHistory.asReversed().take(6)) hist.addView(TextView(ctx).apply {
+                text = "$e  →  $r"; textSize = 13f; setTextColor(Ui.TEXT2); maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(px(6f), px(6f), px(6f), px(6f)); background = ctx.getDrawable(R.drawable.bar_button)
+                setOnClickListener { input.setText(e); input.setSelection(e.length) }
+            })
+        }
+        lateinit var refresh: () -> Unit
+        refresh = refresh@{
+            val t = input.text.toString()
+            done = null; result.text = ""; sub.text = ""
+            if (t.isBlank()) return@refresh
+            when (val a = QuickConvert.answer(t, Fx.rates(ctx))) {
+                is QuickConvert.Answer.Done -> {
+                    done = a
+                    val r = a.text.substringAfter(" = ")
+                    result.text = "= $r"
+                    if (QuickConvert.currency(r.substringAfterLast(' ')) != null) {
+                        sub.text = "EZB-Kurs vom ${Fx.date(ctx) ?: "?"}"
+                        if (Fx.stale(ctx) && !loading) { loading = true; Fx.load(ctx) { loading = false } }
+                    }
+                }
+                QuickConvert.Answer.NeedRates -> {
+                    sub.text = "Wechselkurse werden geladen …"
+                    if (!loading) { loading = true; Fx.load(ctx) { ok -> loading = false
+                        if (!input.isAttachedToWindow) return@load
+                        if (ok) refresh() else sub.text = "Wechselkurse nicht ladbar (kein Internet?)"
+                    } }
+                }
+                is QuickConvert.Answer.Fail -> sub.text = a.msg
+                null -> sub.text = "Form: Zahl Einheit in Einheit"
+            }
+        }
+        fun wordAtCursor(): Pair<Int, String> {
+            val t = input.text; var a = input.selectionStart.coerceIn(0, t.length); val end = a
+            while (a > 0 && !t[a - 1].isWhitespace() && !t[a - 1].isDigit()) a--
+            return a to t.substring(a, end)
+        }
+        fun refreshSugg() {
+            sugg.removeAllViews()
+            val (_, w) = wordAtCursor()
+            for (s in QuickConvert.suggest(w)) if (s != w) sugg.addView(TextView(ctx).apply {
+                text = s; textSize = 13f; setTextColor(Ui.TEXT); maxLines = 1
+                setPadding(px(10f), px(6f), px(10f), px(6f))
+                background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 14 * d; setStroke(px(1f), Ui.LINE) }
+                foreground = ctx.getDrawable(R.drawable.bar_button)
+                setOnClickListener {
+                    val (st, w2) = wordAtCursor()
+                    input.text.replace(st, st + w2.length, s)
+                    input.setSelection(st + s.length)
+                }
+            }, android.view.ViewGroup.MarginLayoutParams(-2, -2).apply { rightMargin = px(6f) })
+        }
+        fun remember() {
+            val a = done ?: return
+            val p = input.text.toString().trim() to a.text.substringAfter(" = ")
+            if (convHistory.lastOrNull() == p) return
+            convHistory.add(p); while (convHistory.size > 30) convHistory.removeAt(0)
+            val arr = org.json.JSONArray(); for ((e, r) in convHistory) arr.put(org.json.JSONArray().put(e).put(r))
+            ctx.getSharedPreferences("calc", Context.MODE_PRIVATE).edit().putString("convHist", arr.toString()).apply()
+            renderHist()
+        }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) { refresh(); refreshSugg() }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        input.setOnEditorActionListener { _, a, ev -> if (a == EditorInfo.IME_ACTION_DONE || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { remember(); true } else false }
+        val (acts, act) = actRow()
+        act("Kopieren", false) { done?.let { remember(); clip(it.text.substringAfter(" = ")) } }
+        act("Auf Seite", true) { done?.let { remember(); onInsert(it.text) } }
+        root.addView(acts)
+        root.addView(hist)
+        if (!convHistoryLoaded) {
+            convHistoryLoaded = true
+            runCatching {
+                val a = org.json.JSONArray(ctx.getSharedPreferences("calc", Context.MODE_PRIVATE).getString("convHist", "[]"))
+                for (i in 0 until a.length()) a.getJSONArray(i).let { convHistory.add(it.getString(0) to it.getString(1)) }
+            }
+        }
+        renderHist()
+        // Tastatur-Modus heißt: Bildschirmtastatur gleich da
+        input.requestFocus()
+        input.post {
+            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            (ctx as? EditorActivity)?.imeWanted(true)
+            imm.showSoftInput(input, 0)
+        }
     }
 
     private fun showFormats() {
@@ -1067,6 +1224,13 @@ private val calcHistory = ArrayList<Pair<String, String>>()
 private var calcHistoryLoaded = false
 /** Suchtext im Konstanten-Reiter (bleibt beim Reiterwechsel). */
 private var konstQuery = ""
+/** Umrechner: Tastatur statt Tasten, gewählte Einheiten, „alle Einheiten“ offen, letzte Umrechnungen (bleiben, solange die App läuft). */
+private var convKb = false
+private var convFrom = 0
+private var convTo = 1
+private var convAllOpen = false
+private val convHistory = ArrayList<Pair<String, String>>()
+private var convHistoryLoaded = false
 /** Zuletzt gewählte Größe im Umrechner. */
 private var lastConv = 0
 /** Zuletzt gewählter Reiter im Rechner (0 Rechnen, 1 Konstanten, 2 Umrechnen). */

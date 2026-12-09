@@ -106,6 +106,19 @@ object QuickConvert {
         "hektar" to "ha", "hectare" to "ha", "qm" to "m²", "quadratmeter" to "m²",
     )
 
+    /** Vorschläge beim Tippen: Einheiten und Währungen, deren Kürzel oder Name mit [word] beginnt (Kürzel zuerst). */
+    fun suggest(word: String, max: Int = 6): List<String> {
+        val w = word.trim().lowercase()
+        if (w.isEmpty() || w.any { it.isDigit() }) return emptyList()
+        val units = CONVERSIONS.flatMap { c -> c.units.map { it.first } }
+        val out = LinkedHashSet<String>()
+        units.filter { it.lowercase().startsWith(w) }.sortedBy { it.length }.forEach { out.add(it) }
+        ALIAS.filterKeys { it.startsWith(w) }.values.forEach { out.add(it) }
+        CUR.filterKeys { it.startsWith(w) }.values.forEach { out.add(it) }
+        Fx.CODES.filter { it.lowercase().startsWith(w) }.sorted().forEach { out.add(it) }
+        return out.take(max)
+    }
+
     private fun unit(conv: Umrechnung, raw: String): Triple<String, (Double) -> Double, (Double) -> Double>? {
         val s = raw.trim().replace(Regex("""(?<=[a-zA-Zµ])2$"""), "²").replace(Regex("""(?<=[a-zA-Zµ])3$"""), "³")
         conv.units.firstOrNull { it.first == s }?.let { return it }
@@ -146,7 +159,10 @@ object Fx {
 
     /** Gespeicherte Kurse (auch ältere), null = noch nie geladen. */
     fun rates(ctx: Context): Map<String, Double>? = prefs(ctx).getString("map", null)?.let { parseJson(it) }?.takeIf { it.isNotEmpty() }
-    fun date(ctx: Context): String? = prefs(ctx).getString("date", null)
+    /** Datum der Kurse zum Anzeigen, z. B. „08.12.2026“ (gespeichert ist „2026-12-08“). */
+    fun date(ctx: Context): String? = prefs(ctx).getString("date", null)?.let { d ->
+        Regex("""(\d{4})-(\d{2})-(\d{2})""").matchEntire(d)?.destructured?.let { (y, m, t) -> "$t.$m.$y" } ?: d
+    }
 
     /** Älter als 12 Stunden (oder nie geladen)? */
     fun stale(ctx: Context) = System.currentTimeMillis() - prefs(ctx).getLong("at", 0) > 12 * 3600_000L
