@@ -50,4 +50,15 @@ class QuickConvertTest {
         // Ersatzquelle (frankfurter.dev, gleiche EZB-Kurse als JSON)
         assertEquals(mapOf("USD" to 1.0846, "GBP" to 0.8349), Fx.parseJson("{\"amount\":1.0,\"base\":\"EUR\",\"date\":\"2026-12-08\",\"rates\":{\"USD\":1.0846,\"GBP\":0.8349}}"))
     }
+
+    @Test fun vorschlaege() {
+        // Kürzel zuerst, Namen und Währungen auch
+        assertEquals("km", QuickConvert.suggest("km").first())
+        assertTrue("km/h" in QuickConvert.suggest("km"))
+        assertTrue("Meile" in QuickConvert.suggest("mei"))
+        assertTrue("EUR" in QuickConvert.suggest("eu"))
+        assertTrue("USD" in QuickConvert.suggest("dol"))
+        // Zahlen schlagen nichts vor
+        assertTrue(QuickConvert.suggest("12").isEmpty())
+    }
 }

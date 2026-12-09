@@ -121,6 +121,13 @@ R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über 
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
 
+### Neu in 0.39.1
+- Umrechner im Rechner neu und übersichtlicher, umschaltbar „Tasten | Tastatur“ wie der Rechner:
+  - Tasten: Größe als Auswahlfeld statt 15 Chips, Wert und Ergebnis mit Einheit ▾, ⇅ tauscht, die übrigen Einheiten nur auf „Alle Einheiten anzeigen“. Neue Größe „Währung“ mit EZB-Kursen.
+  - Tastatur: frei tippen („100 usd in chf“, „5 km in mi“), Ergebnis schon beim Tippen, Vorschläge für Einheiten, die letzten Umrechnungen zum Antippen.
+- Rechner wieder wie vorher: die Schnelleingabe-Leiste oben ist weg (die Schnelleingabe über den Blitz-Knopf bleibt).
+- Kursdatum im deutschen Format.
+
 ### Neu in 0.39.0
 - Schnelleingabe wie Raycast: neuer Blitz-Knopf in der Leiste (und Strg+Leertaste). Tippen und sofort sehen – Rechnung, Umrechnung samt Währung („12 $ in €“, „100 km/h in m/s“), Konstanten („planck“, „licht“) und Funktionen. Antippen setzt das Ergebnis auf die Seite, das Symbol daneben kopiert, Enter nimmt das oberste. Dasselbe Feld steht im Rechner ganz oben.
 - Rechner: der Reiter „Konstanten“ hat ein Suchfeld; im Tastatur-Modus erscheint eine Umrechnung schon beim Tippen.

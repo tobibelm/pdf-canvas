@@ -10,8 +10,8 @@ android {
         applicationId = "de.belm.pdfcanvas"
         minSdk = 29          // MatePad Pro 2019 = Android 10
         targetSdk = 36
-        versionCode = 141
-        versionName = "0.39.0"
+        versionCode = 142
+        versionName = "0.39.1"
     }
 
     // Fester Schlüssel im Projekt (keystore/pdf-canvas.keystore): Updates lassen sich von jedem Rechner aus
