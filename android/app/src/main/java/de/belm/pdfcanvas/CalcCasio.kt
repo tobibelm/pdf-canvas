@@ -219,6 +219,13 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         val th = tabHost
         if (th != null) { th.removeAllViews(); th.addView(tabs()) }
         else root.addView(tabs(), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8f) })
+        // Schnelleingabe ganz oben (wie Raycast) – nicht im Tastatur-Modus (dessen Feld kann dasselbe) und nicht bei den
+        // Konstanten (die haben ihr eigenes Suchfeld)
+        if (tab != 1 && !(tab == 0 && calcKb)) {
+            val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            QuickBar(ctx, calc, onPage = onInsert, onKonst = { takeOver(it) }, maxHits = 4).build(box)
+            root.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6f) })
+        }
         when (tab) {
             1 -> konstPage()
             2 -> convPage()
@@ -675,10 +682,35 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
 
     /** Konstanten: nach Gruppen, Kürzel tippbar; antippen setzt das Kürzel in die Rechnung. */
     private fun konstPage() {
+        val search = EditText(ctx).apply {
+            hint = "Konstante suchen – Name oder Kürzel, z. B. Licht, Planck, eps0"
+            textSize = 16f; ui.styleInput(this); isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setText(konstQuery)
+        }
+        root.addView(search, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(4f) })
         ui.hint(root, "Antippen setzt das Kürzel in die Rechnung. Im Tastatur-Modus lassen sie sich auch direkt tippen (z. B. eps0, ε0, q, c).")
+        val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(list)
+        fun fill() {
+            list.removeAllViews()
+            val q = search.text.toString().trim()
+            val shown = if (q.isEmpty()) CONSTANTS else QuickSearch.constants(q)
+            if (shown.isEmpty()) list.addView(TextView(ctx).apply { text = "Keine Konstante gefunden"; textSize = 14f; setTextColor(Ui.TEXT2); setPadding(px(6f), px(12f), 0, 0) })
+            konstRows(list, shown, grouped = q.isEmpty())
+        }
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) { konstQuery = s?.toString().orEmpty(); fill() }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        fill()
+    }
+
+    private fun konstRows(root: LinearLayout, items: List<Konst>, grouped: Boolean) {
         var group = ""
-        for (k in CONSTANTS) {
-            if (k.group != group) { group = k.group; root.addView(TextView(ctx).apply {
+        for (k in items) {
+            if (grouped && k.group != group) { group = k.group; root.addView(TextView(ctx).apply {
                 text = group; textSize = 12f; setTextColor(Ui.MUTED); setPadding(px(6f), px(12f), 0, px(2f)) }) }
             root.addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -972,6 +1004,9 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 refreshSuggestions()
                 if (t.isBlank()) { result.text = ""; return }
                 result.setTextColor(Ui.TEXT2)
+                // Umrechnung („12 $ in €“) schon beim Tippen zeigen, wie Raycast
+                val conv = (QuickConvert.answer(t, Fx.rates(ctx)) as? QuickConvert.Answer.Done)?.text?.substringAfter(" = ")
+                if (conv != null) { result.text = "= $conv"; err.text = ""; return }
                 result.text = calc.peek(t)?.let { "= " + EtCalc.show(it).replace("\n", "  ") } ?: ""
                 err.text = ""
             }
@@ -1030,6 +1065,8 @@ private var calcKb = false
 
 private val calcHistory = ArrayList<Pair<String, String>>()
 private var calcHistoryLoaded = false
+/** Suchtext im Konstanten-Reiter (bleibt beim Reiterwechsel). */
+private var konstQuery = ""
 /** Zuletzt gewählte Größe im Umrechner. */
 private var lastConv = 0
 /** Zuletzt gewählter Reiter im Rechner (0 Rechnen, 1 Konstanten, 2 Umrechnen). */

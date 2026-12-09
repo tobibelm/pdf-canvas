@@ -127,7 +127,9 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                             off.sha
                         } else {
                             val imp = imported!!
-                            val guess = store.recents().firstOrNull { r -> r.uri == uri.toString() }?.sha
+                            // auch die eigene gespeicherte Datei (Speicherziel), z. B. über einen Dateimanager geöffnet: dann zählt ihr
+                            // Notizen-Stand (sonst würden die Notizen eines anderen Geräts darin übergangen und beim Speichern überschrieben)
+                            val guess = store.recents().firstOrNull { r -> r.uri == uri.toString() || r.exportUri == uri.toString() }?.sha
                             val it = (if (noMap) null else originalOf(imp, null, guess) { step("Datei prüfen") }) ?: imp
                             // vor dem Merken des Dateistands: sonst würde die Datei später nicht mehr eingelesen
                             if (it in elsewhere) throw AlreadyOpen(it, nameOf(it))
@@ -389,7 +391,9 @@ internal fun EditorActivity.adoptFileNotes(sha: String, json: String, trusted: B
     val local = store.inkJson(sha)
     if (local != null && sameNotes(local, json)) return
     val fileSaved = inkSavedIn(json)
-    if (local != null && (!trusted || fileSaved <= store.inkSavedAt(sha))) return
+    // maßgeblich ist, was dieses Gerät zuletzt in die Datei geschrieben hat – nicht der Stand hier: sonst überging ein hier
+    // weitergeschriebener (aber nicht gespeicherter) Stand die Notizen eines anderen Geräts, und das nächste Speichern überschrieb sie
+    if (local != null && (!trusted || fileSaved <= prefs.getLong("exSaved_$sha", 0L))) return
     if (local != null) store.backupInk(sha)
     // hier seit dem letzten Speichern in die Datei auch weitergeschrieben (z. B. offline)? Dann beides zusammenführen,
     // sonst gingen diese Notizen verloren (lägen nur noch in der Sicherung)
@@ -477,6 +481,8 @@ internal fun EditorActivity.syncNotes(pane: Pane, s: Session) {
                         if (pane.s !== s) return@post
                         pane.view.inputLocked = false
                         if (!ok) return@post
+                        // eigene PDF-Datei im Gerät hat noch die alten Notizen: neu schreiben
+                        if (target(sha) != null) setPdfDirty(sha, true)
                         prefs.edit().putInt("page_$sha", pane.view.currentPage()).apply()
                         reload(pane)
                         toast("Neuere Notizen vom WebDAV-Server geladen")
@@ -645,7 +651,11 @@ internal fun EditorActivity.saveStatus(s: Session): Pair<String, Int>? = when {
     s.sha in exporting -> "speichert …" to Ui.ACCENT
     s.sha in clashPending -> "zwei Fassungen" to Ui.WARN
     !s.doc.hasChanges() -> null
-    !hasTarget(s.sha) -> if (s.doc.canvas) "Leinwand · in der App" to Ui.MUTED else "nur in der App" to Ui.WARN
+    // „Nur in der App behalten“ bewusst gewählt: kein Alarm
+    !hasTarget(s.sha) -> if (s.doc.canvas) "Leinwand · in der App" to Ui.MUTED
+        else if (prefs.getBoolean("keepInApp_${s.sha}", false)) "nur in der App" to Ui.MUTED else "nur in der App" to Ui.WARN
+    // die PDF kommt erst nach deiner Entscheidung – nicht „PDF folgt“
+    pdfDirty(s.sha) && saveBlocked(s.sha) -> "PDF wartet: woanders geändert" to Ui.WARN
     // Notizen liegen schon sicher in der App; die PDF wird beim Verlassen oder spätestens nach 10 min geschrieben
     pdfDirty(s.sha) -> if (autoPdf) "Notizen gesichert, PDF folgt" to Ui.MUTED else "PDF nicht gespeichert" to Ui.WARN
     else -> "gespeichert" to Ui.POSITIVE

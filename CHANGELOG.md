@@ -121,6 +121,23 @@ R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über 
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
 
+### Neu in 0.39.0
+- Schnelleingabe wie Raycast: neuer Blitz-Knopf in der Leiste (und Strg+Leertaste). Tippen und sofort sehen – Rechnung, Umrechnung samt Währung („12 $ in €“, „100 km/h in m/s“), Konstanten („planck“, „licht“) und Funktionen. Antippen setzt das Ergebnis auf die Seite, das Symbol daneben kopiert, Enter nimmt das oberste. Dasselbe Feld steht im Rechner ganz oben.
+- Rechner: der Reiter „Konstanten“ hat ein Suchfeld; im Tastatur-Modus erscheint eine Umrechnung schon beim Tippen.
+- Nach jedem automatischen Speichern (Verlassen, Schließen, alle 10 min) kurz unten: „„Name“ als PDF gespeichert“.
+- Speicher-Status stimmt: wartet das Speichern auf deine Entscheidung (Datei woanders geändert), steht dort „PDF wartet“ mit orangem Punkt statt „PDF folgt“. Bewusst „nur in der App behalten“ ist kein Alarm mehr.
+
+Große Fehlersuche Speichern, Export und Notizen (zwei Prüfrunden, auf dem Tablet getestet, auch mit Xodo) – behoben:
+- Notizen eines anderen Geräts in der gespeicherten PDF wurden übergangen und beim nächsten Speichern überschrieben (beim Weiterschreiben hier, oder wenn die eigene PDF über einen Dateimanager geöffnet wurde). Jetzt werden beide Stände zusammengeführt.
+- „Original überschreiben“ prüft, ob die Datei seit dem Öffnen woanders geändert wurde (z. B. in Xodo am PC) und fragt dann.
+- Tab schnell geschlossen und wieder geöffnet: neue Striche fehlten in der PDF, obwohl „gespeichert“ angezeigt wurde.
+- Neue Zieldatei („Speichern unter“, neuer Ordner): kein falsches „woanders geändert“ mehr, das automatische Speichern dorthin blieb sonst still aus.
+- Abgebrochenes Speichern (App beendet, Akku): nach dem Nachholen galt die eigene Datei als fremd, gelöschte Striche kamen zurück.
+- Notizen-Upload zum WebDAV-Server: ein Netzfehler zählte als Erfolg – jetzt wird es später erneut versucht. Neuere Notizen vom Server markieren die PDF im Gerät als neu zu schreiben.
+- Bibliothek: „Kopieren“ in einen Ordner machte eine Kopie ohne Notizen zum Speicherziel; aus dem Papierkorb Geholtes galt als gespeichert; WebDAV-Ordner umbenennen/löschen ließ das Speichern der Dokumente darin scheitern.
+- Speichern nach einem Neustart der App während der Dateiauswahl; fehlgeschlagenes Speichern aus dem Schließen-Dialog fragt beim nächsten Zurück wieder.
+- Bilder-ZIP, Text- und Web-Export einer Seitenauswahl tragen die echten Seitennummern.
+
 ### Neu in 0.38.0
 - Umrechnen wie Raycast im Rechner (Tastatur): frei tippen „12 $ in €“, „12 dollar to euro“, „100 euro in pfund“, „5 km in mi“, „100 °F in °C“, „3 stunden nach minuten“, „1000000 mm2 to m2“, „20 % von 80“ – deutsch und englisch. Währungen mit den Tageskursen der EZB (einmal Internet, danach letzter Kurs offline). „Auf Seite“ setzt die Umrechnung ein.
 - Erkennen (Lasso → Erkennen): oben wählbar Automatisch · Text · Formel – Text liest nur Schrift, Formel bevorzugt Rechnungen/Brüche/Wurzeln; die Wahl bleibt gemerkt.

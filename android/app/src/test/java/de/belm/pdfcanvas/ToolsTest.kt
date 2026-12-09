@@ -176,8 +176,9 @@ class ToolsTest {
         assertTrue(docx.containsKey("word/media/img3.jpg")); wellFormed(docx.getValue("word/document.xml"))
         val odt = unzip(ByteArrayOutputStream().also { FormatExport.writeOdt(it, "T", emptyList(), imgs) }.toByteArray())
         assertTrue(odt.containsKey("Pictures/img3.jpg")); wellFormed(odt.getValue("content.xml"))
-        val zip = unzip(ByteArrayOutputStream().also { FormatExport.zipImages(it, "Doc", "jpg", imgs) }.toByteArray())
-        assertEquals(setOf("Doc S1.jpg", "Doc S2.jpg", "Doc S3.jpg"), zip.keys)
+        val zip = unzip(ByteArrayOutputStream().also { FormatExport.zipImages(it, "Doc", "jpg", imgs, listOf(2, 4, 6)) }.toByteArray())
+        // echte Seitennummern der gewählten Seiten, nicht 1, 2, 3
+        assertEquals(setOf("Doc S3.jpg", "Doc S5.jpg", "Doc S7.jpg"), zip.keys)
     }
 
     /** Nur mit Umgebungsvariable PDFC_TOOLS_IN: echte gedrehte Seiten durch nUp/resize schicken (zum Anschauen). */

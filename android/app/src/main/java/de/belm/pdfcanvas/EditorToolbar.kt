@@ -18,7 +18,7 @@ import org.json.JSONArray
 // EditorActivity: Werkzeugleiste, Werkzeugwahl, Finger-Tipp-Befehle und der Leisten-Editor.
 
 internal fun EditorActivity.defaultSlots(): List<String> =
-    (0 until cfg.pens.size.coerceAtMost(3)).map { "pen:$it" } + listOf("marker:0", "hilite:0", "smart", "underline:0", "shape", "text", "table", "note", "eraser", "lasso", "snip", "tape", "ruler", "calc", "graph", "insert")
+    (0 until cfg.pens.size.coerceAtMost(3)).map { "pen:$it" } + listOf("marker:0", "hilite:0", "smart", "underline:0", "shape", "text", "table", "note", "eraser", "lasso", "snip", "tape", "ruler", "calc", "quick", "graph", "insert")
 
 internal fun EditorActivity.loadSlots(): List<String> = runCatching {
     JSONArray(prefs.getString("barItems", null) ?: return@runCatching null).let { a -> (0 until a.length()).map { a.getString(it) } }
@@ -74,6 +74,14 @@ internal fun EditorActivity.loadSlots(): List<String> = runCatching {
         out
     }
 }?.let { list ->
+    // einmalig: Schnelleingabe hinter den Rechner
+    if (prefs.getBoolean("barMig10", false) || "quick" in list) list else {
+        val at = list.indexOf("calc")
+        val out = if (at >= 0) list.take(at + 1) + "quick" + list.drop(at + 1) else list + "quick"
+        prefs.edit().putBoolean("barMig10", true).putString("barItems", JSONArray(out).toString()).apply()
+        out
+    }
+}?.let { list ->
     // einmalig: Abdeckband hinter Auswahl/Ausschnitt aufnehmen
     if (prefs.getBoolean("barMig5", false) || "tape" in list) list else {
         val at = list.indexOfLast { it == "snip" || it == "lasso" }
@@ -98,7 +106,7 @@ internal fun EditorActivity.barKeys(): List<String> = loadSlots().let { keys -> 
 
 // gespeicherte Leiste = vom Nutzer so gewollt: die einmaligen Ergänzungen (Notiz, Abdeckband, Smart-Marker) nicht mehr nachschieben
 internal fun EditorActivity.saveSlots(keys: List<String>) = prefs.edit().putString("barItems", JSONArray(keys).toString())
-    .putBoolean("barMig4", true).putBoolean("barMig5", true).putBoolean("barMig6", true).putBoolean("barMig7", true).putBoolean("barMig9", true).apply()
+    .putBoolean("barMig4", true).putBoolean("barMig5", true).putBoolean("barMig6", true).putBoolean("barMig7", true).putBoolean("barMig9", true).putBoolean("barMig10", true).apply()
 
 internal fun EditorActivity.slotIcon(key: String) = when {
     key.startsWith("pen") -> R.drawable.ic_pen
@@ -244,6 +252,7 @@ internal fun EditorActivity.slotTapped(key: String, b: ToolButton) {
         key == "image" -> { pendingPane = active; startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), REQ_IMAGE) }
         key == "camera" -> takePhoto()
         key == "calc" -> showCalc(b)
+        key == "quick" -> showQuickBar()
         key == "graph" -> if (graphWin != null) hideGraph() else showGraph()
         key == "page" -> newPageDialog()
         key == "margin" -> showMarginPanel(active.view.currentPage(), b)
@@ -392,6 +401,7 @@ internal fun EditorActivity.updateToolUi() {
             // Rechner offen: Knopf leuchtet wie ein aktives Werkzeug (antippen schließt ihn wieder)
             sl.key == "calc" -> b.isSelected = calcWin != null
             sl.key == "graph" -> b.isSelected = graphWin != null
+            sl.key == "quick" -> b.isSelected = quickPop != null
             sl.key == "ruler" -> {
                 b.isSelected = ruler != Ruler.Kind.NONE
                 b.setIcon(if ((if (ruler != Ruler.Kind.NONE) ruler else chosenRulerKind()) == Ruler.Kind.SET_SQUARE) R.drawable.ic_setsquare else R.drawable.ic_ruler)

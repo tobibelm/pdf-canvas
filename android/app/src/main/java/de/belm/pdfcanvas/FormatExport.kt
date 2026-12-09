@@ -95,17 +95,19 @@ internal object FormatExport {
         }
     }
 
-    fun writeTxt(os: OutputStream, title: String, pages: List<List<String>>) {
+    /** [nums]: echte Seitennummern (0-basiert) bei einer Auswahl, sonst 0, 1, 2 … */
+    fun writeTxt(os: OutputStream, title: String, pages: List<List<String>>, nums: List<Int> = pages.indices.toList()) {
         val sb = StringBuilder()
         sb.append(title).append("\n\n")
         pages.forEachIndexed { i, ps ->
-            if (pages.size > 1) sb.append("— Seite ").append(i + 1).append(" —\n\n")
+            if (pages.size > 1) sb.append("— Seite ").append((nums.getOrNull(i) ?: i) + 1).append(" —\n\n")
             for (p in ps) sb.append(p).append("\n\n")
         }
         os.write(sb.toString().toByteArray(Charsets.UTF_8))
     }
 
-    fun writeHtml(os: OutputStream, title: String, pages: List<List<String>>, images: List<RenderedPage>?) {
+    fun writeHtml(os: OutputStream, title: String, pages: List<List<String>>, images: List<RenderedPage>?, nums: List<Int>? = null) {
+        fun no(i: Int) = (nums?.getOrNull(i) ?: i) + 1
         val sb = StringBuilder()
         sb.append("<!DOCTYPE html>\n<html lang=\"de\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
             .append("<title>").append(esc(title)).append("</title>")
@@ -116,7 +118,7 @@ internal object FormatExport {
             // Bilder als eingebettete Daten, damit die Datei allein funktioniert
             os.write(sb.toString().toByteArray(Charsets.UTF_8)); sb.setLength(0)
             images.forEachIndexed { i, im ->
-                os.write("<h2>Seite ${i + 1}</h2>\n<p><img alt=\"Seite ${i + 1}\" src=\"data:image/jpeg;base64,".toByteArray())
+                os.write("<h2>Seite ${no(i)}</h2>\n<p><img alt=\"Seite ${no(i)}\" src=\"data:image/jpeg;base64,".toByteArray())
                 val b64 = java.util.Base64.getEncoder().wrap(object : OutputStream() {
                     override fun write(b: Int) = os.write(b)
                     override fun write(b: ByteArray, o: Int, l: Int) = os.write(b, o, l)
@@ -126,7 +128,7 @@ internal object FormatExport {
             }
         } else {
             pages.forEachIndexed { i, ps ->
-                if (pages.size > 1) sb.append("<h2>Seite ").append(i + 1).append("</h2>\n")
+                if (pages.size > 1) sb.append("<h2>Seite ").append(no(i)).append("</h2>\n")
                 for (p in ps) sb.append("<p>").append(esc(p)).append("</p>\n")
             }
             os.write(sb.toString().toByteArray(Charsets.UTF_8))
@@ -136,10 +138,11 @@ internal object FormatExport {
     }
 
     /** Bilder und/oder Text in eine ZIP-Datei (mehrere Seiten als Bilder). */
-    fun zipImages(os: OutputStream, base: String, ext: String, images: List<RenderedPage>) {
+    /** [pages]: echte Seitennummern (0-basiert) der Bilder – die Export-PDF enthält nur die gewählten Seiten. */
+    fun zipImages(os: OutputStream, base: String, ext: String, images: List<RenderedPage>, pages: List<Int>) {
         ZipOutputStream(os).use { z ->
             images.forEachIndexed { i, im ->
-                z.putNextEntry(ZipEntry("$base S${i + 1}.$ext"))
+                z.putNextEntry(ZipEntry("$base S${(pages.getOrNull(i) ?: i) + 1}.$ext"))
                 im.file.inputStream().use { it.copyTo(z) }
                 z.closeEntry()
             }

@@ -294,7 +294,8 @@ class LibraryActivity : Activity() {
                     val isLocal = r.uri.startsWith("local:")
                     fun exec(move: Boolean) {
                         work(if (move) "Verschiebe …" else "Kopiere …", {
-                            val src = store.shownPdf(r.sha).takeIf { it.exists() } ?: store.pdfFile(r.sha)
+                            // die echte PDF (nicht die Anzeige-Kopie mit eingebrannten fremden Anmerkungen) – gleiche Bytes wie das Dokument
+                            val src = store.pdfFile(r.sha)
                             val name = if (r.name.endsWith(".pdf", true)) r.name else "${r.name}.pdf"
                             // Verschieben einer echten Datei: genau diese Datei bewegen (nicht die saubere App-Kopie) und erst danach die Quelle löschen
                             val dst = if (move && srcUri != null) Folders.moveBetweenTrees(this, srcUri, name, dstTree, dstDocId)
@@ -309,6 +310,8 @@ class LibraryActivity : Activity() {
                                 }
                             } else if (r.exportUri == null) {
                                 store.touchRecent(r.uri, r.name, r.sha, dst.toString())
+                                // die Kopie hat noch keine Notizen: als ungespeichert führen, bis die PDF geschrieben ist
+                                if (store.hasInk(r.sha)) getSharedPreferences("editor", MODE_PRIVATE).edit().putBoolean("pdfDirty_${r.sha}", true).apply()
                             }
                         }) { toast(if (move) "Nach „$dstName“ verschoben" else "Nach „$dstName“ kopiert"); refresh() }
                     }
@@ -531,7 +534,7 @@ class LibraryActivity : Activity() {
     // wenn die Bibliothek schon wieder zu sehen ist
     private val statusRefresh = Runnable { if (!isFinishing) grid.refresh() }
     private val statusListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key != null && (key.startsWith("pdfDirty_") || key.startsWith("exSaved_") || key.startsWith("keepInApp_"))) {
+        if (key != null && (key.startsWith("pdfDirty_") || key.startsWith("exSaved_") || key.startsWith("keepInApp_") || key.startsWith("saveBlocked_"))) {
             main.removeCallbacks(statusRefresh); main.postDelayed(statusRefresh, 250)
         }
     }
@@ -1693,7 +1696,9 @@ class LibraryActivity : Activity() {
         if (!store.hasInk(r.sha)) return null
         val ep = getSharedPreferences("editor", MODE_PRIVATE)
         return when {
-            r.exportUri == null && !nc -> if (ep.getBoolean("canvas_${r.sha}", false)) "Leinwand" to Ui.MUTED else "nur in der App" to Ui.WARN
+            r.exportUri == null && !nc -> if (ep.getBoolean("canvas_${r.sha}", false)) "Leinwand" to Ui.MUTED
+                else if (ep.getBoolean("keepInApp_${r.sha}", false)) "nur in der App" to Ui.MUTED else "nur in der App" to Ui.WARN
+            ep.getBoolean("pdfDirty_${r.sha}", false) && ep.getBoolean("saveBlocked_${r.sha}", false) -> "PDF wartet auf dich" to Ui.WARN
             // mit automatischem Speichern ist das kein Alarm
             ep.getBoolean("pdfDirty_${r.sha}", false) -> if (ep.getBoolean("autoPdf", true)) "PDF folgt" to Ui.MUTED else "nicht gespeichert" to Ui.WARN
             else -> "gespeichert" to Ui.POSITIVE

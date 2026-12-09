@@ -454,7 +454,8 @@ object Nextcloud {
 
     /** Original in der Nextcloud gelöscht: Verknüpfungen darauf lösen (Notizen bleiben in der App). */
     fun deleted(ctx: Context, path: String, acc: String) {
-        for (sha in linkedShas(ctx)) if (link(ctx, sha)?.let { it.path == path && it.acc == acc } == true) dropLink(ctx, sha)
+        // (auch alles in einem gelöschten Ordner)
+        for (sha in linkedShas(ctx)) if (link(ctx, sha)?.let { (it.path == path || it.path.startsWith("$path/")) && it.acc == acc } == true) dropLink(ctx, sha)
     }
 
     /** Datei oder Ordner in der Nextcloud umbenennen/verschieben und die Verknüpfungen darauf mitnehmen. */

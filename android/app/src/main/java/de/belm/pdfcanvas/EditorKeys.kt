@@ -19,6 +19,7 @@ internal fun EditorActivity.handleKey(code: Int, e: KeyEvent): Boolean {
         KeyEvent.KEYCODE_C -> if (v.tsPage >= 0) { copyTextToSystem(v.textSelText()); v.clearTextSel(); toast("Kopiert"); true } else false
         KeyEvent.KEYCODE_S -> { saveClicked(false); true }
         KeyEvent.KEYCODE_0 -> { v.fitWidth(); true }
+        KeyEvent.KEYCODE_SPACE -> { showQuickBar(); true }
         else -> false
     }
     return when (code) {
