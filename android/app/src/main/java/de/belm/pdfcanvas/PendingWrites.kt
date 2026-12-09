@@ -41,13 +41,14 @@ object PendingWrites {
      * Vor dem Schreiben: geprüfte PDF [checked] als fertige Kopie ablegen (erst vollständig, dann umbenennen) und den Merker
      * mit Ziel und dessen jetzigem Stand [before] setzen.
      */
-    fun begin(ctx: Context, sha: String, target: Uri, checked: File, before: String?) {
+    fun begin(ctx: Context, sha: String, target: Uri, checked: File, before: String?, saved: Long = 0L, pages: Int = 0) {
         val part = File(dir(ctx), "$sha.pdf.part")
         checked.copyTo(part, overwrite = true)
         if (!part.renameTo(pdf(ctx, sha))) { pdf(ctx, sha).delete(); if (!part.renameTo(pdf(ctx, sha))) throw IllegalStateException("Kopie lässt sich nicht ablegen") }
         // Merker erst ganz schreiben, dann umbenennen: ein abgebrochenes Schreiben darf keinen halben Merker hinterlassen
         val m = marker(ctx, sha); val mp = File(m.path + ".part")
-        mp.writeText(JSONObject().put("uri", target.toString()).put("before", before ?: "").toString())
+        // [saved]/[pages]: Stand der Notizen in dieser PDF – nach einem Wiederholen beim Start gilt die Datei sonst als fremd
+        mp.writeText(JSONObject().put("uri", target.toString()).put("before", before ?: "").put("saved", saved).put("pages", pages).toString())
         if (!mp.renameTo(m)) { m.delete(); if (!mp.renameTo(m)) throw IllegalStateException("Merker lässt sich nicht ablegen") }
         active.add(sha)
     }
@@ -88,7 +89,8 @@ object PendingWrites {
             val f = pdf(ctx, sha)
             runCatching {
                 if (!f.exists() || !valid(f)) { done(ctx, sha); return@runCatching }
-                val uri = Uri.parse(JSONObject(m.readText()).getString("uri"))
+                val mj = JSONObject(m.readText())
+                val uri = Uri.parse(mj.getString("uri"))
                 val want = tailStamp(f)
                 val now = stamp(cr, uri)
                 when {
@@ -109,7 +111,18 @@ object PendingWrites {
                     // inzwischen woanders gespeichert: nicht anfassen; das nächste Speichern fragt dann wie gewohnt
                     else -> { done(ctx, sha); return@runCatching }
                 }
-                ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().putString("exTail_$sha", want).commit()
+                val store = Store(ctx)
+                val e = ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit()
+                // die Datei ist jetzt unsere eigene Fassung (wie nach einem normalen Speichern)
+                if (mj.optLong("saved") > 0) {
+                    val own = store.shaOf(f)
+                    e.putString("exSha_$sha", own).putString("ownSha_$sha", own).putLong("exSaved_$sha", mj.optLong("saved"))
+                    if (mj.optInt("pages") > 0) e.putInt("exPages_$sha", mj.optInt("pages"))
+                    if (store.inkSavedAt(sha) <= mj.optLong("saved")) e.putBoolean("pdfDirty_$sha", false)
+                }
+                // nur für das jetzige Speicherziel (inzwischen anderes Ziel gewählt: dessen Stand nicht verfälschen)
+                if (store.recent(sha)?.exportUri == uri.toString()) e.putString("exTail_$sha", want)
+                e.commit()
                 done(ctx, sha)
             }.onFailure {
                 // Ziel weg oder kein Zugriff mehr: die Notizen sind in der App, die PDF entsteht beim nächsten Speichern neu

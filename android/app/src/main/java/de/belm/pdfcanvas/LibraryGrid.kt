@@ -957,8 +957,13 @@ class LibraryGrid(
         return if (e.dir) Item(e.name, true, t, ncKey(c.acc) + e.path, null, null,
             onClick = { go(Loc.Cloud(c.acc, e.path)) }, onMore = {
                 folderMenu(e.name, ncKey(c.acc) + e.path, null,
-                    rename = { n -> Nextcloud.move(c, e.path, e.path.substringBeforeLast('/', "") + "/" + n) },
-                    delete = { Nextcloud.delete(c, e.path) })
+                    // Verknüpfungen und Einträge der Dokumente darin mitnehmen (sonst schlüge ihr nächstes Speichern fehl)
+                    rename = { n ->
+                        val to = e.path.substringBeforeLast('/', "") + "/" + n
+                        Nextcloud.moveLinked(act, c, e.path, to)
+                        store.movedFolder(Nextcloud.recentUri(c.acc, e.path), Nextcloud.recentUri(c.acc, to))
+                    },
+                    delete = { Nextcloud.delete(c, e.path); Nextcloud.deleted(act, e.path, c.acc) })
             },
             drop = DropTarget.CloudTarget(c.acc, e.path, e.name), listMeta = "Ordner")
         else {
@@ -1095,7 +1100,8 @@ class LibraryGrid(
             net.execute {
                 val res = runCatching {
                     val name = if (r.name.endsWith(".pdf", true)) r.name else "${r.name}.pdf"
-                    val src = store.shownPdf(r.sha).takeIf { it.exists() } ?: store.pdfFile(r.sha)
+                    // die echte PDF (nicht die Anzeige-Kopie mit eingebrannten fremden Anmerkungen) – gleiche Bytes wie das Dokument
+                    val src = store.pdfFile(r.sha)
                     when (target) {
                         is DropTarget.SafTarget -> {
                             // Verschieben einer echten Datei: genau diese Datei bewegen (nicht die saubere App-Kopie) und erst danach die Quelle löschen
@@ -1111,6 +1117,8 @@ class LibraryGrid(
                                 }
                             } else if (r.exportUri == null) {
                                 store.touchRecent(r.uri, r.name, r.sha, dst.toString())
+                                // die Kopie hat noch keine Notizen: als ungespeichert führen, bis die PDF geschrieben ist
+                                if (store.hasInk(r.sha)) act.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().putBoolean("pdfDirty_${r.sha}", true).apply()
                             }
                             listings.remove("t:${target.tree}#${target.docId}")
                             if (move) "Nach „${target.label}“ verschoben" else "Nach „${target.label}“ kopiert"

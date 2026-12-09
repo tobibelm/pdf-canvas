@@ -382,6 +382,7 @@ class EditorActivity : Activity() {
     internal val calc = EtCalc()
     /** Schwebendes Rechner-Fenster (verschieb- und skalierbar), solange es offen ist. */
     internal var calcWin: View? = null
+    internal var quickPop: PopupWindow? = null
     /** Graph-Werkzeug (schwebendes Fenster), null = zu. */
     internal var graphWin: View? = null
     internal var currentTool = Tool.PEN
@@ -438,7 +439,7 @@ class EditorActivity : Activity() {
     /** Eigene Auswahl (Bild, Kamera, Speichern unter …) offen: onPause speichert dann nur die Notizen. */
     internal var awaitingResult = false
     internal fun pdfDirty(sha: String) = prefs.getBoolean("pdfDirty_$sha", false)
-    internal fun setPdfDirty(sha: String, v: Boolean) { prefs.edit().putBoolean("pdfDirty_$sha", v).also { if (v) it.commit() else it.apply() }; updateSaveBadge() }
+    internal fun setPdfDirty(sha: String, v: Boolean) { if (v) bumpEdits(sha); prefs.edit().putBoolean("pdfDirty_$sha", v).also { if (v) it.commit() else it.apply() }; updateSaveBadge() }
     internal fun target(sha: String): Uri? = store.recent(sha)?.exportUri?.let(Uri::parse)?.takeIf { canWrite(it) }
     internal fun ncLinked(sha: String) = Nextcloud.configFor(this, sha) != null
     /** Nextcloud-Skript, bei dem schon feststeht, ob Original oder Kopie. */
@@ -858,12 +859,19 @@ class EditorActivity : Activity() {
                 val sha = pendingTargetSha
                 pendingTargetSha = null
                 if (resultCode == RESULT_OK && sha != null) {
-                    val uri = data?.data ?: return
+                    val uri = data?.data ?: run { closing = false; return }
                     store.takePermission(uri, write = true)
                     store.recent(sha)?.let { store.touchRecent(it.uri, it.name, sha, uri.toString()) }
                     // neues Speicherziel: die Warnung zur alten, woanders umgebauten Datei gilt nicht mehr
                     prefs.edit().remove("foreignPages_$sha").apply()
-                    sessions.firstOrNull { it.sha == sha }?.let { runExport(it, quiet = false, thenFinish = closing) }
+                    // die neue Datei ist noch leer: bis sie geschrieben ist, als ungespeichert führen
+                    setPdfDirty(sha, true)
+                    val live = sessions.firstOrNull { it.sha == sha }
+                    if (live != null) runExport(live, quiet = false, thenFinish = closing)
+                    // App war während der Dateiauswahl beendet: das Dokument lädt erst noch – danach schreiben
+                    else panes.firstOrNull { it.s == null || it.s?.sha == sha }?.onLoaded?.add {
+                        sessions.firstOrNull { it.sha == sha }?.let { runExport(it, quiet = false) }
+                    }
                 } else if (sha != null) {
                     // Android-Dateiauswahl abgebrochen: beim Schließen wieder als ungespeichert führen
                     sessions.firstOrNull { it.sha == sha }?.let { cancelClosing(it) }
@@ -1257,6 +1265,12 @@ class EditorActivity : Activity() {
     }
 
     companion object {
+        /**
+         * Änderungen je Dokument über alle Sitzungen und Editor-Fenster: ein Export darf „gespeichert“ nur setzen, wenn seit
+         * seinem Schnappschuss nichts dazukam – auch nicht in einer inzwischen neu geöffneten Sitzung desselben Dokuments.
+         */
+        internal val docEdits = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        internal fun bumpEdits(sha: String) { docEdits.merge(sha, 1, Int::plus) }
         internal val sharedIo: java.util.concurrent.ExecutorService = Executors.newSingleThreadExecutor()
         internal val sharedInkIo: java.util.concurrent.ExecutorService = Executors.newSingleThreadExecutor()
         /** Ladeanzeige: Schritt und Balken erst nach dieser Zeit (ms) zeigen. */
@@ -1273,11 +1287,11 @@ class EditorActivity : Activity() {
             Triple("ruler", R.drawable.ic_ruler, "Lineal / Geodreieck"),
             Triple("insert", R.drawable.ic_add, "Einfügen"), Triple("image", R.drawable.ic_image, "Bild"),
             Triple("camera", R.drawable.ic_camera, "Foto"), Triple("page", R.drawable.ic_grid, "Neue Seite"),
-            Triple("calc", R.drawable.ic_calc, "Rechner"), Triple("graph", R.drawable.ic_graph, "Graph"), Triple("margin", R.drawable.ic_margin, "Rand & Papier"),
+            Triple("calc", R.drawable.ic_calc, "Rechner"), Triple("quick", R.drawable.ic_quick, "Schnelleingabe"), Triple("graph", R.drawable.ic_graph, "Graph"), Triple("margin", R.drawable.ic_margin, "Rand & Papier"),
         )
         internal val CATALOG_GROUPS = listOf(
             "Schreiben" to listOf("pen", "marker", "hilite", "smart", "underline", "text", "table", "note", "eraser", "lasso", "snip", "tape"),
-            "Zeichnen" to listOf("shape", "ruler", "calc", "graph"),
+            "Zeichnen" to listOf("shape", "ruler", "calc", "quick", "graph"),
             "Einfügen" to listOf("insert", "image", "camera", "page", "margin"),
         )
 

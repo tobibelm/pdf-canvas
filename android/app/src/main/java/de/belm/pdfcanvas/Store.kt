@@ -207,7 +207,13 @@ class Store(private val ctx: Context) {
 
     fun touchRecent(uri: String, name: String, sha: String, exportUri: String? = recent(sha)?.exportUri) {
         synchronized(lock) {
-            val list = recents().filter { it.sha != sha }.toMutableList()
+            val all = recents()
+            // neues Speicherziel: der gemerkte Stand der alten Zieldatei gilt dort nicht (sonst „woanders geändert“ bei jeder neuen Datei)
+            // (nur bei echtem Wechsel: ein aus dem Papierkorb zurückgeholter Eintrag behält den gemerkten Stand)
+            val old = all.firstOrNull { it.sha == sha }
+            if (old != null && old.exportUri != exportUri)
+                ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().remove("exTail_$sha").remove("saveBlocked_$sha").apply()
+            val list = all.filter { it.sha != sha }.toMutableList()
             list.add(0, Recent(uri, name, sha, System.currentTimeMillis(), exportUri))
             writeRecents(list)
         }
@@ -232,6 +238,16 @@ class Store(private val ctx: Context) {
                     (if (newName.endsWith(".pdf", true)) newName else "$newName.pdf") else r.name
                 Recent(if (r.uri == old && new != null) new else r.uri, name, r.sha, r.opened, if (r.exportUri == old) new else r.exportUri)
             })
+        }
+    }
+
+    /** Ganzer Ordner umbenannt/verschoben: alle Einträge darunter ([oldPrefix] + „/…“) nachziehen. */
+    fun movedFolder(oldPrefix: String, newPrefix: String) {
+        synchronized(lock) {
+            fun map(u: String?) = if (u != null && u.startsWith("$oldPrefix/")) newPrefix + u.removePrefix(oldPrefix) else u
+            val all = recents()
+            if (all.none { map(it.uri) != it.uri || map(it.exportUri) != it.exportUri }) return
+            writeRecents(all.map { r -> Recent(map(r.uri)!!, r.name, r.sha, r.opened, map(r.exportUri)) })
         }
     }
 
@@ -311,7 +327,7 @@ class Store(private val ctx: Context) {
         File(File(ctx.filesDir, "text"), "$sha.sizes").delete()
         File(ctx.cacheDir, "boxes/$sha").deleteRecursively()
         File(ctx.cacheDir, "thumbs").listFiles { _, n -> n.startsWith("r_${sha}_") }?.forEach { it.delete() }
-        ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().remove("pdfDirty_$sha").remove("keepInApp_$sha").remove("ncPulled_$sha").apply()
+        ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().remove("pdfDirty_$sha").remove("keepInApp_$sha").remove("ncPulled_$sha").remove("saveBlocked_$sha").apply()
         Nextcloud.dropLink(ctx, sha)
         savedCache.remove(sha)
         // Freigaben der Datei abgeben – für den Eintrag im Papierkorb erst beim endgültigen Löschen (sonst ginge sie
@@ -399,6 +415,8 @@ class Store(private val ctx: Context) {
         if (pdf.exists()) touchRecent(r?.optString("uri")?.ifEmpty { null } ?: pdf.toURI().toString(),
             r?.optString("name")?.ifEmpty { null } ?: "Wiederhergestellt.pdf", t.sha, r?.optString("export")?.ifEmpty { null })
         r?.optString("ncLink")?.ifEmpty { null }?.let { if (Nextcloud.link(ctx, t.sha) == null) Nextcloud.putLinkJson(ctx, t.sha, it) }
+        // ob die gespeicherte PDF den Stand der Notizen hat, ist nicht mehr bekannt (beim Entfernen vergessen): neu schreiben lassen
+        if (!noNotes) ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().putBoolean("pdfDirty_${t.sha}", true).apply()
         return true
     }
 
