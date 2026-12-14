@@ -23,7 +23,9 @@ object QuickSearch {
      * [page]: was „Auf Seite“ einsetzt, [copy]: was das Kopier-Symbol nimmt, [konst]: Kürzel einer Konstante (im Rechner
      * kommt es in die Rechnung), [complete]: ersetzt das Wort im Feld (Funktionen – man tippt weiter).
      */
-    class Hit(val title: String, val sub: String, val page: String? = null, val copy: String? = null, val konst: String? = null, val complete: String? = null)
+    class Hit(val title: String, val sub: String, val page: String? = null, val copy: String? = null, val konst: String? = null, val complete: String? = null,
+              /** [fx]: Ergebnis mit EZB-Kurs, [calc]: Rechen-Ergebnis – Flags statt Anzeigetext vergleichen (der ist übersetzt). */
+              val fx: Boolean = false, val calc: Boolean = false)
     class Result(val hits: List<Hit>, val needRates: Boolean = false, val note: String? = null)
 
     private val WORDS = Regex("""^[\p{L}\p{N}_₀ħ\s-]+$""")
@@ -39,7 +41,7 @@ object QuickSearch {
             is QuickConvert.Answer.Done -> {
                 val r = a.text.substringAfter(" = ")
                 val fx = QuickConvert.currency(r.substringAfterLast(' ')) != null && fxDate != null
-                hits.add(Hit(r, a.text + if (fx) "  ·  EZB-Kurs vom $fxDate" else "", page = a.text, copy = r))
+                hits.add(Hit(r, a.text + if (fx) L.t("  ·  EZB-Kurs vom {0}", fxDate) else "", page = a.text, copy = r, fx = fx))
             }
             QuickConvert.Answer.NeedRates -> need = true
             is QuickConvert.Answer.Fail -> note = a.msg
@@ -49,19 +51,19 @@ object QuickSearch {
                 if (!plain) calc.peek(q)?.let { v ->
                     val lhs = q.replace("*", "·").replace(Regex("\\bpi\\b"), "π")
                     val copy = if (v.isReal) CasioFmt.show(v.re) else EtCalc.show(v).lineSequence().first()
-                    hits.add(Hit("= " + EtCalc.show(v).replace("\n", "  "), q, page = "$lhs = ${EtCalc.formula(v)}", copy = copy))
+                    hits.add(Hit("= " + EtCalc.show(v).replace("\n", "  "), q, page = "$lhs = ${EtCalc.formula(v)}", copy = copy, calc = true))
                 }
             }
         }
         for (k in konsts) {
             val value = "${EtCalc.fmt(k.value)} ${k.unit}".trim()
-            hits.add(Hit("${k.label}  ·  ${k.name}", value, page = "${k.name} = $value", copy = EtCalc.fmt(k.value), konst = k.name))
+            hits.add(Hit("${L.t(k.label)}  ·  ${k.name}", value, page = "${k.name} = $value", copy = EtCalc.fmt(k.value), konst = k.name))
         }
         // Funktionen nur für ein einzelnes Wort (man tippt danach in der Klammer weiter)
         if (WORDS.matches(q) && !q.contains(' ')) {
             val low = q.lowercase()
-            for ((f, dsc) in EtCalc.FUNCTIONS) if (f.startsWith(low) || (low.length >= 3 && dsc.lowercase().contains(low)))
-                hits.add(Hit("$f( )  ·  $dsc", "Funktion – antippen und weitertippen", complete = "$f("))
+            for ((f, dsc) in EtCalc.FUNCTIONS) if (f.startsWith(low) || (low.length >= 3 && (dsc.lowercase().contains(low) || L.t(dsc).lowercase().contains(low))))
+                hits.add(Hit("$f( )  ·  ${L.t(dsc)}", L.t("Funktion – antippen und weitertippen"), complete = "$f("))
         }
         return Result(hits.take(12), need, note)
     }
@@ -72,7 +74,8 @@ object QuickSearch {
         fun short(k: Konst) = listOf(k.name) + EtCalc.ALIASES.filterValues { it == k.name }.keys
         val scored = CONSTANTS.mapNotNull { k ->
             val names = short(k).map { it.lowercase() }
-            val hay = (names + k.label.lowercase() + k.group.lowercase()).joinToString(" ")
+            // deutsch und (im englischen Modus) englisch suchbar
+            val hay = (names + k.label.lowercase() + k.group.lowercase() + L.t(k.label).lowercase() + L.t(k.group).lowercase()).joinToString(" ")
             val score = when {
                 words.size == 1 && words[0] in names -> 0
                 words.size == 1 && names.any { it.startsWith(words[0]) } -> 1
@@ -97,9 +100,19 @@ class QuickBar(private val ctx: Context, private val calc: EtCalc, private val o
     private fun px(v: Float) = (v * d).toInt()
     lateinit var input: EditText
 
-    fun build(parent: LinearLayout) {
+    /** Gewählter Befehl (wie bei Raycast): null = alles, sonst nur Übersetzen / Umrechnen / Rechnen / Konstanten. */
+    private var mode: String? = null
+    private val trPrefs = ctx.getSharedPreferences("tr", Context.MODE_PRIVATE)
+    private var trTo: String
+        get() = trPrefs.getString("to", "en") ?: "en"
+        set(v) { trPrefs.edit().putString("to", v).apply() }
+    /** Ergebnis der Übersetzung bzw. „übersetzen“-Vorschlag (für Enter). */
+    private var trHit: String? = null
+    private var fallback: (() -> Unit)? = null
+
+    fun build(parent: LinearLayout, startMode: String? = null) {
+        mode = startMode
         input = EditText(ctx).apply {
-            hint = "Rechnen, umrechnen, Konstante suchen …  z. B. 12 \$ in €"
             textSize = 17f; typeface = Fonts.sans
             ui.styleInput(this)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -110,13 +123,18 @@ class QuickBar(private val ctx: Context, private val calc: EtCalc, private val o
             }, null, null, null)
             compoundDrawablePadding = px(8f)
         }
+        // Befehls-Chip vor dem Feld („Übersetzen → Englisch ▾“, ✕ beendet)
+        val chipRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val note = TextView(ctx).apply { textSize = 13f; setTextColor(Ui.TEXT2); setPadding(px(8f), px(4f), px(8f), 0); visibility = View.GONE }
+        parent.addView(chipRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6f) })
         parent.addView(input, LinearLayout.LayoutParams(-1, -2))
         parent.addView(note)
         parent.addView(list, LinearLayout.LayoutParams(-1, -2))
         var hits: List<QuickSearch.Hit> = emptyList()
         var loading = false
+        lateinit var refresh: () -> Unit
+        lateinit var setMode: (String?) -> Unit
         fun pick(h: QuickSearch.Hit) {
             when {
                 h.complete != null -> {
@@ -128,32 +146,128 @@ class QuickBar(private val ctx: Context, private val calc: EtCalc, private val o
                 h.page != null -> onPage(h.page)
             }
         }
-        lateinit var refresh: () -> Unit
+        fun chips() {
+            chipRow.removeAllViews()
+            val m = mode ?: run { chipRow.visibility = View.GONE; return }
+            chipRow.visibility = View.VISIBLE
+            if (m == "tr") chipRow.addView(ui.dropdown(L.t("Übersetzen → {0}", Tr.name(trTo)), Tr.ALL.map { Tr.name(it) }, 14f) { i -> trTo = Tr.ALL[i]; chips(); refresh() })
+            else chipRow.addView(TextView(ctx).apply {
+                text = L.t(COMMANDS.first { it.key == m }.title); textSize = 14f; setTextColor(Ui.TEXT)
+                background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 10 * d; setStroke(px(1f), Ui.LINE_STRONG) }
+                setPadding(px(12f), px(7f), px(12f), px(7f))
+            })
+            chipRow.addView(TextView(ctx).apply {
+                text = "✕"; textSize = 15f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER
+                contentDescription = L.t("Befehl beenden")
+                foreground = ctx.getDrawable(R.drawable.bar_button)
+                setPadding(px(12f), px(6f), px(12f), px(6f))
+                setOnClickListener { setMode(null) }
+            })
+        }
+        setMode = { m ->
+            mode = m
+            input.hint = COMMANDS.firstOrNull { it.key == m }?.hint?.let { L.t(it) } ?: L.t("Tippen oder Befehl wählen …  z. B. 12 \$ in € · Hand in Englisch")
+            chips(); refresh()
+        }
+        /** Befehle zum Auswählen (leeres Feld): Symbol, Name, Beispiel. */
+        fun commandRows() {
+            for (c in COMMANDS) list.addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(10f), px(8f), px(10f), px(8f))
+                background = ctx.getDrawable(R.drawable.bar_button)
+                addView(ImageView(ctx).apply { setImageResource(c.icon); imageTintList = ColorStateList.valueOf(Ui.TEXT) }, LinearLayout.LayoutParams(px(22f), px(22f)).apply { marginEnd = px(12f) })
+                addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(ctx).apply { text = L.t(c.title); textSize = 15f; setTextColor(Ui.TEXT) })
+                    addView(TextView(ctx).apply { text = L.t(c.example); textSize = 12f; setTextColor(Ui.TEXT2) })
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                setOnClickListener { setMode(c.key) }
+            })
+        }
         refresh = refresh@{
-            val r = QuickSearch.search(input.text.toString(), calc, Fx.rates(ctx), Fx.date(ctx))
-            hits = r.hits.take(maxHits)
+            val q = input.text.toString()
             list.removeAllViews()
             note.visibility = View.GONE
-            if (r.needRates) {
-                note.text = "Wechselkurse werden geladen …"; note.visibility = View.VISIBLE
+            trHit = null; fallback = null
+            if (q.isBlank()) { hits = emptyList(); if (mode == null) commandRows(); return@refresh }
+            // Übersetzen gewählt: alles Getippte wird übersetzt
+            if (mode == "tr") { hits = emptyList(); translateRow(list, q.trim(), trTo, first = true); return@refresh }
+            val r = QuickSearch.search(q, calc, Fx.rates(ctx), Fx.date(ctx))
+            hits = r.hits.filter { h ->
+                when (mode) {
+                    "conv" -> h.konst == null && h.complete == null && !h.calc
+                    "calc" -> h.calc || h.complete != null
+                    "konst" -> h.konst != null
+                    else -> true
+                }
+            }.take(maxHits)
+            if (r.needRates && mode != "calc" && mode != "konst") {
+                note.text = L.t("Wechselkurse werden geladen …"); note.visibility = View.VISIBLE
                 if (!loading) { loading = true; Fx.load(ctx) { ok -> loading = false
                     if (!input.isAttachedToWindow) return@load
-                    if (ok) refresh() else { note.text = "Wechselkurse nicht ladbar (kein Internet?)"; note.visibility = View.VISIBLE }
+                    if (ok) refresh() else { note.text = L.t("Wechselkurse nicht ladbar (kein Internet?)"); note.visibility = View.VISIBLE }
                 } }
             } else if (r.note != null) { note.text = r.note; note.visibility = View.VISIBLE }
             // Kurse älter als ein halber Tag: still im Hintergrund auffrischen
-            if (hits.any { it.sub.contains("EZB") } && Fx.stale(ctx) && !loading) { loading = true; Fx.load(ctx) { loading = false } }
-            if (input.text.isNotBlank() && hits.isEmpty() && note.visibility == View.GONE) { note.text = "Nichts gefunden"; note.visibility = View.VISIBLE }
+            if (hits.any { it.fx } && Fx.stale(ctx) && !loading) { loading = true; Fx.load(ctx) { loading = false } }
+            val tq = if (mode == null) Tr.parseQuick(q) else null
             for ((i, h) in hits.withIndex()) list.addView(row(h, i == 0) { pick(h) })
+            if (tq != null) translateRow(list, tq.first, tq.second, first = hits.isEmpty())
+            else if (mode == null && hits.isEmpty() && q.any { it.isLetter() }) {
+                // nichts passt, aber es sind Wörter: Übersetzen anbieten (wie Spotlight die Websuche)
+                fallback = { setMode("tr") }
+                list.addView(row(QuickSearch.Hit(L.t("„{0}“ übersetzen", q.trim()), L.t("→ {0} · antippen oder Enter", Tr.name(trTo)), page = null), true) { setMode("tr") })
+            } else if (hits.isEmpty() && note.visibility == View.GONE) { note.text = L.t("Nichts gefunden"); note.visibility = View.VISIBLE }
         }
         input.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) = refresh()
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
-        input.setOnEditorActionListener { _, a, ev ->
-            if (a == EditorInfo.IME_ACTION_GO || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { hits.firstOrNull()?.let { pick(it) }; true } else false
+        // Löschen im leeren Feld beendet den Befehl (wie bei Raycast)
+        input.setOnKeyListener { _, code, ev ->
+            if (code == KeyEvent.KEYCODE_DEL && ev.action == KeyEvent.ACTION_DOWN && input.text.isEmpty() && mode != null) { setMode(null); true } else false
         }
+        input.setOnEditorActionListener { _, a, ev ->
+            if (a == EditorInfo.IME_ACTION_GO || ev?.keyCode == KeyEvent.KEYCODE_ENTER) {
+                trHit?.let { onPage(it) } ?: hits.firstOrNull()?.let { pick(it) } ?: fallback?.invoke()
+                true
+            } else false
+        }
+        setMode(startMode)
+    }
+
+    private class Command(val key: String, val icon: Int, val title: String, val example: String, val hint: String)
+    private val COMMANDS = listOf(
+        Command("tr", R.drawable.ic_translate, "Übersetzen", "Text tippen – wird gleich übersetzt", "Text zum Übersetzen …"),
+        Command("conv", R.drawable.ic_quick, "Umrechnen", "5 km in mi · 12 \$ in € · 100 °F in °C", "z. B. 5 km in mi · 12 \$ in €"),
+        Command("calc", R.drawable.ic_calc, "Rechnen", "2·(3+4) · 10:4 · sin(30)", "Rechnung tippen …"),
+        Command("konst", R.drawable.ic_search, "Konstante suchen", "Licht · Planck · eps0", "Name oder Kürzel …"),
+    )
+
+    /** Übersetzung als Treffer: erst „übersetzt …“, dann das Ergebnis (oder „Sprachpaket laden“). */
+    private fun translateRow(list: LinearLayout, text: String, to: String, first: Boolean) {
+        val holder = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(holder, if (first) 0 else list.childCount)
+        fun show(title: String, sub: String, page: String?, onClick: (() -> Unit)? = null) {
+            holder.removeAllViews()
+            val h = QuickSearch.Hit(title, sub, page = page, copy = page)
+            holder.addView(row(h, first) { if (onClick != null) onClick() else page?.let { onPage(it) } })
+        }
+        show(L.t("übersetzt …"), "$text → ${Tr.name(to)}", null)
+        val token = input.text.toString()
+        fun go(): Unit = Tr.translate(text, Tr.AUTO, to) { r ->
+            if (!holder.isAttachedToWindow || input.text.toString() != token) return@translate
+            when (r) {
+                is Tr.Result.Ok -> { trHit = r.text; show(r.text, "${Tr.name(r.from)} → ${Tr.name(to)}  ·  $text", r.text) }
+                is Tr.Result.Missing -> show(L.t("Sprachpaket {0} laden", Tr.name(r.code)), L.t("einmal ca. 30 MB, danach offline – antippen"), null) {
+                    show(L.t("{0} wird geladen …", Tr.name(r.code)), "", null)
+                    Tr.download(r.code) { ok -> if (holder.isAttachedToWindow) { if (ok) go() else show(L.t("{0} nicht ladbar", Tr.name(r.code)), L.t("kein Internet?"), null) } }
+                }
+                is Tr.Result.Fail -> show(L.t("Nicht übersetzt"), r.msg, null)
+            }
+        }
+        go()
     }
 
     private fun row(h: QuickSearch.Hit, first: Boolean, onClick: () -> Unit) = LinearLayout(ctx).apply {
@@ -169,11 +283,11 @@ class QuickBar(private val ctx: Context, private val calc: EtCalc, private val o
         }, LinearLayout.LayoutParams(0, -2, 1f))
         h.copy?.let { c -> addView(ImageView(ctx).apply {
             setImageResource(R.drawable.ic_copy); imageTintList = ColorStateList.valueOf(Ui.TEXT2)
-            contentDescription = "Kopieren"; setPadding(px(8f), px(8f), px(8f), px(8f))
+            contentDescription = L.t("Kopieren"); setPadding(px(8f), px(8f), px(8f), px(8f))
             background = ctx.getDrawable(R.drawable.bar_button)
             setOnClickListener {
                 (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Ergebnis", c))
-                android.widget.Toast.makeText(ctx, "Kopiert: $c", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(ctx, L.t("Kopiert: {0}", c), android.widget.Toast.LENGTH_SHORT).show()
             }
         }, LinearLayout.LayoutParams(px(38f), px(38f))) }
         setOnClickListener { onClick() }
@@ -194,7 +308,7 @@ internal fun EditorActivity.showQuickBar() {
             .hideSoftInputFromWindow(bar.input.windowToken, 0)
         pw.dismiss()
         val p = active.view.addTextCentered(TextBox(0f, 0f, cfg.textSizePt, cfg.text.color, f, TextKind.FORMULA))
-        toast("Auf Seite ${p + 1} eingefügt – mit „Auswahl“ verschieben", long = true)
+        toast(L.t("Auf Seite {0} eingefügt – mit „Auswahl“ verschieben", p + 1), long = true)
     })
     bar.build(card)
     val w = minOf((560 * ui.d).toInt(), root.width - (24 * ui.d).toInt())

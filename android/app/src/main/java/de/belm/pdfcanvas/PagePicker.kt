@@ -62,13 +62,13 @@ internal fun buildPagePicker(
     fun selected() = (0 until n).filter { chosen[it] }
     fun refresh(fromText: Boolean) {
         val sel = selected()
-        count.text = if (sel.size == 1) "1 von $n Seiten gewählt" else "${sel.size} von $n Seiten gewählt"
+        count.text = if (sel.size == 1) L.t("1 von {0} Seiten gewählt", n) else L.t("{0} von {1} Seiten gewählt", sel.size, n)
         if (!fromText) { syncing = true; range.setText(rangeText(sel)); range.setSelection(range.text.length); syncing = false }
         (grid.adapter as BaseAdapter).notifyDataSetChanged()
         onChange(sel.size)
     }
     // Liste für mehrere Stücke
-    ui.label(parent, "Seiten (z. B. 1-3, 5, 8-12)")
+    ui.label(parent, L.t("Seiten (z. B. 1-3, 5, 8-12)"))
     range = EditText(ctx).apply {
         // Zahlentastatur mit „-“ und „,“ (Seitenzahlen, keine Buchstaben)
         inputType = InputType.TYPE_CLASS_PHONE
@@ -95,9 +95,9 @@ internal fun buildPagePicker(
         setPadding(px(8f), px(9f), px(8f), px(9f))
         setOnClickListener { f() }
     }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(px(2f), px(8f), px(2f), 0) })
-    chip("Alle") { chosen.fill(true); refresh(false) }
-    chip("Keine") { chosen.fill(false); refresh(false) }
-    chip("Aktuelle (${cur + 1})") { chosen.fill(false); chosen[cur] = true; refresh(false) }
+    chip(L.t("Alle")) { chosen.fill(true); refresh(false) }
+    chip(L.t("Keine")) { chosen.fill(false); refresh(false) }
+    chip(L.t("Aktuelle ({0})", cur + 1)) { chosen.fill(false); chosen[cur] = true; refresh(false) }
     parent.addView(quick)
     parent.addView(count)
     beforeGrid()

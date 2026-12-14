@@ -57,10 +57,10 @@ internal fun EditorActivity.showSpeaking(starting: Boolean = false) {
     val clean = ttsChunks.getOrNull(ttsIdx)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
     val short = if (clean.length > 26) clean.take(25) + "…" else clean
     ttsLabel.text = when {
-        starting -> "Startet …"
-        ttsPaused -> "Pausiert"
+        starting -> L.t("Startet …")
+        ttsPaused -> L.t("Pausiert")
         short.isNotEmpty() -> short
-        else -> "Liest vor …"
+        else -> L.t("Liest vor …")
     }
     updateSpeechButtons()
     ttsBar.visibility = View.VISIBLE
@@ -72,7 +72,7 @@ internal fun EditorActivity.showSpeaking(starting: Boolean = false) {
 internal fun EditorActivity.speak(text: String, pager: ((Int, (String?) -> Unit) -> Unit)? = null) {
     if (speaking()) { stopSpeaking(); return }
     val clean = text.trim()
-    if (clean.isEmpty()) { toast("Kein Text zum Vorlesen ausgewählt"); return }
+    if (clean.isEmpty()) { toast(L.t("Kein Text zum Vorlesen ausgewählt")); return }
     ttsSpeaking = true
     ttsPaused = false
     ttsPager = pager
@@ -89,7 +89,7 @@ internal fun EditorActivity.speak(text: String, pager: ((Int, (String?) -> Unit)
             if (isDestroyed) { e.shutdown(); return@post }
             if (status != TextToSpeech.SUCCESS) {
                 stopSpeaking()
-                toast("Keine Sprachausgabe auf dem Gerät eingerichtet", long = true)
+                toast(L.t("Keine Sprachausgabe auf dem Gerät eingerichtet"), long = true)
                 e.shutdown(); if (tts === e) tts = null
                 return@post
             }
@@ -112,7 +112,7 @@ private fun EditorActivity.playChunk(e: TextToSpeech) {
     val lang = pickSpeechLanguage(e, prefs, chunk)
     if (lang == null) {
         stopSpeaking()
-        toast("Die Sprachausgabe kann weder Deutsch noch Englisch. Unter Einstellungen → Vorlesen eine andere Engine wählen.", long = true)
+        toast(L.t("Die Sprachausgabe kann weder Deutsch noch Englisch. Unter Einstellungen → Vorlesen eine andere Engine wählen."), long = true)
         return
     }
     applySpeechPrefs(e, prefs, lang)
@@ -147,21 +147,21 @@ private fun EditorActivity.playChunk(e: TextToSpeech) {
             main.post {
                 if (!isDestroyed && g == ttsGen && ttsSpeaking) {
                     stopSpeaking()
-                    toast(if (code == null) "Sprachausgabe fehlgeschlagen – bitte System-TTS prüfen" else "Sprachausgabe fehlgeschlagen ($code)", long = true)
+                    toast(if (code == null) L.t("Sprachausgabe fehlgeschlagen – bitte System-TTS prüfen") else L.t("Sprachausgabe fehlgeschlagen ({0})", code), long = true)
                 }
             }
         }
     })
     if (e.speak(chunk, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) {
         stopSpeaking()
-        toast("Sprachausgabe konnte Text nicht abspielen", long = true)
+        toast(L.t("Sprachausgabe konnte Text nicht abspielen"), long = true)
     } else {
         showSpeaking()
         // kommt nichts an (z. B. die Sprachausgabe des Geräts kann kein Deutsch), nicht ewig „vorlesen“ anzeigen
         main.postDelayed({
             if (!isDestroyed && gen == ttsGen && ttsSpeaking && !ttsPaused && ttsStartedGen != gen) {
                 stopSpeaking()
-                toast("Die Sprachausgabe des Geräts startet nicht – vermutlich fehlt eine deutsche Stimme. Unter Einstellungen → Vorlesen lässt sich die Android-Sprachausgabe öffnen.", long = true)
+                toast(L.t("Die Sprachausgabe des Geräts startet nicht – vermutlich fehlt eine deutsche Stimme. Unter Einstellungen → Vorlesen lässt sich die Android-Sprachausgabe öffnen."), long = true)
             }
         }, 6000)
     }
@@ -179,15 +179,15 @@ internal fun EditorActivity.skipByPage() = prefs.getString("ttsSkip", "satz") ==
 internal fun EditorActivity.updateSpeechButtons() {
     if (!hasTtsBar) return
     ttsPlayBtn.setImageResource(if (ttsPaused) R.drawable.ic_play else R.drawable.ic_pause)
-    ttsPlayBtn.contentDescription = if (ttsPaused) "Weiter" else "Pause"
+    ttsPlayBtn.contentDescription = if (ttsPaused) L.t("Weiter") else L.t("Pause")
     val page = skipByPage()
     ttsPrevBtn.setImageResource(if (page) R.drawable.ic_prev2 else R.drawable.ic_prev)
     ttsNextBtn.setImageResource(if (page) R.drawable.ic_next2 else R.drawable.ic_next)
-    ttsPrevBtn.contentDescription = if (page) "Vorige Seite" else "Voriger Satz"
-    ttsNextBtn.contentDescription = if (page) "Nächste Seite" else "Nächster Satz"
+    ttsPrevBtn.contentDescription = if (page) L.t("Vorige Seite") else L.t("Voriger Satz")
+    ttsNextBtn.contentDescription = if (page) L.t("Nächste Seite") else L.t("Nächster Satz")
     // ohne „Seite vorlesen“ (z. B. nur eine Textauswahl) gibt es keine Seiten zum Springen: Schalter ausblenden
     ttsModeTv.visibility = if (ttsPager != null) View.VISIBLE else View.GONE
-    ttsModeTv.text = if (page) "Seite" else "Satz"
+    ttsModeTv.text = if (page) L.t("Seite") else L.t("Satz")
     ttsRateTv.text = rateLabel()
 }
 

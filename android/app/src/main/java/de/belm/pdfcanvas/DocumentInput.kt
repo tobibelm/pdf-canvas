@@ -505,7 +505,7 @@ internal fun DocumentView.doStraighten() {
             straight = true; shaped = true
             if (frontActive) { frontActive = false; overlay?.cancelStroke() }
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            listener?.onMessage(name)
+            listener?.onMessage(L.t(name))
             invalidate()
             return
         }
@@ -659,7 +659,7 @@ internal fun DocumentView.drawPull(c: Canvas) {
     val thr = PULL_DP * density
     val k = (pull / thr).coerceIn(0f, 1f)
     val armed = pull >= thr
-    val label = "+  Neue Seite"
+    val label = L.t("+  Neue Seite")
     pullText.textSize = 14f * resources.displayMetrics.scaledDensity
     val w = pullText.measureText(label) + 36 * density; val h = 40 * density
     // schiebt sich von unten herein
@@ -689,6 +689,7 @@ internal fun DocumentView.startPan(e: MotionEvent) {
     panFreeX = false; panLockY = false; panAccX = 0f; panAccY = 0f
     velocity?.addMovement(e)
     resetPanAnchor(e, -1)
+    turnStart()
 }
 
 internal fun DocumentView.resetPanAnchor(e: MotionEvent, skip: Int) {
@@ -716,6 +717,8 @@ internal fun DocumentView.pan(e: MotionEvent) {
     clearSearchHighlight()
     focus(e, -1)
     val ty0 = ty
+    val txIn = tx
+    val scaleIn = scale
     if (span > 0f && lastSpan > 0f) {
         val ns = (scale * span / lastSpan).coerceIn(minScale, maxScale)
         val wx = (lastFx - tx) / scale
@@ -724,6 +727,7 @@ internal fun DocumentView.pan(e: MotionEvent) {
         scale = ns
         tx = fx - wx * scale
         ty = fy - wy * scale
+        if (abs(scale - scaleIn) < scaleIn * 0.02f) turnMove(txIn, ty0, fx - lastFx)
     } else {
         // Blättern läuft gerade: die Richtung der ersten Bewegung entscheidet, ob die Seite nur senkrecht
         // läuft oder frei geschoben wird; deutlich seitliches Ziehen löst sie auch später noch
@@ -738,6 +742,7 @@ internal fun DocumentView.pan(e: MotionEvent) {
             } else if (abs(panAccX) > 48 * density && abs(panAccX) > abs(panAccY)) panFreeX = true
         } else tx += fx - lastFx
         ty += fy - lastFy
+        turnMove(txIn, ty0, fx - lastFx)
     }
     lastFx = fx; lastFy = fy; lastSpan = span
     // zurückschieben nimmt zuerst den Zug am Heftende zurück

@@ -365,8 +365,8 @@ class NavPanel(
     fun build(width: Int, height: Int, tab: Int): View {
         val card = ui.card(width)
         card.layoutParams = LinearLayout.LayoutParams(px(width.toFloat()), height)
-        ui.header(card, "Navigation", onClose = close)
-        ui.segmented(card, listOf("Inhalt", "Suche", "Seiten", "Lesezeichen", "Notizen"), tab) { show(it) }
+        ui.header(card, L.t("Navigation"), onClose = close)
+        ui.segmented(card, listOf(L.t("Inhalt"), L.t("Suche"), L.t("Seiten"), L.t("Lesezeichen"), L.t("Notizen")), tab) { show(it) }
         card.addView(body, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         show(tab)
         return card
@@ -431,10 +431,10 @@ class NavPanel(
             // inzwischen anderer Reiter: dessen Inhalt nicht ersetzen
             if (curTab != 0) return@loadOutline
             body.removeAllViews()
-            if (entries.isEmpty()) { body.addView(msg("Kein Inhaltsverzeichnis")); return@loadOutline }
+            if (entries.isEmpty()) { body.addView(msg(L.t("Kein Inhaltsverzeichnis"))); return@loadOutline }
             val items = entries.map { e ->
                 val disp = if (e.page >= 0) doc.displayOfSrc(e.page) else -1
-                e.title to (if (disp >= 0) "S. ${disp + 1}" else "")
+                e.title to (if (disp >= 0) L.t("S. {0}", disp + 1) else "")
             }
             body.addView(list(items, { entries[it].level.coerceAtMost(4) }) { p ->
                 val disp = entries[p].page.takeIf { it >= 0 }?.let { doc.displayOfSrc(it) } ?: -1
@@ -449,7 +449,7 @@ class NavPanel(
         val doc = view.doc ?: return
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val input = EditText(ctx).apply {
-            hint = "Begriff, z. B. Kapazität"
+            hint = L.t("Begriff, z. B. Kapazität")
             setText(lastQuery)
             setTextColor(Ui.TEXT); setHintTextColor(Ui.MUTED); textSize = 15f
             ui.styleInput(this)
@@ -468,10 +468,10 @@ class NavPanel(
             lastQuery = q
             if (fresh) results.removeAllViews()
             val texts: Array<out String?> = index.texts ?: index.partial ?: return
-            val reading = if (index.texts == null) " · lese noch $readDone / ${texts.size}" else ""
+            val reading = if (index.texts == null) L.t(" · lese noch {0} / {1}", readDone, texts.size) else ""
             if (q.trim().length < 2) {
                 shown = -1
-                status.text = if (index.texts == null) "Text wird gelesen … $readDone / ${texts.size}" else "${texts.size} Seiten durchsuchbar"
+                status.text = if (index.texts == null) L.t("Text wird gelesen … {0} / {1}", readDone, texts.size) else if (texts.size == 1) L.t("1 Seite durchsuchbar") else L.t("{0} Seiten durchsuchbar", texts.size)
                 return
             }
             val needle = searchFold(q.trim()).lowercase()
@@ -530,13 +530,13 @@ class NavPanel(
                 total++
             }
             hits.sortWith(compareBy({ it.disp }, { it.occIdx }))
-            status.text = (if (hits.isEmpty()) (if (reading.isEmpty()) "Nichts gefunden" else "Noch nichts gefunden")
-                else "$total Treffer auf " + hits.map { it.disp }.distinct().size.let { if (it == 1) "1 Seite" else "$it Seiten" }) + reading
+            status.text = (if (hits.isEmpty()) (if (reading.isEmpty()) L.t("Nichts gefunden") else L.t("Noch nichts gefunden"))
+                else hits.map { it.disp }.distinct().size.let { if (it == 1) L.t("1 Seite") else L.t("{0} Seiten", it) }.let { pg -> if (total == 1) L.t("1 Treffer auf {0}", pg) else L.t("{0} Treffer auf {1}", total, pg) }) + reading
             // während des Lesens die Liste nur neu aufbauen, wenn Treffer dazugekommen sind (sonst springt sie beim Blättern)
             if (!fresh && total == shown) return
             shown = total
             results.removeAllViews()
-            results.addView(list(hits.map { it.snippet to "S. ${it.disp + 1}" }) { p ->
+            results.addView(list(hits.map { it.snippet to L.t("S. {0}", it.disp + 1) }) { p ->
                 val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
                 input.clearFocus()
                 imm.hideSoftInputFromWindow(input.windowToken, 0)
@@ -547,10 +547,10 @@ class NavPanel(
         }
 
         if (index.texts == null) {
-            status.text = "Text wird gelesen …"
+            status.text = L.t("Text wird gelesen …")
             index.loadTexts({ done, _ -> readDone = done; run(input.text.toString(), fresh = false) }) {
-                if (index.textFailed && it.isEmpty()) status.text = "Der Text dieser PDF lässt sich nicht lesen"
-                else if (it.all { t -> t.isBlank() }) status.text = "Kein Text gefunden – vermutlich eine eingescannte PDF (Bild ohne Text)."
+                if (index.textFailed && it.isEmpty()) status.text = L.t("Der Text dieser PDF lässt sich nicht lesen")
+                else if (it.all { t -> t.isBlank() }) status.text = L.t("Kein Text gefunden – vermutlich eine eingescannte PDF (Bild ohne Text).")
                 else run(input.text.toString(), fresh = false)
             }
             run(lastQuery)
@@ -592,11 +592,11 @@ class NavPanel(
         val cur = view.currentPage()
         val curId = view.pid(cur)
         val has = doc.bookmarks.containsKey(curId)
-        ui.button(box, if (has) "Lesezeichen auf Seite ${cur + 1} entfernen" else "Lesezeichen für Seite ${cur + 1} setzen", primary = !has) {
+        ui.button(box, if (has) L.t("Lesezeichen auf Seite {0} entfernen", cur + 1) else L.t("Lesezeichen für Seite {0} setzen", cur + 1), primary = !has) {
             if (has) { doc.bookmarks.remove(curId); onChanged(); show(3) }
-            else ui.dialog("Lesezeichen", sub = "Seite ${cur + 1}") { c, close ->
-                val input = ui.field(c, "Name", "Seite ${cur + 1}", "z. B. Klausurrelevant")
-                ui.button(c, "Setzen", primary = true) {
+            else ui.dialog(L.t("Lesezeichen"), sub = L.t("Seite {0}", cur + 1)) { c, close ->
+                val input = ui.field(c, L.t("Name"), L.t("Seite {0}", cur + 1), L.t("z. B. Klausurrelevant"))
+                ui.button(c, L.t("Setzen"), primary = true) {
                     doc.bookmarks[curId] = input.text.toString().ifBlank { "Seite ${cur + 1}" }
                     close(); onChanged(); show(3)
                 }
@@ -607,13 +607,13 @@ class NavPanel(
             .mapNotNull { (id, name) -> doc.indexOf(id).takeIf { it >= 0 }?.let { Triple(it, id, name) } }
             .sortedBy { it.first }
         if (entries.isEmpty()) {
-            box.addView(msg("Noch keine Lesezeichen"))
+            box.addView(msg(L.t("Noch keine Lesezeichen")))
         } else {
             // vorgeschlagener Name („Seite 5“) folgt der Seite, wenn Seiten davor dazukommen oder wegfallen
-            fun label(e: Triple<Int, Int, String>) = if (e.third.isBlank() || e.third.matches(Regex("Seite \\d+"))) "Seite ${e.first + 1}" else e.third
-            val lv = list(entries.map { label(it) to "S. ${it.first + 1}" }) { p -> view.goToPage(entries[p].first); close() }
+            fun label(e: Triple<Int, Int, String>) = if (e.third.isBlank() || e.third.matches(Regex("(Seite|Page) \\d+"))) L.t("Seite {0}", e.first + 1) else e.third
+            val lv = list(entries.map { label(it) to L.t("S. {0}", it.first + 1) }) { p -> view.goToPage(entries[p].first); close() }
             lv.setOnItemLongClickListener { _, _, p, _ ->
-                ui.confirm("Lesezeichen löschen?", label(entries[p]), "Löschen", danger = true) {
+                ui.confirm(L.t("Lesezeichen löschen?"), label(entries[p]), L.t("Löschen"), danger = true) {
                     doc.bookmarks.remove(entries[p].second); onChanged(); show(3)
                 }
                 true
@@ -635,7 +635,7 @@ class NavPanel(
             for (h in pg.highlights) {
                 // aus anderen Programmen übernommen: Text steht nicht dabei – unter der Markierung nachlesen
                 val raw = h.text.ifBlank { view.textUnder(p, h) { body.post { if (curTab == 4) show(4) } } ?: "" }
-                val text = short(raw).ifEmpty { "(ohne Text)" }
+                val text = short(raw).ifEmpty { L.t("(ohne Text)") }
                 val s = android.text.SpannableString(text)
                 val span: Any = when (h.kind) {
                     Highlight.HL_UNDER, Highlight.HL_WAVY -> android.text.style.UnderlineSpan()
@@ -647,15 +647,15 @@ class NavPanel(
             }
             for (t in pg.texts) if (t.text.isNotBlank()) items.add(Item(p, t.y,
                 if (t.kind == TextKind.GRAPH) "Graph: " + (GraphSpec.of(t.text)?.fns?.joinToString(", ") { it.text } ?: "")
-                else (if (t.kind == TextKind.NOTE) "Notiz: " else "") + "„" + short(t.text) + "“"))
+                else if (t.kind == TextKind.NOTE) L.t("Notiz: „{0}“", short(t.text)) else L.t("„{0}“", short(t.text))))
         }
         items.sortWith(compareBy({ it.page }, { it.y }))
-        if (items.isEmpty()) { body.addView(msg("Noch keine Markierungen oder Notizen")); return }
+        if (items.isEmpty()) { body.addView(msg(L.t("Noch keine Markierungen oder Notizen"))); return }
         // Lernzettel: alle markierten Stellen und Notizen als Text, nach Seiten (zum Teilen oder Einfügen woanders)
         val sheet = buildString {
             var last = -1
             for (e in items) {
-                if (e.page != last) { if (last >= 0) append('\n'); append("Seite ").append(e.page + 1).append('\n'); last = e.page }
+                if (e.page != last) { if (last >= 0) append('\n'); append(L.t("Seite {0}", e.page + 1)).append('\n'); last = e.page }
                 append("– ").append(e.label.toString()).append('\n')
             }
         }.trim()
@@ -664,18 +664,18 @@ class NavPanel(
             text = label; textSize = 14f; setTextColor(Ui.ACCENT); paint.isFakeBoldText = true
             setPadding(px(4f), px(8f), px(16f), px(8f)); setOnClickListener { f() }
         })
-        act("Als Lernzettel teilen") {
+        act(L.t("Als Lernzettel teilen")) {
             val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(android.content.Intent.EXTRA_SUBJECT, "Lernzettel")
+                .putExtra(android.content.Intent.EXTRA_SUBJECT, L.t("Lernzettel"))
                 .putExtra(android.content.Intent.EXTRA_TEXT, sheet)
-            runCatching { ctx.startActivity(android.content.Intent.createChooser(i, "Lernzettel teilen")) }
+            runCatching { ctx.startActivity(android.content.Intent.createChooser(i, L.t("Lernzettel teilen"))) }
         }
-        act("Kopieren") {
+        act(L.t("Kopieren")) {
             val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
             cm?.setPrimaryClip(android.content.ClipData.newPlainText("Lernzettel", sheet))
-            toast("Lernzettel kopiert (${items.size} Einträge)")
+            toast(if (items.size == 1) L.t("Lernzettel kopiert (1 Eintrag)") else L.t("Lernzettel kopiert ({0} Einträge)", items.size))
         }
         body.addView(row)
-        body.addView(list(items.map { it.label to "S. ${it.page + 1}" }) { k -> view.goToPage(items[k].page); close() })
+        body.addView(list(items.map { it.label to L.t("S. {0}", it.page + 1) }) { k -> view.goToPage(items[k].page); close() })
     }
 }

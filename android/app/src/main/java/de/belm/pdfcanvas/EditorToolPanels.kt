@@ -49,7 +49,7 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
         }
     }
     fun presetTitle(kind: Tool) = when (kind) {
-        Tool.MARKER -> "Textmarker"; Tool.HILITE -> "Text markieren"; Tool.UNDERLINE -> "Unterstreichen"; else -> "Stift"
+        Tool.MARKER -> L.t("Textmarker"); Tool.HILITE -> L.t("Text markieren"); Tool.UNDERLINE -> L.t("Unterstreichen"); else -> L.t("Stift")
     }
     fun paletteFor(kind: Tool) = if (kind == Tool.MARKER || kind == Tool.HILITE) ToolConfig.MARKER_COLORS else ToolConfig.PEN_COLORS
 
@@ -113,7 +113,7 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
                 else -> true
             }
         }
-        if (styles.size < ToolConfig.MAX_PENS) row.addView(ToolButton(this, R.drawable.ic_add, "Neu").apply {
+        if (styles.size < ToolConfig.MAX_PENS) row.addView(ToolButton(this, R.drawable.ic_add, L.t("Neu")).apply {
             setOnClickListener {
                 val used = styles.map { it.color }.toSet()
                 val last = styles[cur]
@@ -132,18 +132,18 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
     }
 
     fun listPage(kind: Tool) = page { card ->
-        ui.header(card, when (kind) { Tool.MARKER -> "Textmarker"; Tool.HILITE -> "Text markieren"; Tool.UNDERLINE -> "Unterstreichen"; else -> "Stifte" })
+        ui.header(card, when (kind) { Tool.MARKER -> L.t("Textmarker"); Tool.HILITE -> L.t("Text markieren"); Tool.UNDERLINE -> L.t("Unterstreichen"); else -> L.t("Stifte") })
         if (wide) {
             // Leiste oben/unten: erst nur ein dünner Streifen – die Stifte nebeneinander, rechts „Bearbeiten“
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             chooser(row, kind)
             row.getChildAt(0).layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            row.addView(ui.textLink("Bearbeiten") { listMode = false; styleFor() })
+            row.addView(ui.textLink(L.t("Bearbeiten")) { listMode = false; styleFor() })
             card.addView(row)
             card.tag = "cols"
         } else {
             chooser(card, kind)
-            ui.listRow(card, R.drawable.ic_pen, "Bearbeiten") { listMode = false; styleFor() }
+            ui.listRow(card, R.drawable.ic_pen, L.t("Bearbeiten")) { listMode = false; styleFor() }
         }
     }
 
@@ -154,11 +154,11 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
         // immer da und immer gleich rot (bei allen Arten); der letzte bleibt, dann nur ein Hinweis
         val only = styles.size < 2
         card.addView(TextView(this).apply {
-            text = "${presetTitle(kind)} löschen"
+            text = L.t("{0} löschen", presetTitle(kind))
             textSize = 13f; setTextColor(Ui.NEGATIVE)
             setPadding(0, (14 * ui.d).toInt(), (12 * ui.d).toInt(), (2 * ui.d).toInt())
             setOnClickListener {
-                if (only) { toast("Das ist die einzige – mindestens eine bleibt"); return@setOnClickListener }
+                if (only) { toast(L.t("Das ist die einzige – mindestens eine bleibt")); return@setOnClickListener }
                 val cur = activeIdx(kind)
                 val keys = ArrayList(loadSlots())
                 val at = keys.indexOf(pre + cur)
@@ -184,7 +184,7 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
     }
     /** Farbe wählen: überall gleich – Zeile „Farbe ●“, dahinter die Seite mit Hex, Farbring und Vorgaben. */
     fun colorLine(parent: LinearLayout, color: Int, presets: IntArray, set: (Int) -> Unit) {
-        ui.colorRow(parent, color) { colorPage("Farbe", color, presets, set) }
+        ui.colorRow(parent, color) { colorPage(L.t("Farbe"), color, presets, set) }
     }
 
     styleFor = {
@@ -194,23 +194,23 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
             Tool.PEN -> if (wide) page { card ->
                 // aufgeklappt an der Leiste: drei Spalten mit kleinen Überschriften, Farben direkt als Reihe
                 val st = cfg.pen
-                ui.header(card, "Stift bearbeiten", onBack = back)
-                val (look, feel, auto) = columns(card, "Aussehen", "Druck", "Automatik")
+                ui.header(card, L.t("Stift bearbeiten"), onBack = back)
+                val (look, feel, auto) = columns(card, L.t("Aussehen"), L.t("Druck"), L.t("Automatik"))
                 colorLine(look, st.color, ToolConfig.PEN_COLORS) { st.color = it }
-                ui.slider(look, "Breite", 0.1f, 3f, st.widthMm, true, { "%.2f mm".format(it) }) { st.widthMm = it; updateToolUi() }
-                ui.slider(look, "Deckkraft", 0.1f, 1f, st.opacity, false, { "${(it * 100).toInt()} %" }) { st.opacity = it; cfg.save() }
+                ui.slider(look, L.t("Breite"), 0.1f, 3f, st.widthMm, true, { "%.2f mm".format(L.locale, it) }) { st.widthMm = it; updateToolUi() }
+                ui.slider(look, L.t("Deckkraft"), 0.1f, 1f, st.opacity, false, { "${(it * 100).toInt()} %" }) { st.opacity = it; cfg.save() }
                 lateinit var strength: android.widget.SeekBar
-                ui.switchRow(feel, "Druck", null, st.pressure) { strength.isEnabled = it; strength.alpha = if (it) 1f else 0.4f; st.pressure = it; cfg.save() }
-                strength = ui.slider(feel, "Stärke", 0.05f, 1f, st.strength, false, { "${(it * 100).toInt()} %" }) { st.strength = it; cfg.save() }
+                ui.switchRow(feel, L.t("Druck"), null, st.pressure) { strength.isEnabled = it; strength.alpha = if (it) 1f else 0.4f; st.pressure = it; cfg.save() }
+                strength = ui.slider(feel, L.t("Stärke"), 0.05f, 1f, st.strength, false, { "${(it * 100).toInt()} %" }) { st.strength = it; cfg.save() }
                 strength.isEnabled = st.pressure; strength.alpha = if (st.pressure) 1f else 0.4f
-                feel.addView(ui.textLink("Stiftdruck kalibrieren") { popup?.dismiss(); Calibration.show(this, cfg) { updateToolUi() } })
-                ui.switchRow(auto, "Formen erkennen", null, cfg.autoShape) { cfg.autoShape = it; cfg.save() }
-                ui.switchRow(auto, "Gerade Linie beim Halten", null, cfg.autoLine) { cfg.autoLine = it; cfg.save() }
+                feel.addView(ui.textLink(L.t("Stiftdruck kalibrieren")) { popup?.dismiss(); Calibration.show(this, cfg) { updateToolUi() } })
+                ui.switchRow(auto, L.t("Formen erkennen"), null, cfg.autoShape) { cfg.autoShape = it; cfg.save() }
+                ui.switchRow(auto, L.t("Gerade Linie beim Halten"), null, cfg.autoLine) { cfg.autoLine = it; cfg.save() }
                 deleteLink(auto, Tool.PEN)
                 card.tag = "cols"
             } else page(360) { card ->
                 val st = cfg.pen
-                ui.header(card, "Stift bearbeiten", onBack = back)
+                ui.header(card, L.t("Stift bearbeiten"), onBack = back)
                 // Leiste oben/unten: links Aussehen, rechts Druck und Erkennen – sonst wird das Panel höher als der Platz unter der Leiste
                 val (look, feel) = card to card
                 val preview = StrokePreview(this, cfg, false).apply { style = st }
@@ -218,128 +218,128 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
                 if (wide) preview.layoutParams.height = (44 * ui.d).toInt()
                 look.addView(preview)
                 colorLine(look, st.color, ToolConfig.PEN_COLORS) { st.color = it }
-                ui.slider(look, "Breite", 0.1f, 3f, st.widthMm, true, { "%.2f mm".format(it) }) {
+                ui.slider(look, L.t("Breite"), 0.1f, 3f, st.widthMm, true, { "%.2f mm".format(L.locale, it) }) {
                     st.widthMm = it; preview.invalidate(); updateToolUi()
                 }
-                ui.slider(look, "Deckkraft", 0.1f, 1f, st.opacity, false, { "${(it * 100).toInt()} %" }) {
+                ui.slider(look, L.t("Deckkraft"), 0.1f, 1f, st.opacity, false, { "${(it * 100).toInt()} %" }) {
                     st.opacity = it; preview.invalidate(); cfg.save()
                 }
                 if (!wide) ui.divider(card)
                 lateinit var strength: android.widget.SeekBar
-                ui.switchRow(feel, "Druck", null, st.pressure) {
+                ui.switchRow(feel, L.t("Druck"), null, st.pressure) {
                     st.pressure = it; strength.isEnabled = it; strength.alpha = if (it) 1f else 0.4f; preview.invalidate(); cfg.save()
                 }
-                strength = ui.slider(feel, "Druckstärke", 0.05f, 1f, st.strength, false, { "${(it * 100).toInt()} %" }) {
+                strength = ui.slider(feel, L.t("Druckstärke"), 0.05f, 1f, st.strength, false, { "${(it * 100).toInt()} %" }) {
                     st.strength = it; preview.invalidate(); cfg.save()
                 }
                 strength.isEnabled = st.pressure; strength.alpha = if (st.pressure) 1f else 0.4f
-                ui.button(feel, "Stiftdruck kalibrieren …") { popup?.dismiss(); Calibration.show(this, cfg) { updateToolUi() } }
+                ui.button(feel, L.t("Stiftdruck kalibrieren …")) { popup?.dismiss(); Calibration.show(this, cfg) { updateToolUi() } }
                 ui.divider(feel)
-                ui.switchRow(feel, "Formen erkennen", null, cfg.autoShape) { cfg.autoShape = it; cfg.save() }
-                ui.switchRow(feel, "Gerade Linie beim Halten", null, cfg.autoLine) { cfg.autoLine = it; cfg.save() }
+                ui.switchRow(feel, L.t("Formen erkennen"), null, cfg.autoShape) { cfg.autoShape = it; cfg.save() }
+                ui.switchRow(feel, L.t("Gerade Linie beim Halten"), null, cfg.autoLine) { cfg.autoLine = it; cfg.save() }
                 deleteLink(feel, Tool.PEN)
             }
             // Smart-Marker: ein eigener Stil (Farbe, Breite), keine Vorlagen-Liste
             Tool.MARKER -> if (smartTool) page { card ->
-                ui.header(card, "Smart-Marker", onBack = null)
+                ui.header(card, L.t("Smart-Marker"), onBack = null)
                 val st = cfg.smart
                 val preview = StrokePreview(this, cfg, true).apply { style = st }
                 card.addView(preview)
                 colorLine(card, st.color, ToolConfig.MARKER_COLORS) { st.color = it }
-                ui.slider(card, "Breite", 1.5f, 15f, st.widthMm, true, { "%.1f mm".format(it) }) {
+                ui.slider(card, L.t("Breite"), 1.5f, 15f, st.widthMm, true, { "%.1f mm".format(L.locale, it) }) {
                     st.widthMm = it; preview.invalidate(); updateToolUi()
                 }
-                ui.hint(card, "Auf PDF-Text aufsetzen markiert den Text (wie „Text markieren“), daneben malt er frei wie ein Textmarker.")
+                ui.hint(card, L.t("Auf PDF-Text aufsetzen markiert den Text (wie „Text markieren“), daneben malt er frei wie ein Textmarker."))
             } else page { card ->
-                ui.header(card, "Textmarker bearbeiten", onBack = back)
+                ui.header(card, L.t("Textmarker bearbeiten"), onBack = back)
                 val mk = cfg.freeMarker
                 val preview = StrokePreview(this, cfg, true).apply { style = mk }
                 card.addView(preview)
                 colorLine(card, mk.color, ToolConfig.MARKER_COLORS) { mk.color = it }
-                ui.slider(card, "Breite", 1.5f, 15f, mk.widthMm, true, { "%.1f mm".format(it) }) {
+                ui.slider(card, L.t("Breite"), 1.5f, 15f, mk.widthMm, true, { "%.1f mm".format(L.locale, it) }) {
                     mk.widthMm = it; preview.invalidate(); updateToolUi()
                 }
                 deleteLink(card, Tool.MARKER)
             }
             // eigene Presets fürs Text-Markieren (wie die Stifte)
             Tool.HILITE -> page { card ->
-                ui.header(card, "Markierung bearbeiten", onBack = { listMode = true; styleFor() })
+                ui.header(card, L.t("Markierung bearbeiten"), onBack = { listMode = true; styleFor() })
                 colorLine(card, cfg.hilite.color, ToolConfig.MARKER_COLORS) { cfg.hilite.color = it }
                 deleteLink(card, Tool.HILITE)
             }
             Tool.UNDERLINE -> page { card ->
-                ui.header(card, "Unterstreichung bearbeiten", onBack = { listMode = true; styleFor() })
+                ui.header(card, L.t("Unterstreichung bearbeiten"), onBack = { listMode = true; styleFor() })
                 colorLine(card, cfg.underline.color, ToolConfig.PEN_COLORS) { cfg.underline.color = it }
-                ui.switchRow(card, "Wellig", null, cfg.underline.wavy) { cfg.underline.wavy = it; cfg.save(); updateToolUi() }
+                ui.switchRow(card, L.t("Wellig"), null, cfg.underline.wavy) { cfg.underline.wavy = it; cfg.save(); updateToolUi() }
                 deleteLink(card, Tool.UNDERLINE)
             }
             Tool.SHAPE -> page(if (wide) 760 else 360) { card ->
                 shapePanel(card, 5, wide, openFill = {
                     // gleiche Seite wie beim Rand (Hex, Farbring, Vorgaben); eigene Farben so durchsichtig wie die Vorgaben, erste Vorgabe = keine
                     page { c ->
-                        ui.header(c, "Füllung", onBack = { styleFor() })
+                        ui.header(c, L.t("Füllung"), onBack = { styleFor() })
                         ui.colorPicker(c, if (cfg.shapeFill != 0) cfg.shapeFill else 0xFF1E88E5.toInt(), ToolConfig.FILL_COLORS) {
                             cfg.shapeFill = if (it == 0) 0 else ToolConfig.fillAlpha(it); cfg.save(); updateToolUi()
                         }
                     }
-                }) { colorPage("Farbe", cfg.shape.color, ToolConfig.PEN_COLORS) { c -> cfg.shape.color = c } }
+                }) { colorPage(L.t("Farbe"), cfg.shape.color, ToolConfig.PEN_COLORS) { c -> cfg.shape.color = c } }
             }
             Tool.TEXT -> page { card ->
-                ui.header(card, "Text")
+                ui.header(card, L.t("Text"))
                 colorLine(card, cfg.text.color, ToolConfig.PEN_COLORS) { cfg.text.color = it }
-                ui.slider(card, "Größe", 6f, 40f, cfg.textSizePt, true, { "%.0f pt".format(it) }) { cfg.textSizePt = it; updateToolUi() }
+                ui.slider(card, L.t("Größe"), 6f, 40f, cfg.textSizePt, true, { "%.0f pt".format(it) }) { cfg.textSizePt = it; updateToolUi() }
             }
             Tool.ERASER -> if (wide) page { card ->
                 // flach: Titel, Art und Größe in einer Zeile, Chips in einer Reihe, „Seite leeren“ klein rechts
                 card.tag = "cols"   // nicht in Spalten aufteilen
                 val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                top.addView(TextView(this).apply { text = "Radierer"; textSize = 16f; setTextColor(Ui.TEXT); setPadding(0, 0, (12 * ui.d).toInt(), 0) })
+                top.addView(TextView(this).apply { text = L.t("Radierer"); textSize = 16f; setTextColor(Ui.TEXT); setPadding(0, 0, (12 * ui.d).toInt(), 0) })
                 val seg = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                ui.segmented(seg, listOf("Ganzer Strich", "Teilweise"), if (cfg.eraserPartial) 1 else 0) { cfg.eraserPartial = it == 1; updateToolUi() }
+                ui.segmented(seg, listOf(L.t("Ganzer Strich"), L.t("Teilweise")), if (cfg.eraserPartial) 1 else 0) { cfg.eraserPartial = it == 1; updateToolUi() }
                 top.addView(seg, LinearLayout.LayoutParams((280 * ui.d).toInt(), -2))
                 val sl = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                ui.slider(sl, "Größe", 4f, 40f, cfg.eraserDp, false, { "%.1f mm".format(it * 25.4f / 160f) }) { cfg.eraserDp = it; updateToolUi() }
+                ui.slider(sl, L.t("Größe"), 4f, 40f, cfg.eraserDp, false, { "%.1f mm".format(L.locale, it * 25.4f / 160f) }) { cfg.eraserDp = it; updateToolUi() }
                 top.addView(sl, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (10 * ui.d).toInt() })
                 card.addView(top)
                 val kinds = ERASE_KINDS
-                ui.chips(card, kinds.map { it.second }, kinds.indices.filter { kinds[it].first in cfg.eraseWhat }.toSet(), perRow = 7) { i, on ->
+                ui.chips(card, kinds.map { L.t(it.second) }, kinds.indices.filter { kinds[it].first in cfg.eraseWhat }.toSet(), perRow = 7) { i, on ->
                     cfg.eraseWhat = if (on) cfg.eraseWhat + kinds[i].first else cfg.eraseWhat - kinds[i].first
                     cfg.save()
                 }
                 card.addView(TextView(this).apply {
-                    text = "Diese Seite komplett leeren"; textSize = 13f; setTextColor(Ui.NEGATIVE); gravity = Gravity.END
+                    text = L.t("Diese Seite komplett leeren"); textSize = 13f; setTextColor(Ui.NEGATIVE); gravity = Gravity.END
                     setPadding(0, (8 * ui.d).toInt(), (4 * ui.d).toInt(), 0)
                     setOnClickListener {
                         popup?.dismiss()
-                        ui.confirm("Seite leeren?", "Alle Notizen dieser Seite werden gelöscht. Rückgängig geht trotzdem; sie bleiben außerdem unter „Frühere Fassungen“.", "Leeren", danger = true) {
+                        ui.confirm(L.t("Seite leeren?"), L.t("Alle Notizen dieser Seite werden gelöscht. Rückgängig geht trotzdem; sie bleiben außerdem unter „Frühere Fassungen“."), L.t("Leeren"), danger = true) {
                             val p = active.view.clearCurrentPage()
-                            toast(if (p < 0) "Auf dieser Seite ist nichts" else "Seite ${p + 1} geleert")
+                            toast(if (p < 0) L.t("Auf dieser Seite ist nichts") else L.t("Seite {0} geleert", p + 1))
                         }
                     }
                 }, LinearLayout.LayoutParams(-1, -2))
             } else page { card ->
-                ui.header(card, "Radierer")
-                ui.segmented(card, listOf("Ganzer Strich", "Teilweise"), if (cfg.eraserPartial) 1 else 0) { cfg.eraserPartial = it == 1; updateToolUi() }
-                ui.slider(card, "Größe", 4f, 40f, cfg.eraserDp, false, { "%.1f mm".format(it * 25.4f / 160f) }) { cfg.eraserDp = it; updateToolUi() }
-                ui.label(card, "Radiert")
+                ui.header(card, L.t("Radierer"))
+                ui.segmented(card, listOf(L.t("Ganzer Strich"), L.t("Teilweise")), if (cfg.eraserPartial) 1 else 0) { cfg.eraserPartial = it == 1; updateToolUi() }
+                ui.slider(card, L.t("Größe"), 4f, 40f, cfg.eraserDp, false, { "%.1f mm".format(L.locale, it * 25.4f / 160f) }) { cfg.eraserDp = it; updateToolUi() }
+                ui.label(card, L.t("Radiert"))
                 val kinds = ERASE_KINDS
-                ui.chips(card, kinds.map { it.second }, kinds.indices.filter { kinds[it].first in cfg.eraseWhat }.toSet()) { i, on ->
+                ui.chips(card, kinds.map { L.t(it.second) }, kinds.indices.filter { kinds[it].first in cfg.eraseWhat }.toSet()) { i, on ->
                     cfg.eraseWhat = if (on) cfg.eraseWhat + kinds[i].first else cfg.eraseWhat - kinds[i].first
                     cfg.save()
                 }
-                ui.button(card, "Diese Seite komplett leeren") {
+                ui.button(card, L.t("Diese Seite komplett leeren")) {
                     popup?.dismiss()
-                    ui.confirm("Seite leeren?", "Alle Notizen dieser Seite werden gelöscht. Rückgängig geht trotzdem; sie bleiben außerdem unter „Frühere Fassungen“.", "Leeren", danger = true) {
+                    ui.confirm(L.t("Seite leeren?"), L.t("Alle Notizen dieser Seite werden gelöscht. Rückgängig geht trotzdem; sie bleiben außerdem unter „Frühere Fassungen“."), L.t("Leeren"), danger = true) {
                         val p = active.view.clearCurrentPage()
-                        toast(if (p < 0) "Auf dieser Seite ist nichts" else "Seite ${p + 1} geleert")
+                        toast(if (p < 0) L.t("Auf dieser Seite ist nichts") else L.t("Seite {0} geleert", p + 1))
                     }
                 }.setTextColor(Ui.NEGATIVE)
             }
             Tool.TAPE -> page { card ->
-                ui.header(card, "Abdeckband")
-                ui.segmented(card, listOf("Washi", "Haftnotiz"), cfg.tapeStyle) { i -> cfg.tapeStyle = i; cfg.save(); updateToolUi(); panes.forEach { it.view.refreshInk() } }
+                ui.header(card, L.t("Abdeckband"))
+                ui.segmented(card, listOf(L.t("Washi"), L.t("Haftnotiz")), cfg.tapeStyle) { i -> cfg.tapeStyle = i; cfg.save(); updateToolUi(); panes.forEach { it.view.refreshInk() } }
                 colorLine(card, cfg.tape.color, ToolConfig.TAPE_COLORS) { cfg.tape.color = it }
-                ui.slider(card, "Breite", 2f, 20f, cfg.tape.widthMm, true, { "%.0f mm".format(it) }) { cfg.tape.widthMm = it; updateToolUi() }
+                ui.slider(card, L.t("Breite"), 2f, 20f, cfg.tape.widthMm, true, { "%.0f mm".format(it) }) { cfg.tape.widthMm = it; updateToolUi() }
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 card.addView(row)
                 fun half(label: String, open: Boolean) {
@@ -347,15 +347,15 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
                     row.addView(box, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (4 * ui.d).toInt() })
                     ui.button(box, label) {
                         val n = active.view.setAllTapes(open)
-                        toast(if (n == 0) "In dieser PDF gibt es noch kein Abdeckband" else if (open) "$n aufgedeckt" else "$n abgedeckt")
+                        toast(if (n == 0) L.t("In dieser PDF gibt es noch kein Abdeckband") else if (open) L.t("{0} aufgedeckt", n) else L.t("{0} abgedeckt", n))
                     }
                 }
-                half("Alle aufdecken", true); half("Alle abdecken", false)
+                half(L.t("Alle aufdecken"), true); half(L.t("Alle abdecken"), false)
             // Lernen: Textmarkierungen zudecken (alle oder nur eine Farbe); zugedeckt deckt Antippen einzeln auf
             lateinit var hideSwitch: android.widget.Switch
-            hideSwitch = ui.switchRow(card, "Textmarkierungen verdecken", null, active.view.hideMarks) { on ->
+            hideSwitch = ui.switchRow(card, L.t("Textmarkierungen verdecken"), null, active.view.hideMarks) { on ->
                 val v = active.view
-                if (on && !v.hasMarks()) { toast("Noch nichts markiert – erst mit „Text markieren“ Wichtiges markieren"); popup?.dismiss() }
+                if (on && !v.hasMarks()) { toast(L.t("Noch nichts markiert – erst mit „Text markieren“ Wichtiges markieren")); popup?.dismiss() }
                 else v.setHideMarks(on)
             }
             // gibt es mehrere Markierfarben: alle oder nur eine Farbe verdecken
@@ -373,7 +373,7 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
                     }
                 }
                 choices.forEachIndexed { i, c ->
-                    val v: View = if (i == 0) TextView(this).apply { text = "Alle"; textSize = 14f; gravity = Gravity.CENTER; setPadding((12 * ui.d).toInt(), 0, (12 * ui.d).toInt(), 0) }
+                    val v: View = if (i == 0) TextView(this).apply { text = L.t("Alle"); textSize = 14f; gravity = Gravity.CENTER; setPadding((12 * ui.d).toInt(), 0, (12 * ui.d).toInt(), 0) }
                         else View(this)
                     v.setOnClickListener {
                         active.view.hideMarkColor = c
@@ -390,16 +390,16 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
             }
             }
             Tool.LASSO -> page { card ->
-                ui.header(card, if (snip) "Ausschnitt" else "Auswahl")
-                ui.segmented(card, listOf("Lasso", "Rechteck"), if (if (snip) cfg.snipRect else cfg.lassoRect) 1 else 0) { i ->
+                ui.header(card, if (snip) L.t("Ausschnitt") else L.t("Auswahl"))
+                ui.segmented(card, listOf(L.t("Lasso"), L.t("Rechteck")), if (if (snip) cfg.snipRect else cfg.lassoRect) 1 else 0) { i ->
                     if (snip) cfg.snipRect = i == 1 else cfg.lassoRect = i == 1
                     cfg.save()
                 }
                 // was das Lasso einsammelt (wie beim Radierer)
                 if (!snip) {
-                    ui.label(card, "Wählt aus")
+                    ui.label(card, L.t("Wählt aus"))
                     val kinds = ERASE_KINDS
-                    ui.chips(card, kinds.map { it.second }, kinds.indices.filter { kinds[it].first in cfg.lassoWhat }.toSet(), perRow = if (wide) 7 else 3) { i, on ->
+                    ui.chips(card, kinds.map { L.t(it.second) }, kinds.indices.filter { kinds[it].first in cfg.lassoWhat }.toSet(), perRow = if (wide) 7 else 3) { i, on ->
                         cfg.lassoWhat = if (on) cfg.lassoWhat + kinds[i].first else cfg.lassoWhat - kinds[i].first
                         cfg.save()
                     }
@@ -481,7 +481,7 @@ internal fun EditorActivity.twoColumns(card: LinearLayout): Pair<LinearLayout, L
 }
 
 internal fun EditorActivity.shapePanel(outer: LinearLayout, perRow: Int = 5, wide: Boolean = false, openFill: () -> Unit = {}, openColor: () -> Unit) {
-    ui.header(outer, "Formen")
+    ui.header(outer, L.t("Formen"))
     // breit: links die Formen, rechts Farbe, Breite und Achsen
     val (card, side) = if (wide) twoColumns(outer) else outer to outer
     val icons = ArrayList<Pair<Shape, View>>()
@@ -493,15 +493,15 @@ internal fun EditorActivity.shapePanel(outer: LinearLayout, perRow: Int = 5, wid
     fun fillStyle() {
         styleBox.removeAllViews()
         // Farbwahlen sind überall gleich: Zeile „Rand/Farbe ●“ bzw. „Füllung ●“ mit eigener Seite (Hex, Ring, Vorgaben)
-        val edge = if (cfg.shapeKind.closed) "Rand" else "Farbe"
+        val edge = if (cfg.shapeKind.closed) L.t("Rand") else L.t("Farbe")
         ui.colorRow(styleBox, cfg.shape.color, edge) { openColor() }
         if (cfg.shapeKind.closed) {
             val none = cfg.shapeFill == 0
-            val row = ui.colorRow(styleBox, if (none) 0xFFFFFFFF.toInt() else cfg.shapeFill, "Füllung") { openFill() }
+            val row = ui.colorRow(styleBox, if (none) 0xFFFFFFFF.toInt() else cfg.shapeFill, L.t("Füllung")) { openFill() }
             if (none) ((row as? LinearLayout)?.getChildAt(1))?.foreground = NoneMark(Ui.TEXT2)
         }
-        ui.slider(styleBox, "Linienbreite", 0.1f, 3f, cfg.shape.widthMm, true, { "%.2f mm".format(it) }) { cfg.shape.widthMm = it; updateToolUi() }
-        ui.switchRow(styleBox, "Gestrichelt", null, cfg.shapeDash) { cfg.shapeDash = it; cfg.save(); updateToolUi(); icons.forEach { (_, v) -> ((v as? android.view.ViewGroup)?.getChildAt(0) as? ShapeIcon)?.dash = it } }
+        ui.slider(styleBox, L.t("Linienbreite"), 0.1f, 3f, cfg.shape.widthMm, true, { "%.2f mm".format(L.locale, it) }) { cfg.shape.widthMm = it; updateToolUi() }
+        ui.switchRow(styleBox, L.t("Gestrichelt"), null, cfg.shapeDash) { cfg.shapeDash = it; cfg.save(); updateToolUi(); icons.forEach { (_, v) -> ((v as? android.view.ViewGroup)?.getChildAt(0) as? ShapeIcon)?.dash = it } }
         // Teilstriche gibt es nur bei Achsen und Kreuz
         axisBox.visibility = if (cfg.shapeKind == Shape.AXES || cfg.shapeKind == Shape.AXES4) View.VISIBLE else View.GONE
         // Die Höhe ändert sich (Flächen bekommen eine Füllzeile): das Fenster neu messen, sonst werden Füllung und Breite abgeschnitten
@@ -527,7 +527,7 @@ internal fun EditorActivity.shapePanel(outer: LinearLayout, perRow: Int = 5, wid
                 }
             }
             cell.addView(ShapeIcon(this, s).apply { fill = if (s.closed) cfg.shapeFill else 0; dash = cfg.shapeDash }, LinearLayout.LayoutParams((44 * ui.d).toInt(), (34 * ui.d).toInt()))
-            cell.addView(TextView(this).apply { text = s.label; textSize = 12f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            cell.addView(TextView(this).apply { text = L.t(s.label); textSize = 12f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
             icons.add(s to cell)
             styleCell(cell, s == cfg.shapeKind)
             row!!.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -537,7 +537,7 @@ internal fun EditorActivity.shapePanel(outer: LinearLayout, perRow: Int = 5, wid
         pad()
     }
     // Schaltzeichen gehören zu den Formen: oben umschalten
-    ui.segmented(card, listOf("Formen", "Schaltzeichen"), if (shapeCircuit) 1 else 0) { i ->
+    ui.segmented(card, listOf(L.t("Formen"), L.t("Schaltzeichen")), if (shapeCircuit) 1 else 0) { i ->
         val circuit = i == 1
         if (circuit == shapeCircuit) return@segmented
         shapeCircuit = circuit
@@ -557,16 +557,16 @@ internal fun EditorActivity.shapePanel(outer: LinearLayout, perRow: Int = 5, wid
     // Achsen / Achsenkreuz: Teilstriche an/aus und ihr Abstand
     if (!shapeCircuit) {
         side.addView(axisBox)
-        ui.label(axisBox, "Achsen")
+        ui.label(axisBox, L.t("Achsen"))
         val tickBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        ui.switchRow(axisBox, "Teilstriche", null, prefs.getBoolean("axisTicks", true)) { on ->
+        ui.switchRow(axisBox, L.t("Teilstriche"), null, prefs.getBoolean("axisTicks", true)) { on ->
             prefs.edit().putBoolean("axisTicks", on).apply(); applyAxisTicks()
             tickBox.visibility = if (on) View.VISIBLE else View.GONE
         }
         axisBox.addView(tickBox)
         tickBox.visibility = if (prefs.getBoolean("axisTicks", true)) View.VISIBLE else View.GONE
         fillStyle()
-        ui.slider(tickBox, "Abstand", 1f, 20f, prefs.getFloat("axisTickMm", 5f), false, { "%.0f mm".format(it) }) { v ->
+        ui.slider(tickBox, L.t("Abstand"), 1f, 20f, prefs.getFloat("axisTickMm", 5f), false, { "%.0f mm".format(it) }) { v ->
             prefs.edit().putFloat("axisTickMm", Math.round(v).toFloat()).apply(); applyAxisTicks()
         }
     }

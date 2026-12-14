@@ -50,7 +50,7 @@ class Store(private val ctx: Context) {
         val tmp = File.createTempFile("import", ".tmp", pdfDir)
         val md = MessageDigest.getInstance("SHA-256")
         try { stream.use { input ->
-            requireNotNull(input) { "Datei lässt sich nicht öffnen" }
+            requireNotNull(input) { L.t("Datei lässt sich nicht öffnen") }
             tmp.outputStream().use { out ->
                 val buf = ByteArray(1 shl 16)
                 var done = 0L
@@ -66,7 +66,7 @@ class Store(private val ctx: Context) {
         } } catch (e: Throwable) { tmp.delete(); throw e }
         val sha = md.digest().joinToString("") { "%02x".format(it) }
         val dst = pdfFile(sha)
-        if (dst.exists()) tmp.delete() else if (!tmp.renameTo(dst)) { tmp.delete(); throw java.io.IOException("Datei lässt sich nicht speichern") }
+        if (dst.exists()) tmp.delete() else if (!tmp.renameTo(dst)) { tmp.delete(); throw java.io.IOException(L.t("Datei lässt sich nicht speichern")) }
         return sha
     }
 
@@ -105,7 +105,7 @@ class Store(private val ctx: Context) {
             // Speicher knapp ist kein Schaden an den Notizen: nicht als „unlesbar“ melden (dort böte die App sonst an, eine
             // ältere Fassung darüberzuschreiben) – auch nicht, wenn es im Lese-Thread passierte (dann als Ursache verpackt)
             if (e is OutOfMemoryError || e.cause is OutOfMemoryError)
-                throw java.io.IOException("Zu wenig Arbeitsspeicher für diese Notizen – andere Apps schließen und noch einmal öffnen", e)
+                throw java.io.IOException(L.t("Zu wenig Arbeitsspeicher für diese Notizen – andere Apps schließen und noch einmal öffnen"), e)
             // unlesbare Notizen: NICHT leer weitermachen – der nächste Strich (und der Abgleich) würde sie überschreiben.
             // Kopie, die keine Sicherungs-Runde je löscht; die Datei selbst bleibt unangetastet
             if (f.length() > 0) runCatching {
@@ -147,7 +147,7 @@ class Store(private val ctx: Context) {
         writeSynced(tmp, json)
         // atomar ersetzen (auch wenn die Datei schon da ist – File.renameTo kann das unter Windows nicht); klappt es nicht,
         // die alte Datei behalten und den Fehler melden (dann bleibt „ungesichert“ stehen)
-        if (!replaceFile(tmp, f)) throw java.io.IOException("Notizen ließen sich nicht ablegen")
+        if (!replaceFile(tmp, f)) throw java.io.IOException(L.t("Notizen ließen sich nicht ablegen"))
     }
 
     /** [from] atomar an die Stelle von [to] setzen; false, wenn es nicht geht. */
@@ -564,4 +564,4 @@ private val SAVED_RE = Regex(""""saved"\s*:\s*(\d+)""")
 fun inkSavedIn(json: String): Long = SAVED_RE.findAll(json).lastOrNull()?.groupValues?.get(1)?.toLongOrNull() ?: 0
 
 /** Notiz-Datei lässt sich nicht lesen: das Dokument wird nicht geöffnet, damit nichts überschrieben wird. */
-class InkUnreadable(cause: Throwable, val sha: String) : Exception("Die Notizen lassen sich nicht lesen (${cause.javaClass.simpleName}). Sie bleiben unverändert erhalten", cause)
+class InkUnreadable(cause: Throwable, val sha: String) : Exception(L.t("Die Notizen lassen sich nicht lesen ({0}). Sie bleiben unverändert erhalten", cause.javaClass.simpleName), cause)

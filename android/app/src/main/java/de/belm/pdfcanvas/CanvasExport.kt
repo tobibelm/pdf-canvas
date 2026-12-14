@@ -79,24 +79,24 @@ internal fun EditorActivity.canvasExportDialog() {
     var area = prefs.getInt("cvArea", 0)    // 0 alles mit Inhalt, 1 sichtbarer Bereich
     var split = prefs.getInt("cvSplit", 0)  // 0 eine Seite, 1 A4-Blätter
     var fmt = prefs.getInt("cvFmt", 0)      // 0 PDF, 1 PNG
-    ui.dialog("Leinwand exportieren", sub = "Die Leinwand selbst bleibt in der App") { card, close ->
-        ui.label(card, "Bereich")
-        ui.segmented(card, listOf("Alles mit Inhalt", "Sichtbarer Bereich"), area) { area = it; prefs.edit().putInt("cvArea", it).apply() }
-        ui.hint(card, "Sichtbarer Bereich: vorher so hin- und herschieben und zoomen, dass genau der gewünschte Ausschnitt zu sehen ist.")
-        ui.label(card, "Format")
-        ui.segmented(card, listOf("PDF", "Bild (PNG)"), fmt) { fmt = it; prefs.edit().putInt("cvFmt", it).apply() }
-        ui.label(card, "Aufteilung (PDF)")
-        ui.segmented(card, listOf("Eine große Seite", "A4-Blätter"), split) { split = it; prefs.edit().putInt("cvSplit", it).apply() }
+    ui.dialog(L.t("Leinwand exportieren"), sub = L.t("Die Leinwand selbst bleibt in der App")) { card, close ->
+        ui.label(card, L.t("Bereich"))
+        ui.segmented(card, listOf(L.t("Alles mit Inhalt"), L.t("Sichtbarer Bereich")), area) { area = it; prefs.edit().putInt("cvArea", it).apply() }
+        ui.hint(card, L.t("Sichtbarer Bereich: vorher so hin- und herschieben und zoomen, dass genau der gewünschte Ausschnitt zu sehen ist."))
+        ui.label(card, L.t("Format"))
+        ui.segmented(card, listOf("PDF", L.t("Bild (PNG)")), fmt) { fmt = it; prefs.edit().putInt("cvFmt", it).apply() }
+        ui.label(card, L.t("Aufteilung (PDF)"))
+        ui.segmented(card, listOf(L.t("Eine große Seite"), L.t("A4-Blätter")), split) { split = it; prefs.edit().putInt("cvSplit", it).apply() }
         shareOrSave(card) { share ->
             val r = if (area == 1) v.visiblePageRect(0) else s.doc.peek(ref.id)?.contentBounds()?.apply { inset(-CanvasExport.PAD, -CanvasExport.PAD) }
-            if (r == null || r.isEmpty) { toast("Noch nichts auf der Leinwand"); return@shareOrSave }
+            if (r == null || r.isEmpty) { toast(L.t("Noch nichts auf der Leinwand")); return@shareOrSave }
             val png = fmt == 1
             // zu groß für eine Seite: dann auf A4 verteilen (PDF-Programme zeigen größere Seiten nicht an)
             val tiled = !png && (split == 1 || r.width() > CanvasExport.MAX_PAGE || r.height() > CanvasExport.MAX_PAGE)
-            if (png && (r.width() > CanvasExport.MAX_PAGE || r.height() > CanvasExport.MAX_PAGE)) { toast("Zu groß für ein Bild – nimm PDF mit A4-Blättern", long = true); return@shareOrSave }
+            if (png && (r.width() > CanvasExport.MAX_PAGE || r.height() > CanvasExport.MAX_PAGE)) { toast(L.t("Zu groß für ein Bild – nimm PDF mit A4-Blättern"), long = true); return@shareOrSave }
             close()
             val base = s.name.removeSuffix(".pdf")
-            buildThenSave(s, if (png) "$base.png" else "$base.pdf", if (png) "image/png" else "application/pdf", "Leinwand exportiert", share) { snap, outFile ->
+            buildThenSave(s, if (png) "$base.png" else "$base.pdf", if (png) "image/png" else "application/pdf", L.t("Leinwand exportiert"), share) { snap, outFile ->
                 // A4 hoch oder quer – je nachdem, was zum Ausschnitt passt
                 val parts = if (tiled) {
                     val a4 = PdfMaker.sizeOf("A4", r.width() > r.height())
@@ -114,7 +114,7 @@ internal fun EditorActivity.canvasExportDialog() {
                         try { img.file.inputStream().use { i -> outFile.outputStream().use { i.copyTo(it) } } } finally { img.file.delete() }
                     }
                 } finally { tmp.delete(); cut.delete() }
-                if (tiled && parts.size > 1) "Leinwand exportiert (${parts.size} A4-Blätter)" else null
+                if (tiled && parts.size > 1) L.t("Leinwand exportiert ({0} A4-Blätter)", parts.size) else null
             }
         }
     }

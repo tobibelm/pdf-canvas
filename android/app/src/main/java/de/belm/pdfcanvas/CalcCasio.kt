@@ -30,7 +30,8 @@ object CasioFmt {
 
     val label get() = when (mode) { 1 -> "Norm2"; 2 -> "Fix$n"; 3 -> "Sci$n"; else -> "Norm1" }
 
-    private fun g(s: String) = group(s.replace('.', ','))
+    // Dezimalzeichen der Sprache (deutsch Komma, englisch Punkt); Tausender bleiben schmale Leerzeichen
+    private fun g(s: String) = group(if (L.dec == ',') s.replace('.', ',') else s)
 
     /** Tausender mit schmalem Leerzeichen trennen (1 120 000), wie bei CalcES; Nachkommastellen bleiben. */
     fun group(s: String): String {
@@ -39,7 +40,7 @@ object CasioFmt {
         if (int.length < 4) return s
         return sign + int.reversed().chunked(3).joinToString(" ").reversed() + rest
     }
-    private fun trim(s: String) = if (!s.contains(',')) s else s.trimEnd('0').trimEnd(',')
+    private fun trim(s: String) = if (!s.contains(L.dec)) s else s.trimEnd('0').trimEnd(L.dec)
 
     /** Mantisse mit [sig] signifikanten Stellen × 10ᵉ. */
     fun sci(x: Double, sig: Int, trimZeros: Boolean): String {
@@ -54,7 +55,7 @@ object CasioFmt {
 
     /** Zahl als Klartext mit 12 Stellen und Komma fürs Eingabefeld; null bei ∞/NaN (BigDecimal würde abstürzen). */
     fun plain12(x: Double): String? =
-        if (!x.isFinite()) null else java.math.BigDecimal(x).round(java.math.MathContext(12)).stripTrailingZeros().toPlainString().replace('.', ',')
+        if (!x.isFinite()) null else java.math.BigDecimal(x).round(java.math.MathContext(12)).stripTrailingZeros().toPlainString().replace('.', L.dec)
 
     /** Zehn signifikante Stellen, ohne überflüssige Nullen. */
     private fun plain(x: Double): String {
@@ -175,6 +176,8 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
     private var engShift: Int? = null
     private var histPos = -1
     private var error = ""
+    /** [error] ist ein Hinweis (gedämpft), keine Fehlermeldung (rot) – Flag statt Textvergleich, der Text ist übersetzt. */
+    private var errorInfo = false
 
     private lateinit var root: LinearLayout
     private var flexible = false
@@ -215,7 +218,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
 
     private fun render() {
         root.removeAllViews()
-        if (!flexible) ui.header(root, "Rechner", onClose = close)
+        if (!flexible) ui.header(root, L.t("Rechner"), onClose = close)
         val th = tabHost
         if (th != null) { th.removeAllViews(); th.addView(tabs()) }
         else root.addView(tabs(), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8f) })
@@ -233,7 +236,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
     private fun tabs(): View {
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         for ((i, l) in listOf("Rechnen", "Konstanten", "Umrechnen", "Verlauf").withIndex()) row.addView(TextView(ctx).apply {
-            text = l; textSize = 13f; gravity = Gravity.CENTER; maxLines = 1
+            text = L.t(l); textSize = 13f; gravity = Gravity.CENTER; maxLines = 1
             val on = i == tab
             setTextColor(if (on) Ui.TEXT else Ui.TEXT2)
             if (on) paint.isFakeBoldText = true
@@ -262,7 +265,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 8 * d; setStroke(px(1f), Ui.LINE) }
         }
         for ((i, l) in listOf("Tasten", "Tastatur").withIndex()) box.addView(TextView(ctx).apply {
-            text = l; textSize = 12f; gravity = Gravity.CENTER
+            text = L.t(l); textSize = 12f; gravity = Gravity.CENTER
             val on = (i == 1) == kb
             setTextColor(if (on) Ui.TEXT else Ui.TEXT2)
             if (on) background = GradientDrawable().apply { setColor(Ui.RAISED); cornerRadius = 7 * d; setStroke(px(1f), Ui.LINE_STRONG) }
@@ -321,7 +324,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         // Aktionen
         val acts = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         fun act(label: String, primary: Boolean, f: () -> Unit) = acts.addView(TextView(ctx).apply {
-            text = label; textSize = 13f; gravity = Gravity.CENTER
+            text = L.t(label); textSize = 13f; gravity = Gravity.CENTER
             setTextColor(if (primary) Ui.PRIMARY_TEXT else Ui.TEXT)
             background = GradientDrawable().apply { setColor(if (primary) Ui.TEXT else Ui.TILE); cornerRadius = 10 * d; if (!primary) setStroke(px(1f), Ui.LINE) }
             foreground = ctx.getDrawable(R.drawable.bar_button)
@@ -349,7 +352,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             background = GradientDrawable().apply { setColor(Ui.RAISED); cornerRadius = 22 * d; setStroke(px(1f), Ui.LINE) }
             fun arrow(t: String, x: String, hint: String) = addView(KeyFace(ctx, 0.54f, ::keyScale).apply {
-                text = t; textSize = 14f; setTextColor(Ui.TEXT); gravity = Gravity.CENTER; contentDescription = hint
+                text = t; textSize = 14f; setTextColor(Ui.TEXT); gravity = Gravity.CENTER; contentDescription = L.t(hint)
                 foreground = ctx.getDrawable(R.drawable.bar_button)
                 setOnClickListener { press(x) }
             }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -486,7 +489,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         if (storePending) {
             // STO → Variable: letztes Ergebnis speichern
             storePending = false
-            last?.let { calc.vars[x] = it; error = "→ $x gespeichert"; saveState() }
+            last?.let { calc.vars[x] = it; error = L.t("→ {0} gespeichert", x); errorInfo = true; saveState() }
             refresh(); return
         }
         when (x) {
@@ -521,7 +524,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             "#MODE", "#DRG" -> { calc.angleDeg = !calc.angleDeg; if (last != null && done) evaluate(again = true); buildPad() }
             "#SETUP" -> setup()
             "#RCL" -> recall()
-            "#STO" -> { storePending = last != null; error = if (last == null) "Erst etwas ausrechnen" else "STO → Variable (ALPHA A, B, C, D, X, Y)" }
+            "#STO" -> { storePending = last != null; errorInfo = last != null; error = if (last == null) L.t("Erst etwas ausrechnen") else L.t("STO → Variable (ALPHA A, B, C, D, X, Y)") }
             "#CONST" -> { setTab(1); return }
             "#CONV" -> { setTab(2); return }
             "#RND" -> last?.let { v ->
@@ -553,9 +556,9 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             if (!again) addHistory(expr to (if (name != null) "$name = " else "") + resultText(v))
             saveState()
         } catch (e: Exception) {
-            error = e.message ?: "Syntax ERROR"
+            error = e.message ?: "Syntax ERROR"; errorInfo = false
         } catch (e: StackOverflowError) {
-            error = "Ausdruck zu verschachtelt"
+            error = L.t("Ausdruck zu verschachtelt"); errorInfo = false
         }
     }
 
@@ -594,7 +597,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             resLine.text = ""
             subLine.text = ""
         }
-        if (error.isNotEmpty()) { subLine.setTextColor(if (error.startsWith("→") || error.startsWith("STO")) Ui.TEXT2 else Ui.NEGATIVE); subLine.text = error }
+        if (error.isNotEmpty()) { subLine.setTextColor(if (errorInfo) Ui.TEXT2 else Ui.NEGATIVE); subLine.text = error }
         else subLine.setTextColor(Ui.TEXT2)
         // leere Zeile behält ihren Platz: sonst springen die Tasten, sobald eine Meldung kommt
         subLine.visibility = if (subLine.text.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
@@ -625,41 +628,41 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
     }
 
     private fun setup() {
-        ui.dialog("SETUP", sub = "Anzeige wie am Casio") { c, close ->
-            ui.label(c, "Zahlen")
+        ui.dialog("SETUP", sub = L.t("Anzeige wie am Casio")) { c, close ->
+            ui.label(c, L.t("Zahlen"))
             val modes = listOf("Norm 1", "Norm 2", "Fix", "Sci")
             val nBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
             fun nRow() {
                 nBox.removeAllViews()
-                if (CasioFmt.mode < 2) { ui.hint(nBox, if (CasioFmt.mode == 0) "Norm 1: ab 0,01 abwärts und ab 10¹⁰ mit × 10ⁿ" else "Norm 2: erst unter 10⁻⁹ mit × 10ⁿ"); return }
+                if (CasioFmt.mode < 2) { ui.hint(nBox, L.t(if (CasioFmt.mode == 0) "Norm 1: ab 0,01 abwärts und ab 10¹⁰ mit × 10ⁿ" else "Norm 2: erst unter 10⁻⁹ mit × 10ⁿ")); return }
                 val fix = CasioFmt.mode == 2
-                ui.label(nBox, if (fix) "Nachkommastellen" else "Signifikante Stellen")
+                ui.label(nBox, L.t(if (fix) "Nachkommastellen" else "Signifikante Stellen"))
                 val opts = if (fix) (0..9).toList() else (1..10).toList()
                 CasioFmt.n = CasioFmt.n.coerceIn(opts.first(), opts.last())
                 ui.choice(nBox, opts.map { it.toString() }, opts.indexOf(CasioFmt.n), perRow = 5) { i -> CasioFmt.n = opts[i]; refresh() }
             }
             ui.segmented(c, modes, CasioFmt.mode) { i -> CasioFmt.mode = i; nRow(); refresh() }
             c.addView(nBox); nRow()
-            ui.label(c, "Winkel")
-            ui.segmented(c, listOf("Grad (DEG)", "Bogenmaß (RAD)"), if (calc.angleDeg) 0 else 1) { i ->
+            ui.label(c, L.t("Winkel"))
+            ui.segmented(c, listOf("Grad (DEG)", "Bogenmaß (RAD)").map { L.t(it) }, if (calc.angleDeg) 0 else 1) { i ->
                 calc.angleDeg = i == 0; if (done && last != null) evaluate(again = true); refresh()
             }
-            ui.hint(c, "Rnd (SHIFT 0) rundet das Ergebnis auf genau die angezeigten Stellen. S⇔D: Bruch ↔ Dezimal. ENG: Exponent in Dreierschritten.")
-            ui.button(c, "Fertig", primary = true) { close() }
+            ui.hint(c, L.t("Rnd (SHIFT 0) rundet das Ergebnis auf genau die angezeigten Stellen. S⇔D: Bruch ↔ Dezimal. ENG: Exponent in Dreierschritten."))
+            ui.button(c, L.t("Fertig"), primary = true) { close() }
         }
     }
 
     private fun recall() {
-        if (calc.vars.isEmpty()) { error = "Noch keine Variablen – SHIFT RCL = STO"; refresh(); return }
-        ui.dialog("Variablen", sub = "Antippen setzt ein") { c, close ->
+        if (calc.vars.isEmpty()) { error = L.t("Noch keine Variablen – SHIFT RCL = STO"); errorInfo = false; refresh(); return }
+        ui.dialog(L.t("Variablen"), sub = L.t("Antippen setzt ein")) { c, close ->
             for ((k, v) in calc.vars) ui.listRow(c, R.drawable.ic_text, k, EtCalc.show(v).lineSequence().first()) { close(); insert(k); refresh() }
         }
     }
 
     /** Verlauf (wie „History“ bei CalcES): alle Rechnungen mit Ergebnis, antippen holt die Rechnung zurück. */
     private fun historyPage() {
-        if (history.isEmpty()) { ui.hint(root, "Noch keine Rechnungen. Jede Rechnung mit „=“ landet hier."); return }
-        ui.hint(root, "Antippen holt die Rechnung zurück (zum Weiterrechnen oder Ändern).")
+        if (history.isEmpty()) { ui.hint(root, L.t("Noch keine Rechnungen. Jede Rechnung mit „=“ landet hier.")); return }
+        ui.hint(root, L.t("Antippen holt die Rechnung zurück (zum Weiterrechnen oder Ändern)."))
         for ((e, r) in history.asReversed()) root.addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(8f), px(8f), px(8f), px(8f)); background = ctx.getDrawable(R.drawable.bar_button)
@@ -670,26 +673,26 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             }, LinearLayout.LayoutParams(-1, -2))
             setOnClickListener { preset(e); render() }
         }, LinearLayout.LayoutParams(-1, -2))
-        ui.button(root, "Verlauf löschen") { calcHistory.clear(); saveHistory(); render() }
+        ui.button(root, L.t("Verlauf löschen")) { calcHistory.clear(); saveHistory(); render() }
     }
 
     /** Konstanten: nach Gruppen, Kürzel tippbar; antippen setzt das Kürzel in die Rechnung. */
     private fun konstPage() {
         val search = EditText(ctx).apply {
-            hint = "Konstante suchen – Name oder Kürzel, z. B. Licht, Planck, eps0"
+            hint = L.t("Konstante suchen – Name oder Kürzel, z. B. Licht, Planck, eps0")
             textSize = 16f; ui.styleInput(this); isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setText(konstQuery)
         }
         root.addView(search, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(4f) })
-        ui.hint(root, "Antippen setzt das Kürzel in die Rechnung. Im Tastatur-Modus lassen sie sich auch direkt tippen (z. B. eps0, ε0, q, c).")
+        ui.hint(root, L.t("Antippen setzt das Kürzel in die Rechnung. Im Tastatur-Modus lassen sie sich auch direkt tippen (z. B. eps0, ε0, q, c)."))
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         root.addView(list)
         fun fill() {
             list.removeAllViews()
             val q = search.text.toString().trim()
             val shown = if (q.isEmpty()) CONSTANTS else QuickSearch.constants(q)
-            if (shown.isEmpty()) list.addView(TextView(ctx).apply { text = "Keine Konstante gefunden"; textSize = 14f; setTextColor(Ui.TEXT2); setPadding(px(6f), px(12f), 0, 0) })
+            if (shown.isEmpty()) list.addView(TextView(ctx).apply { text = L.t("Keine Konstante gefunden"); textSize = 14f; setTextColor(Ui.TEXT2); setPadding(px(6f), px(12f), 0, 0) })
             konstRows(list, shown, grouped = q.isEmpty())
         }
         search.addTextChangedListener(object : android.text.TextWatcher {
@@ -704,14 +707,14 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         var group = ""
         for (k in items) {
             if (grouped && k.group != group) { group = k.group; root.addView(TextView(ctx).apply {
-                text = group; textSize = 12f; setTextColor(Ui.MUTED); setPadding(px(6f), px(12f), 0, px(2f)) }) }
+                text = L.t(group); textSize = 12f; setTextColor(Ui.MUTED); setPadding(px(6f), px(12f), 0, px(2f)) }) }
             root.addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(px(6f), px(7f), px(6f), px(7f)); background = ctx.getDrawable(R.drawable.bar_button)
                 addView(TextView(ctx).apply { text = k.name; textSize = 15f; setTextColor(Ui.ACCENT); typeface = Fonts.mono; minWidth = px(72f) })
                 addView(LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL; setPadding(px(8f), 0, 0, 0)
-                    addView(TextView(ctx).apply { text = k.label; textSize = 14f; setTextColor(Ui.TEXT) })
+                    addView(TextView(ctx).apply { text = L.t(k.label); textSize = 14f; setTextColor(Ui.TEXT) })
                     addView(TextView(ctx).apply { text = "${EtCalc.fmt(k.value)} ${k.unit}"; textSize = 13f; setTextColor(Ui.TEXT2) })
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 setOnClickListener { takeOver(k.name) }
@@ -728,50 +731,11 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         if (convKb) convKeyboard() else convKeys()
     }
 
-    /** Auswahlfeld „Text ▾“: antippen zeigt die Liste. */
-    private fun dropdown(label: String, items: List<String>, size: Float = 15f, pick: (Int) -> Unit) = TextView(ctx).apply {
-        text = "$label  ▾"; textSize = size; setTextColor(Ui.TEXT); gravity = Gravity.CENTER_VERTICAL; maxLines = 1
-        background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 10 * d; setStroke(px(1f), Ui.LINE_STRONG) }
-        foreground = ctx.getDrawable(R.drawable.bar_button)
-        setPadding(px(12f), px(7f), px(12f), px(7f))
-        setOnClickListener { v ->
-            // eigene Liste im App-Stil (das Android-Menü ist dunkel und holt die Statusleiste herein); lange Listen scrollen
-            lateinit var pw: android.widget.PopupWindow
-            val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(px(6f), px(6f), px(6f), px(6f)) }
-            items.forEachIndexed { i, s ->
-                val chosen = s == label
-                list.addView(TextView(ctx).apply {
-                    text = s; textSize = 16f; gravity = Gravity.CENTER_VERTICAL
-                    setTextColor(if (chosen) Ui.ACCENT else Ui.TEXT)
-                    setPadding(px(14f), 0, px(24f), 0)
-                    background = if (chosen) android.graphics.drawable.LayerDrawable(arrayOf(
-                        GradientDrawable().apply { setColor((Ui.ACCENT and 0xFFFFFF) or 0x2E000000); cornerRadius = 8 * d },
-                        ctx.getDrawable(R.drawable.bar_button))) else ctx.getDrawable(R.drawable.bar_button)
-                    setOnClickListener { pw.dismiss(); pick(i) }
-                }, LinearLayout.LayoutParams(-1, px(40f)))
-            }
-            val scroll = ScrollView(ctx).apply {
-                addView(list)
-                background = GradientDrawable().apply { setColor(Ui.PANEL); cornerRadius = 12 * d; setStroke(px(1f), Ui.LINE_STRONG) }
-            }
-            list.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-            val maxH = (v.rootView.height * 0.6f).toInt()
-            pw = android.widget.PopupWindow(scroll, maxOf(v.width, list.measuredWidth), minOf(list.measuredHeight, maxH), false).apply {
-                elevation = 10 * d; isOutsideTouchable = true
-                setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-            }
-            (ctx as? EditorActivity)?.keepImmersive(scroll)
-            pw.showAsDropDown(v)
-            // gewählten Eintrag gleich sichtbar
-            items.indexOf(label).takeIf { it > 3 }?.let { i -> scroll.post { scroll.scrollTo(0, px(40f) * (i - 2)) } }
-        }
-    }
-
     private fun actRow(): Pair<LinearLayout, (String, Boolean, () -> Unit) -> Unit> {
         val acts = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         return acts to { label, primary, f ->
             acts.addView(TextView(ctx).apply {
-                text = label; textSize = 13f; gravity = Gravity.CENTER
+                text = L.t(label); textSize = 13f; gravity = Gravity.CENTER
                 setTextColor(if (primary) Ui.PRIMARY_TEXT else Ui.TEXT)
                 background = GradientDrawable().apply { setColor(if (primary) Ui.TEXT else Ui.TILE); cornerRadius = 10 * d; if (!primary) setStroke(px(1f), Ui.LINE) }
                 foreground = ctx.getDrawable(R.drawable.bar_button)
@@ -784,7 +748,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
     /** Umrechnen mit Tasten: Größe ▾, darunter „von“ (Wert + Einheit ▾), ⇅, „nach“ (Ergebnis + Einheit ▾). */
     private fun convKeys() {
         val curIdx = CONVERSIONS.size   // letzte Größe: Währung (EZB-Kurse)
-        val labels = CONVERSIONS.map { it.label } + "Währung"
+        val labels = CONVERSIONS.map { L.t(it.label) } + L.t("Währung")
         var cat = lastConv.coerceIn(0, curIdx)
         var from = convFrom; var to = convTo
         var valueText = last?.takeIf { it.isReal }?.re?.let { EtCalc.fmt(it).replace(" × 10", "e").let { s -> if (s.contains('e')) "" else s } }?.ifBlank { null } ?: "1"
@@ -810,12 +774,12 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             fun pickCat(i: Int) { cat = i; lastConv = i; from = 0; to = 1; convFrom = 0; convTo = 1; show() }
             // Größe
             val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            head.addView(TextView(ctx).apply { text = "Größe"; textSize = 13f; setTextColor(Ui.TEXT2); setPadding(px(2f), 0, px(10f), 0) })
-            head.addView(dropdown(labels[cat], labels) { pickCat(it) }, LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(TextView(ctx).apply { text = L.t("Größe"); textSize = 13f; setTextColor(Ui.TEXT2); setPadding(px(2f), 0, px(10f), 0) })
+            head.addView(ui.dropdown(labels[cat], labels) { pickCat(it) }, LinearLayout.LayoutParams(0, -2, 1f))
             box.addView(head, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8f) })
             if (cat == curIdx && rates == null) {
-                ui.hint(box, "Wechselkurse werden geladen …")
-                Fx.load(ctx) { ok -> if (root.isAttachedToWindow && tab == 2 && !convKb) { if (ok) show() else { box.removeAllViews(); ui.hint(box, "Wechselkurse nicht ladbar (kein Internet?)") } } }
+                ui.hint(box, L.t("Wechselkurse werden geladen …"))
+                Fx.load(ctx) { ok -> if (root.isAttachedToWindow && tab == 2 && !convKb) { if (ok) show() else { box.removeAllViews(); ui.hint(box, L.t("Wechselkurse nicht ladbar (kein Internet?)")) } } }
                 return@show
             }
             fun parse(t: String) = t.replace(',', '.').replace("−", "-").replace(" ", "").replace(" ", "").toDoubleOrNull()
@@ -833,23 +797,23 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 ui.bindIme(this)
             }
             fromCard.addView(value, LinearLayout.LayoutParams(0, -2, 1f))
-            fromCard.addView(dropdown(names[from], names) { from = it; convFrom = it; valueText = value.text.toString(); show() })
+            fromCard.addView(ui.dropdown(names[from], names) { from = it; convFrom = it; valueText = value.text.toString(); show() })
             box.addView(fromCard, LinearLayout.LayoutParams(-1, -2))
             // ⇅ tauschen
             box.addView(TextView(ctx).apply {
                 text = "⇅"; textSize = 18f; gravity = Gravity.CENTER; setTextColor(Ui.TEXT)
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.TILE); setStroke(px(1f), Ui.LINE) }
                 foreground = ctx.getDrawable(R.drawable.bar_button)
-                contentDescription = "Einheiten tauschen"
+                contentDescription = L.t("Einheiten tauschen")
                 setOnClickListener { val t = from; from = to; to = t; convFrom = from; convTo = to; valueText = value.text.toString(); show() }
             }, LinearLayout.LayoutParams(px(36f), px(36f)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(4f); bottomMargin = px(4f) })
             // „nach“: Ergebnis, Einheit wählen
             val toCard = card()
             val out = TextView(ctx).apply { textSize = 24f; setTextColor(Ui.TEXT); setPadding(0, px(4f), 0, px(4f)); setTextIsSelectable(true); maxLines = 1 }
             toCard.addView(out, LinearLayout.LayoutParams(0, -2, 1f))
-            toCard.addView(dropdown(names[to], names) { to = it; convTo = it; valueText = value.text.toString(); show() })
+            toCard.addView(ui.dropdown(names[to], names) { to = it; convTo = it; valueText = value.text.toString(); show() })
             box.addView(toCard, LinearLayout.LayoutParams(-1, -2))
-            if (cat == curIdx) ui.hint(box, "EZB-Kurs vom ${Fx.date(ctx) ?: "?"}")
+            if (cat == curIdx) ui.hint(box, L.t("EZB-Kurs vom {0}", Fx.date(ctx) ?: "?"))
             // alle Einheiten nur auf Wunsch
             val allToggle = TextView(ctx).apply {
                 textSize = 13f; setTextColor(Ui.TEXT2); setPadding(px(4f), px(10f), px(4f), px(4f))
@@ -863,7 +827,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 val v = parse(valueText)
                 res = v?.let { convert(it, from, to) }
                 out.text = res?.let { CasioFmt.show(it) } ?: "—"
-                allToggle.text = if (convAllOpen) "▾ Alle Einheiten" else "▸ Alle Einheiten anzeigen"
+                allToggle.text = L.t(if (convAllOpen) "▾ Alle Einheiten" else "▸ Alle Einheiten anzeigen")
                 all.removeAllViews()
                 if (!convAllOpen || v == null) return
                 for ((i, u) in names.withIndex()) if (i != from) {
@@ -903,7 +867,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
     /** Umrechnen mit Tastatur: frei tippen, Ergebnis beim Tippen, Vorschläge für Einheiten, letzte Umrechnungen. */
     private fun convKeyboard() {
         val input = EditText(ctx).apply {
-            hint = "z. B.  12 $ in €   ·   5 km in mi   ·   100 °F in °C"
+            hint = L.t("z. B.  12 $ in €   ·   5 km in mi   ·   100 °F in °C")
             setTextColor(Ui.TEXT); setHintTextColor(Ui.TEXT2); textSize = 20f; typeface = Fonts.sans
             ui.styleInput(this)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -937,19 +901,19 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                     val r = a.text.substringAfter(" = ")
                     result.text = "= $r"
                     if (QuickConvert.currency(r.substringAfterLast(' ')) != null) {
-                        sub.text = "EZB-Kurs vom ${Fx.date(ctx) ?: "?"}"
+                        sub.text = L.t("EZB-Kurs vom {0}", Fx.date(ctx) ?: "?")
                         if (Fx.stale(ctx) && !loading) { loading = true; Fx.load(ctx) { loading = false } }
                     }
                 }
                 QuickConvert.Answer.NeedRates -> {
-                    sub.text = "Wechselkurse werden geladen …"
+                    sub.text = L.t("Wechselkurse werden geladen …")
                     if (!loading) { loading = true; Fx.load(ctx) { ok -> loading = false
                         if (!input.isAttachedToWindow) return@load
-                        if (ok) refresh() else sub.text = "Wechselkurse nicht ladbar (kein Internet?)"
+                        if (ok) refresh() else sub.text = L.t("Wechselkurse nicht ladbar (kein Internet?)")
                     } }
                 }
                 is QuickConvert.Answer.Fail -> sub.text = a.msg
-                null -> sub.text = "Form: Zahl Einheit in Einheit"
+                null -> sub.text = L.t("Form: Zahl Einheit in Einheit")
             }
         }
         fun wordAtCursor(): Pair<Int, String> {
@@ -1013,24 +977,24 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         val v = last ?: return
         val rows = ArrayList<Pair<String, String>>()
         if (v.isReal) {
-            rows.add("Anzeige (${CasioFmt.label})" to CasioFmt.show(v.re))
-            rows.add("Technisch (Präfix)" to EtCalc.eng(v.re))
-            EtCalc.fraction(v.re)?.let { rows.add("Bruch" to it) }
-            rows.add("Wissenschaftlich" to EtCalc.sci(v.re))
-            if (abs(v.re) < 1e6) rows.add("Grad-Minuten-Sekunden" to EtCalc.dms(v.re))
+            rows.add(L.t("Anzeige ({0})", CasioFmt.label) to CasioFmt.show(v.re))
+            rows.add(L.t("Technisch (Präfix)") to EtCalc.eng(v.re))
+            EtCalc.fraction(v.re)?.let { rows.add(L.t("Bruch") to it) }
+            rows.add(L.t("Wissenschaftlich") to EtCalc.sci(v.re))
+            if (abs(v.re) < 1e6) rows.add(L.t("Grad-Minuten-Sekunden") to EtCalc.dms(v.re))
         } else {
-            rows.add("Kartesisch" to "${EtCalc.fmt(v.re)} ${if (v.im < 0) "−" else "+"} j·${EtCalc.fmt(abs(v.im))}")
+            rows.add(L.t("Kartesisch") to "${EtCalc.fmt(v.re)} ${if (v.im < 0) "−" else "+"} j·${EtCalc.fmt(abs(v.im))}")
             rows.add("Polar" to "${EtCalc.eng(v.abs)} ∠ ${EtCalc.fmt(v.arg * 180 / PI)}°")
-            rows.add("Polar (Bogenmaß)" to "${EtCalc.eng(v.abs)} ∠ ${EtCalc.fmt(v.arg)} rad")
+            rows.add(L.t("Polar (Bogenmaß)") to "${EtCalc.eng(v.abs)} ∠ ${EtCalc.fmt(v.arg)} rad")
         }
-        ui.dialog("Ergebnis-Format", sub = "Antippen kopiert") { c, close ->
+        ui.dialog(L.t("Ergebnis-Format"), sub = L.t("Antippen kopiert")) { c, close ->
             for ((k, t) in rows) ui.listRow(c, R.drawable.ic_copy, t, k) { clip(t); close() }
         }
     }
 
     private fun clip(t: String) {
         (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Ergebnis", t))
-        android.widget.Toast.makeText(ctx, "Kopiert: $t", android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(ctx, L.t("Kopiert: {0}", t), android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun copy() { val v = last ?: return; clip(if (v.isReal) resultText(v) else EtCalc.show(v).lineSequence().first()) }
@@ -1052,7 +1016,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
 
     private fun keyboardMode() {
         val input = EditText(ctx).apply {
-            hint = "z. B.  R1 = 4,7k   ·   1/(2π·50·10µ)"
+            hint = L.t("z. B.  R1 = 4,7k   ·   1/(2π·50·10µ)")
             setTextColor(Ui.TEXT); setHintTextColor(Ui.TEXT2); textSize = 20f; typeface = Fonts.sans
             ui.styleInput(this)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -1093,7 +1057,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             when (val q = QuickConvert.answer(e, Fx.rates(ctx))) {
                 is QuickConvert.Answer.Done -> {
                     val cur = QuickConvert.currency(e.substringAfterLast(' ')) != null && Fx.date(ctx) != null
-                    val shown = q.text.substringAfter(" = ") + if (cur) "  (EZB-Kurs vom ${Fx.date(ctx)})" else ""
+                    val shown = q.text.substringAfter(" = ") + if (cur) L.t("  (EZB-Kurs vom {0})", Fx.date(ctx)) else ""
                     addHistory(e to q.text.substringAfter(" = ")); saveState()
                     result.setTextColor(Ui.TEXT); result.text = shown; err.text = ""; renderHistory()
                     // Kurse älter als ein halber Tag: still im Hintergrund auffrischen
@@ -1102,8 +1066,8 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                     return true
                 }
                 is QuickConvert.Answer.NeedRates -> {
-                    err.text = "Wechselkurse werden geladen …"
-                    Fx.load(ctx) { ok -> if (ok) { err.text = ""; runRef() } else err.text = "Wechselkurse nicht ladbar (kein Internet?)" }
+                    err.text = L.t("Wechselkurse werden geladen …")
+                    Fx.load(ctx) { ok -> if (ok) { err.text = ""; runRef() } else err.text = L.t("Wechselkurse nicht ladbar (kein Internet?)") }
                     return false
                 }
                 is QuickConvert.Answer.Fail -> { err.text = q.msg; return false }
@@ -1118,7 +1082,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 result.text = (if (name != null) "$name = " else "") + shown
                 err.text = ""; renderHistory()
                 return true
-            } catch (x: Exception) { err.text = x.message ?: "Fehler" } catch (x: StackOverflowError) { err.text = "Ausdruck zu verschachtelt" }
+            } catch (x: Exception) { err.text = x.message ?: L.t("Fehler") } catch (x: StackOverflowError) { err.text = L.t("Ausdruck zu verschachtelt") }
             return false
         }
         runRef = ::run
@@ -1135,13 +1099,13 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             val low = w.lowercase()
             data class S(val ins: String, val label: String, val fn: Boolean)
             val out = ArrayList<S>()
-            for (k in calc.vars.keys) if (k.lowercase().startsWith(low) && k != w) out.add(S(k, "$k (eigene)", false))
+            for (k in calc.vars.keys) if (k.lowercase().startsWith(low) && k != w) out.add(S(k, L.t("{0} (eigene)", k), false))
             for (c in CONSTANTS) {
                 val aliases = EtCalc.ALIASES.filterValues { it == c.name }.keys
-                if (c.name.lowercase().startsWith(low) || aliases.any { it.lowercase().startsWith(low) } || (low.length >= 3 && c.label.lowercase().contains(low)))
-                    out.add(S(c.name, "${c.name} · ${c.label}", false))
+                if (c.name.lowercase().startsWith(low) || aliases.any { it.lowercase().startsWith(low) } || (low.length >= 3 && (c.label.lowercase().contains(low) || L.t(c.label).lowercase().contains(low))))
+                    out.add(S(c.name, "${c.name} · ${L.t(c.label)}", false))
             }
-            for ((f, dsc) in EtCalc.FUNCTIONS) if (f.startsWith(low) || (low.length >= 3 && dsc.lowercase().contains(low))) out.add(S("$f()", "$f( ) · $dsc", true))
+            for ((f, dsc) in EtCalc.FUNCTIONS) if (f.startsWith(low) || (low.length >= 3 && (dsc.lowercase().contains(low) || L.t(dsc).lowercase().contains(low)))) out.add(S("$f()", "$f( ) · ${L.t(dsc)}", true))
             for (x in out.distinctBy { it.ins }.take(8)) sugg.addView(TextView(ctx).apply {
                 text = x.label; textSize = 13f; setTextColor(Ui.TEXT); maxLines = 1
                 setPadding(px(10f), px(6f), px(10f), px(6f))
@@ -1175,7 +1139,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         // Konstanten, Umrechnen, Rechnen
         val acts = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         fun act(label: String, primary: Boolean, f: () -> Unit) = acts.addView(TextView(ctx).apply {
-            text = label; textSize = 13f; gravity = Gravity.CENTER
+            text = L.t(label); textSize = 13f; gravity = Gravity.CENTER
             setTextColor(if (primary) Ui.PRIMARY_TEXT else Ui.TEXT)
             background = GradientDrawable().apply { setColor(if (primary) Ui.TEXT else Ui.TILE); cornerRadius = 10 * d; if (!primary) setStroke(px(1f), Ui.LINE) }
             foreground = ctx.getDrawable(R.drawable.bar_button)

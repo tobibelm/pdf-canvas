@@ -109,17 +109,17 @@ object Folders {
     fun name(ctx: Context, tree: Uri, docId: String = rootId(tree)): String = runCatching {
         ctx.contentResolver.query(DocumentsContract.buildDocumentUriUsingTree(tree, docId), arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
             ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-    }.getOrNull() ?: docId.substringAfterLast(':').substringAfterLast('/').ifEmpty { "Ordner" }
+    }.getOrNull() ?: docId.substringAfterLast(':').substringAfterLast('/').ifEmpty { L.t("Ordner") }
 
     /** Woher der Ordner kommt: „Nextcloud-App“, „Gerät“ oder der Name der App. */
     fun source(ctx: Context, tree: Uri): String = when (tree.authority) {
-        "org.nextcloud.documents", "com.nextcloud.client.documents" -> "Nextcloud-App"
-        "com.android.externalstorage.documents" -> "Gerät"
+        "org.nextcloud.documents", "com.nextcloud.client.documents" -> L.t("Nextcloud-App")
+        "com.android.externalstorage.documents" -> L.t("Gerät")
         "com.android.providers.downloads.documents" -> "Downloads"
         else -> runCatching {
             val pm = ctx.packageManager
             pm.resolveContentProvider(tree.authority!!, 0)?.loadLabel(pm)?.toString()
-        }.getOrNull() ?: "Ordner"
+        }.getOrNull() ?: L.t("Ordner")
     }
 
     /** Unterordner und PDFs, Ordner zuerst. Kann bei Cloud-Apps etwas dauern → nicht auf dem Haupt-Thread. */
@@ -151,23 +151,23 @@ object Folders {
     /** Unterordner im verknüpften Ordner anlegen; bricht ab, wenn der Name dort schon existiert. */
     fun createFolder(ctx: Context, tree: Uri, parentDocId: String, name: String): Uri {
         val clean = name.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
-        if (clean.isEmpty()) throw IllegalArgumentException("Name darf nicht leer sein")
+        if (clean.isEmpty()) throw IllegalArgumentException(L.t("Name darf nicht leer sein"))
         if (children(ctx, tree, parentDocId).any { it.dir && it.name.equals(clean, ignoreCase = true) })
-            throw IllegalStateException("Den Ordner „$clean“ gibt es schon")
+            throw IllegalStateException(L.t("Den Ordner „{0}“ gibt es schon", clean))
         return DocumentsContract.createDocument(ctx.contentResolver, docUri(tree, parentDocId), Document.MIME_TYPE_DIR, clean)
-            ?: throw IllegalStateException("Datei-App hat das Anlegen abgelehnt")
+            ?: throw IllegalStateException(L.t("Datei-App hat das Anlegen abgelehnt"))
     }
 
     /** Datei in einen (Unter-)Ordner kopieren; bricht ab, wenn der Name dort schon existiert. */
     fun copyFileInto(ctx: Context, src: java.io.File, tree: Uri, parentDocId: String, name: String): Uri {
         if (children(ctx, tree, parentDocId).any { !it.dir && it.name.equals(name, ignoreCase = true) })
-            throw IllegalStateException("„$name“ gibt es dort schon")
+            throw IllegalStateException(L.t("„{0}“ gibt es dort schon", name))
         val dst = createPdfIn(ctx, tree, parentDocId, name)
-            ?: throw IllegalStateException("Datei-App hat das Anlegen abgelehnt")
+            ?: throw IllegalStateException(L.t("Datei-App hat das Anlegen abgelehnt"))
         try {
             ctx.contentResolver.openOutputStream(dst, "w")?.use { out ->
                 src.inputStream().use { inp -> inp.copyTo(out) }
-            } ?: throw IllegalStateException("Ziel lässt sich nicht schreiben")
+            } ?: throw IllegalStateException(L.t("Ziel lässt sich nicht schreiben"))
             return dst
         } catch (t: Throwable) {
             runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, dst) }
@@ -180,7 +180,7 @@ object Folders {
         val srcUri = docUri(tree, docId)
         if (srcParentDocId == dstParentDocId) return srcUri
         if (children(ctx, tree, dstParentDocId).any { !it.dir && it.name.equals(name, ignoreCase = true) })
-            throw IllegalStateException("„$name“ gibt es dort schon")
+            throw IllegalStateException(L.t("„{0}“ gibt es dort schon", name))
         val cr = ctx.contentResolver
         val moved = runCatching {
             DocumentsContract.moveDocument(cr, srcUri, docUri(tree, srcParentDocId), docUri(tree, dstParentDocId))
@@ -188,15 +188,15 @@ object Folders {
         if (moved != null) return moved
         // Fallback für Provider ohne moveDocument (z. B. manche Cloud-Provider): kopieren, dann altes löschen
         val dst = createPdfIn(ctx, tree, dstParentDocId, name)
-            ?: throw IllegalStateException("Datei-App hat das Verschieben abgelehnt")
+            ?: throw IllegalStateException(L.t("Datei-App hat das Verschieben abgelehnt"))
         try {
             cr.openInputStream(srcUri)?.use { inp ->
                 cr.openOutputStream(dst, "w")?.use { out -> inp.copyTo(out) }
-                    ?: throw IllegalStateException("Ziel lässt sich nicht schreiben")
-            } ?: throw IllegalStateException("Quelle lässt sich nicht lesen")
+                    ?: throw IllegalStateException(L.t("Ziel lässt sich nicht schreiben"))
+            } ?: throw IllegalStateException(L.t("Quelle lässt sich nicht lesen"))
             // erst wenn das Ziel nachweislich gleich groß ist, die Quelle löschen (sonst bleibt sie, das Ziel fliegt raus)
             val a = sizeOf(cr, srcUri); val b = sizeOf(cr, dst)
-            if (a >= 0 && b >= 0 && a != b) throw IllegalStateException("Kopie unvollständig – die Datei bleibt am alten Ort")
+            if (a >= 0 && b >= 0 && a != b) throw IllegalStateException(L.t("Kopie unvollständig – die Datei bleibt am alten Ort"))
         } catch (t: Throwable) {
             runCatching { DocumentsContract.deleteDocument(cr, dst) }
             throw t
@@ -208,18 +208,18 @@ object Folders {
     /** Datei zwischen zwei unterschiedlichen verknüpften Ordnern verschieben. */
     fun moveBetweenTrees(ctx: Context, srcUri: Uri, name: String, dstTree: Uri, dstParentDocId: String): Uri {
         if (children(ctx, dstTree, dstParentDocId).any { !it.dir && it.name.equals(name, ignoreCase = true) })
-            throw IllegalStateException("„$name“ gibt es dort schon")
+            throw IllegalStateException(L.t("„{0}“ gibt es dort schon", name))
         val cr = ctx.contentResolver
         val dst = createPdfIn(ctx, dstTree, dstParentDocId, name)
-            ?: throw IllegalStateException("Datei-App hat das Verschieben abgelehnt")
+            ?: throw IllegalStateException(L.t("Datei-App hat das Verschieben abgelehnt"))
         try {
             cr.openInputStream(srcUri)?.use { inp ->
                 cr.openOutputStream(dst, "w")?.use { out -> inp.copyTo(out) }
-                    ?: throw IllegalStateException("Ziel lässt sich nicht schreiben")
-            } ?: throw IllegalStateException("Quelle lässt sich nicht lesen")
+                    ?: throw IllegalStateException(L.t("Ziel lässt sich nicht schreiben"))
+            } ?: throw IllegalStateException(L.t("Quelle lässt sich nicht lesen"))
             // erst wenn das Ziel nachweislich gleich groß ist, die Quelle löschen (sonst bleibt sie, das Ziel fliegt raus)
             val a = sizeOf(cr, srcUri); val b = sizeOf(cr, dst)
-            if (a >= 0 && b >= 0 && a != b) throw IllegalStateException("Kopie unvollständig – die Datei bleibt am alten Ort")
+            if (a >= 0 && b >= 0 && a != b) throw IllegalStateException(L.t("Kopie unvollständig – die Datei bleibt am alten Ort"))
         } catch (t: Throwable) {
             runCatching { DocumentsContract.deleteDocument(cr, dst) }
             throw t
@@ -237,7 +237,7 @@ object Folders {
 
     /** Datei löschen. Blockiert. */
     fun delete(ctx: Context, doc: Uri) {
-        if (!DocumentsContract.deleteDocument(ctx.contentResolver, doc)) throw IllegalStateException("Datei-App hat das Löschen abgelehnt")
+        if (!DocumentsContract.deleteDocument(ctx.contentResolver, doc)) throw IllegalStateException(L.t("Datei-App hat das Löschen abgelehnt"))
     }
 
     /** Vorschaubild der Datei-App (z. B. Nextcloud-App), falls sie eins liefert. Blockiert. */

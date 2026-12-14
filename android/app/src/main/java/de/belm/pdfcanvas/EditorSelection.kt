@@ -70,16 +70,16 @@ internal fun EditorActivity.insertImage(pane: Pane, uri: Uri, temp: File? = null
             pane.setLoading(false)
             r.onSuccess { (name, w, h) ->
                 val place = place@{
-                    if (sha0 != null && pane.s?.sha != sha0) { pane.view.imageAt = null; toast("Bild nicht eingefügt – inzwischen ist ein anderes Dokument offen", long = true); return@place }
+                    if (sha0 != null && pane.s?.sha != sha0) { pane.view.imageAt = null; toast(L.t("Bild nicht eingefügt – inzwischen ist ein anderes Dokument offen"), long = true); return@place }
                     currentTool = Tool.LASSO; cfg.hiliting = false; cfg.smarting = false; snip = false
                     panes.forEach { it.view.buttonPrev = null; it.view.tool = Tool.LASSO }
                     updateToolUi()
                     val p = pane.view.addImage(name, w, h)
-                    toast("Bild auf Seite ${p + 1}. Ziehen verschiebt, Lupe skaliert", long = true)
+                    toast(L.t("Bild auf Seite {0}. Ziehen verschiebt, Lupe skaliert", p + 1), long = true)
                 }
                 // nach Neustart der App kann das Dokument noch laden
                 if (pane.s != null) place() else pane.onLoaded.add(place)
-            }.onFailure { pane.view.imageAt = null; toast("Bild lässt sich nicht laden: ${it.deutsch()}", long = true) }
+            }.onFailure { pane.view.imageAt = null; toast(L.t("Bild lässt sich nicht laden: {0}", it.deutsch()), long = true) }
         }
     }
 }
@@ -147,23 +147,23 @@ internal fun EditorActivity.buildSelectionBar() {
         selItems.addView(this)
     }
     // vorne: auf dem Handy ist die Leiste schmal, hinten Liegendes sieht man erst nach Wischen
-    b(R.drawable.ic_recognize, "Erkennen (Text, ausrechnen, plotten)") { recognizeSelection() }
-    b(R.drawable.ic_zoom_out, "Kleiner") { active.view.scaleSelection(1 / 1.15f) }
-    b(R.drawable.ic_zoom_in, "Größer") { active.view.scaleSelection(1.15f) }
-    recolorBtn = b(R.drawable.ic_palette, "Farbe ändern") { recolorDialog() }
-    cropBtn = b(R.drawable.ic_crop, "Zuschneiden") {
+    b(R.drawable.ic_recognize, L.t("Erkennen (Text, ausrechnen, plotten)")) { recognizeSelection() }
+    b(R.drawable.ic_zoom_out, L.t("Kleiner")) { active.view.scaleSelection(1 / 1.15f) }
+    b(R.drawable.ic_zoom_in, L.t("Größer")) { active.view.scaleSelection(1.15f) }
+    recolorBtn = b(R.drawable.ic_palette, L.t("Farbe ändern")) { recolorDialog() }
+    cropBtn = b(R.drawable.ic_crop, L.t("Zuschneiden")) {
         val v = active.view
         v.cropping = !v.cropping
         cropBtn.isSelected = v.cropping
-        if (v.cropping) toast("An den Kanten ziehen")
+        if (v.cropping) toast(L.t("An den Kanten ziehen"))
     }
-    b(R.drawable.ic_copy, "Kopieren") { copySel(false) }
-    b(R.drawable.ic_cut, "Ausschneiden") { copySel(true) }
-    b(R.drawable.ic_duplicate, "Duplizieren") { active.view.duplicateSelection() }
-    b(R.drawable.ic_elements, "Als Element speichern") { saveSelectionAsElement() }
-    b(R.drawable.ic_link, "Verlinken") { active.view.sel?.let { s -> linkDialog(active, s.page, s.bounds) } }
-    b(R.drawable.ic_delete, "Löschen") { active.view.deleteSelection() }
-    b(R.drawable.ic_check, "Fertig") { active.view.clearSelection() }
+    b(R.drawable.ic_copy, L.t("Kopieren")) { copySel(false) }
+    b(R.drawable.ic_cut, L.t("Ausschneiden")) { copySel(true) }
+    b(R.drawable.ic_duplicate, L.t("Duplizieren")) { active.view.duplicateSelection() }
+    b(R.drawable.ic_elements, L.t("Als Element speichern")) { saveSelectionAsElement() }
+    b(R.drawable.ic_link, L.t("Verlinken")) { active.view.sel?.let { s -> linkDialog(active, s.page, s.bounds) } }
+    b(R.drawable.ic_delete, L.t("Löschen")) { active.view.deleteSelection() }
+    b(R.drawable.ic_check, L.t("Fertig")) { active.view.clearSelection() }
 }
 
 /**
@@ -176,9 +176,9 @@ internal fun EditorActivity.recolorDialog() {
     if (kinds.isEmpty()) return // nur Bilder
     if (kinds.size == 1) { pickRecolor(kinds[0].first, v.selectionColor() ?: cfg.pen.color) { }; return }
     val names = mapOf("pen" to "Stift", "shape" to "Formen", "marker" to "Textmarker", "text" to "Text", "hilite" to "Markierung", "tape" to "Abdeckband")
-    ui.dialog("Farbe ändern") { c, close ->
-        ui.listRow(c, R.drawable.ic_palette, "Alle") { close(); pickRecolor(null, v.selectionColor() ?: cfg.pen.color) { recolorDialog() } }
-        for ((k, col) in kinds) ui.colorRow(c, col or 0xFF000000.toInt(), names[k] ?: k) { close(); pickRecolor(k, col) { recolorDialog() } }
+    ui.dialog(L.t("Farbe ändern")) { c, close ->
+        ui.listRow(c, R.drawable.ic_palette, L.t("Alle")) { close(); pickRecolor(null, v.selectionColor() ?: cfg.pen.color) { recolorDialog() } }
+        for ((k, col) in kinds) ui.colorRow(c, col or 0xFF000000.toInt(), L.t(names[k] ?: k)) { close(); pickRecolor(k, col) { recolorDialog() } }
     }
 }
 
@@ -187,9 +187,9 @@ internal fun EditorActivity.pickRecolor(kind: String?, initial: Int, then: () ->
     var picked = initial
     // Textmarker: die Marker-Farben als Vorschläge
     val presets = if (kind == "marker" || kind == "hilite") ToolConfig.MARKER_COLORS else ToolConfig.PEN_COLORS
-    ui.dialog("Farbe ändern") { c, close ->
+    ui.dialog(L.t("Farbe ändern")) { c, close ->
         ui.colorPicker(c, picked, presets) { picked = it }
-        ui.buttonRow(c, "Abbrechen", { close() }, "Übernehmen") {
+        ui.buttonRow(c, L.t("Abbrechen"), { close() }, L.t("Übernehmen")) {
             active.view.recolorSelection(picked or 0xFF000000.toInt(), kind); close(); then()
         }
     }
@@ -224,7 +224,7 @@ internal fun EditorActivity.copySel(cut: Boolean) {
         io.execute { runCatching { copyImageToSystem(f) } }
     }
     if (!cut) v.clearSelection()
-    toast(if (cut) "Ausgeschnitten" else "Kopiert")
+    toast(if (cut) L.t("Ausgeschnitten") else L.t("Kopiert"))
 }
 
 /** Menü nach langem Drücken, direkt an der Stelle. */
@@ -238,38 +238,38 @@ internal fun EditorActivity.contextMenu(pane: Pane, vx: Float, vy: Float, page: 
         // ein einzelnes Textfeld/Tabelle/Notiz: bearbeiten
         v.sel?.takeIf { it.count == 1 && it.texts.size == 1 }?.let { s ->
             val t = s.texts[0]
-            item(R.drawable.ic_text, "Bearbeiten") { v.clearSelection(); textEditor(pane, s.page, t.x, t.y, t) }
+            item(R.drawable.ic_text, L.t("Bearbeiten")) { v.clearSelection(); textEditor(pane, s.page, t.x, t.y, t) }
         }
-        item(R.drawable.ic_copy, "Kopieren") { copySel(false) }
-        item(R.drawable.ic_cut, "Ausschneiden") { copySel(true) }
-        if (v.selectionKinds().isNotEmpty()) item(R.drawable.ic_palette, "Farbe ändern") { recolorDialog() }
+        item(R.drawable.ic_copy, L.t("Kopieren")) { copySel(false) }
+        item(R.drawable.ic_cut, L.t("Ausschneiden")) { copySel(true) }
+        if (v.selectionKinds().isNotEmpty()) item(R.drawable.ic_palette, L.t("Farbe ändern")) { recolorDialog() }
         // Formen: gestrichelt ↔ durchgezogen (sind alle schon gestrichelt, wieder durchgezogen)
         v.sel?.strokes?.filter { it.shape != null }?.takeIf { it.isNotEmpty() }?.let { shapes ->
             val on = shapes.any { !it.dash }
-            item(R.drawable.ic_shape, if (on) "Gestrichelt" else "Durchgezogen") { v.dashSelection(on) }
+            item(R.drawable.ic_shape, if (on) L.t("Gestrichelt") else L.t("Durchgezogen")) { v.dashSelection(on) }
         }
-        v.sel?.let { s -> item(R.drawable.ic_link, "Verlinken …") { linkDialog(pane, s.page, s.bounds) } }
-        item(R.drawable.ic_delete, "Löschen") { v.deleteSelection() }
+        v.sel?.let { s -> item(R.drawable.ic_link, L.t("Verlinken …")) { linkDialog(pane, s.page, s.bounds) } }
+        item(R.drawable.ic_delete, L.t("Löschen")) { v.deleteSelection() }
     } else {
-        clipboard?.let { c -> item(R.drawable.ic_paste, "Zwischenablage einfügen") { v.pasteClip(c, vx, vy) } }
+        clipboard?.let { c -> item(R.drawable.ic_paste, L.t("Zwischenablage einfügen")) { v.pasteClip(c, vx, vy) } }
         if (page >= 0) {
-            item(R.drawable.ic_text, "Text hier") {
+            item(R.drawable.ic_text, L.t("Text hier")) {
                 val (x, y) = v.localPoint(vx, vy, page).let { it[0] to it[1] }
                 textEditor(pane, page, x, y - cfg.textSizePt * 0.6f, null)
             }
-            item(R.drawable.ic_note, "Notiz hier") {
+            item(R.drawable.ic_note, L.t("Notiz hier")) {
                 val (x, y) = v.localPoint(vx, vy, page).let { it[0] to it[1] }
                 textEditor(pane, page, x, y, null, TextKind.NOTE)
             }
-            item(R.drawable.ic_table, "Tabelle hier") {
+            item(R.drawable.ic_table, L.t("Tabelle hier")) {
                 val (x, y) = v.localPoint(vx, vy, page).let { it[0] to it[1] }
                 tablePicker(pane, page, x, y - cfg.textSizePt * 0.6f)
             }
-            item(R.drawable.ic_image, "Bild hier") {
+            item(R.drawable.ic_image, L.t("Bild hier")) {
                 v.imageAt = android.graphics.PointF(vx, vy); pendingPane = pane
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), REQ_IMAGE)
             }
-            item(R.drawable.ic_grid, "Neue Seite danach") { newPageDialog(page) }
+            item(R.drawable.ic_grid, L.t("Neue Seite danach")) { newPageDialog(page) }
         }
     }
     if (card.childCount == 0) return
@@ -384,23 +384,23 @@ internal fun EditorActivity.textSelBar(pane: Pane, r: android.graphics.RectF?) {
     fun addCopy() = row.addView(android.widget.ImageView(this).apply {
         setImageResource(R.drawable.ic_copy)
         imageTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT)
-        contentDescription = "Kopieren"; tooltipText = "Kopieren"
+        contentDescription = L.t("Kopieren"); tooltipText = L.t("Kopieren")
         setPadding(px(9f), px(9f), px(9f), px(9f))
-        setOnClickListener { copyTextToSystem(v.textSelText()); v.clearTextSel(); toast("Kopiert") }
+        setOnClickListener { copyTextToSystem(v.textSelText()); v.clearTextSel(); toast(L.t("Kopiert")) }
     }, LinearLayout.LayoutParams(px(40f), px(40f)))
     if (edit == null) addCopy()
-    if (edit == null) btn(if (speaking()) "Stopp" else "Vorlesen", false) { speak(v.textSelText()); v.clearTextSel() }
-    // an eine Übersetzer-App (Google Übersetzer, DeepL …) bzw. die Websuche des Geräts – die App selbst schickt nichts weg
-    if (edit == null) btn("Übersetzen", false) {
-        val t = v.textSelText()
-        val i = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
-            .putExtra(Intent.EXTRA_PROCESS_TEXT, t).putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-        if (packageManager.queryIntentActivities(i, 0).isEmpty()) toast("Keine Übersetzer-App installiert (z. B. Google Übersetzer oder DeepL)", long = true)
-        else { v.clearTextSel(); startActivity(Intent.createChooser(i, "Übersetzen mit …")) }
-    }
-    if (edit == null) btn("Nachschlagen", false) {
+    if (edit == null) btn(if (speaking()) L.t("Stopp") else L.t("Vorlesen"), false) { speak(v.textSelText()); v.clearTextSel() }
+    // Übersetzen: öffnet den eigenen Übersetzer mit dem markierten Text (andere Apps von dort aus)
+    if (edit == null) row.addView(android.widget.ImageView(this).apply {
+        setImageResource(R.drawable.ic_translate)
+        imageTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT)
+        contentDescription = L.t("Übersetzen"); tooltipText = L.t("Übersetzen")
+        setPadding(px(9f), px(9f), px(9f), px(9f))
+        setOnClickListener { val t = v.textSelText(); v.clearTextSel(); textBar?.dismiss(); textBar = null; showTranslate(t) }
+    }, LinearLayout.LayoutParams(px(40f), px(40f)))
+    if (edit == null) btn(L.t("Nachschlagen"), false) {
         val i = Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, v.textSelText())
-        runCatching { startActivity(i); v.clearTextSel() }.onFailure { toast("Keine App für die Websuche gefunden", long = true) }
+        runCatching { startActivity(i); v.clearTextSel() }.onFailure { toast(L.t("Keine App für die Websuche gefunden"), long = true) }
     }
     run {
         btn(styled("U", android.text.style.UnderlineSpan()), Highlight.HL_UNDER in has) { v.hiliteTextSel(Highlight.HL_UNDER) }
@@ -417,13 +417,13 @@ internal fun EditorActivity.textSelBar(pane: Pane, r: android.graphics.RectF?) {
     if (edit != null) row.addView(android.widget.ImageView(this).apply {
         setImageResource(R.drawable.ic_palette)
         imageTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT)
-        contentDescription = "Farbe ändern"; tooltipText = "Farbe ändern"
+        contentDescription = L.t("Farbe ändern"); tooltipText = L.t("Farbe ändern")
         setPadding(px(9f), px(9f), px(9f), px(9f))
         setOnClickListener {
             var picked = edit.color or 0xFF000000.toInt()
-            ui.dialog("Farbe ändern") { c, close ->
+            ui.dialog(L.t("Farbe ändern")) { c, close ->
                 ui.colorPicker(c, picked, if (edit.kind == Highlight.HL_MARK) ToolConfig.MARKER_COLORS else ToolConfig.PEN_COLORS) { picked = it }
-                ui.buttonRow(c, "Abbrechen", { close() }, "Übernehmen") { v.recolorEditedHighlight(picked); close() }
+                ui.buttonRow(c, L.t("Abbrechen"), { close() }, L.t("Übernehmen")) { v.recolorEditedHighlight(picked); close() }
             }
         }
     }, LinearLayout.LayoutParams(px(40f), px(40f)))
@@ -432,7 +432,7 @@ internal fun EditorActivity.textSelBar(pane: Pane, r: android.graphics.RectF?) {
     if (edit != null) row.addView(android.widget.ImageView(this).apply {
         setImageResource(R.drawable.ic_delete)
         imageTintList = android.content.res.ColorStateList.valueOf(Ui.NEGATIVE)
-        contentDescription = "Löschen"; tooltipText = "Löschen"
+        contentDescription = L.t("Löschen"); tooltipText = L.t("Löschen")
         setPadding(px(9f), px(9f), px(9f), px(9f))
         setOnClickListener { v.deleteEditedHighlight(); textBar?.dismiss(); textBar = null }
     }, LinearLayout.LayoutParams(px(40f), px(40f)).apply { marginStart = px(4f) })

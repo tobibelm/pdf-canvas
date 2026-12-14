@@ -32,26 +32,26 @@ class PaperPicker(private val ctx: Context, private val ui: PopupUi, c: LinearLa
         c.addView(preview, LinearLayout.LayoutParams(-1, (56 * ui.d).toInt()).apply { bottomMargin = (8 * ui.d).toInt() })
         c.addView(segBox)
         renderSeg()
-        ui.slider(c, "Abstand", 2f, 15f, paper.spacingMm, false, { "%.1f mm".format((it * 2).roundToInt() / 2f) }) { upd(paper.copy(spacingMm = (it * 2).roundToInt() / 2f)) }
+        ui.slider(c, L.t("Abstand"), 2f, 15f, paper.spacingMm, false, { String.format(L.locale, "%.1f mm", (it * 2).roundToInt() / 2f) }) { upd(paper.copy(spacingMm = (it * 2).roundToInt() / 2f)) }
         // wie bei Stiften und Formen: Zeile „Linienfarbe ●“, dahinter der Farbwähler (Hex, Ring, Vorgaben)
         c.addView(lineBox)
         renderLine()
-        ui.slider(c, "Deckkraft", 0.1f, 1f, (paper.lineColor ushr 24) / 255f, false, { "${(it * 100).toInt()} %" }) {
+        ui.slider(c, L.t("Deckkraft"), 0.1f, 1f, (paper.lineColor ushr 24) / 255f, false, { "${(it * 100).toInt()} %" }) {
             upd(paper.copy(lineColor = (paper.lineColor and 0xFFFFFF) or ((it * 255).toInt() shl 24)))
         }
         val bgBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         c.addView(bgBox)
         fun renderBg() {
             bgBox.removeAllViews()
-            ui.colorRow(bgBox, paper.bgColor, "Papierfarbe") {
-                ui.dialog("Papierfarbe") { cc, close ->
+            ui.colorRow(bgBox, paper.bgColor, L.t("Papierfarbe")) {
+                ui.dialog(L.t("Papierfarbe")) { cc, close ->
                     ui.colorPicker(cc, paper.bgColor, Paper.BG_COLORS) { col -> upd(paper.copy(bgColor = col or 0xFF000000.toInt())); renderBg() }
-                    ui.button(cc, "Fertig", primary = true) { close(); renderBg() }
+                    ui.button(cc, L.t("Fertig"), primary = true) { close(); renderBg() }
                 }
             }
         }
         renderBg()
-        ui.label(c, "Eigene Vorlagen")
+        ui.label(c, L.t("Eigene Vorlagen"))
         c.addView(tplBox)
         renderTpl()
         showTpl()
@@ -76,7 +76,7 @@ class PaperPicker(private val ctx: Context, private val ui: PopupUi, c: LinearLa
     /** Muster-Auswahl: bei gewählter Vorlage ohne Markierung. */
     private fun renderSeg() {
         segBox.removeAllViews()
-        ui.segmented(segBox, Pattern.entries.map { it.label }, if (template == null) paper.pattern.ordinal else -1) {
+        ui.segmented(segBox, Pattern.entries.map { L.t(it.label) }, if (template == null) paper.pattern.ordinal else -1) {
             paper = paper.copy(pattern = Pattern.entries[it]); template = null
             showTpl(); renderTpl()
         }
@@ -84,10 +84,10 @@ class PaperPicker(private val ctx: Context, private val ui: PopupUi, c: LinearLa
 
     private fun renderLine() {
         lineBox.removeAllViews()
-        ui.colorRow(lineBox, paper.lineColor, "Linienfarbe") {
-            ui.dialog("Linienfarbe") { cc, close ->
+        ui.colorRow(lineBox, paper.lineColor, L.t("Linienfarbe")) {
+            ui.dialog(L.t("Linienfarbe")) { cc, close ->
                 ui.colorPicker(cc, paper.lineColor, Paper.LINE_COLORS) { col -> lineColor(col); renderLine() }
-                ui.button(cc, "Fertig", primary = true) { close(); renderLine() }
+                ui.button(cc, L.t("Fertig"), primary = true) { close(); renderLine() }
             }
         }
     }
@@ -107,22 +107,22 @@ class PaperPicker(private val ctx: Context, private val ui: PopupUi, c: LinearLa
                 true
             }
         }
-        if (list.isNotEmpty()) ui.hint(tplBox, "Vorlage halten: umbenennen oder löschen")
-        ui.listRow(tplBox, R.drawable.ic_add, "Vorlage hinzufügen", "PDF, erste Seite") { onAddTemplate() }
+        if (list.isNotEmpty()) ui.hint(tplBox, L.t("Vorlage halten: umbenennen oder löschen"))
+        ui.listRow(tplBox, R.drawable.ic_add, L.t("Vorlage hinzufügen"), L.t("PDF, erste Seite")) { onAddTemplate() }
     }
 
     /** Eigene Vorlage umbenennen oder löschen; danach [changed]. */
     private fun templateMenu(id: String, name: String, changed: () -> Unit) {
-        ui.dialog("Vorlage", sub = name) { c, close ->
-            val field = ui.field(c, "Name", name)
-            ui.button(c, "Umbenennen", primary = true) {
+        ui.dialog(L.t("Vorlage"), sub = name) { c, close ->
+            val field = ui.field(c, L.t("Name"), name)
+            ui.button(c, L.t("Umbenennen"), primary = true) {
                 val n = field.text.toString().trim()
                 if (n.isEmpty()) return@button
                 close(); Templates.rename(ctx, id, n); changed()
             }
-            ui.button(c, "Löschen") {
+            ui.button(c, L.t("Löschen")) {
                 close()
-                ui.confirm("Vorlage löschen?", "„$name“ verschwindet aus der Liste. Seiten, die sie schon nutzen, zeigen dann nur das Papier.", "Löschen", danger = true) {
+                ui.confirm(L.t("Vorlage löschen?"), L.t("„{0}“ verschwindet aus der Liste. Seiten, die sie schon nutzen, zeigen dann nur das Papier.", name), L.t("Löschen"), danger = true) {
                     Templates.delete(ctx, id); changed()
                 }
             }.setTextColor(Ui.NEGATIVE)

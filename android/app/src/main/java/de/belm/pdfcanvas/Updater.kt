@@ -44,7 +44,7 @@ object Updater {
         c.setRequestProperty("User-Agent", "pdf-canvas-app")
         try {
             if (c.responseCode == 404) return null
-            if (c.responseCode !in 200..299) throw java.io.IOException("GitHub antwortet mit ${c.responseCode}")
+            if (c.responseCode !in 200..299) throw java.io.IOException(L.t("GitHub antwortet mit {0}", c.responseCode))
             val j = JSONObject(c.inputStream.bufferedReader().readText())
             val assets = j.optJSONArray("assets") ?: return null
             for (k in 0 until assets.length()) {
@@ -86,12 +86,12 @@ object Updater {
                         progress(if (total > 0) done.toFloat() / total else -1f)
                     }
                 } }
-                if (total > 0 && done != total) throw java.io.IOException("Download unvollständig")
-                if (!part.renameTo(out)) throw java.io.IOException("Datei nicht gespeichert")
+                if (total > 0 && done != total) throw java.io.IOException(L.t("Download unvollständig"))
+                if (!part.renameTo(out)) throw java.io.IOException(L.t("Datei nicht gespeichert"))
                 return out
             } finally { c.disconnect() }
         }
-        throw java.io.IOException("Zu viele Weiterleitungen")
+        throw java.io.IOException(L.t("Zu viele Weiterleitungen"))
     }
 
     /** Darf die App installieren? Sonst einmal zur Android-Einstellung „Unbekannte Apps installieren“. */

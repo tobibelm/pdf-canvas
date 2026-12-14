@@ -14,38 +14,39 @@ import kotlin.math.roundToInt
 
 /** Rubrik „Ansicht“ der Bibliothek: Design (Hell/Dunkel/System/Uhrzeit), Statusleiste, Akzent. [changed]: Farben neu anwenden. */
 internal fun buildLibraryViewSettings(act: Activity, ui: PopupUi, card: LinearLayout, prefs: SharedPreferences, changed: () -> Unit, reopen: () -> Unit) {
-    ui.label(card, "Design")
+    languageSetting(act, ui, card)
+    ui.label(card, L.t("Design"))
     val modes = listOf("off", "on", "system", "time")
     val cur = prefs.getString("nightMode", null) ?: if (prefs.getBoolean("night", false)) "on" else "off"
-    ui.segmented(card, listOf("Hell", "Dunkel", "System", "Uhrzeit"), modes.indexOf(cur).coerceAtLeast(0)) { i ->
+    ui.segmented(card, listOf(L.t("Hell"), L.t("Dunkel"), "System", L.t("Uhrzeit")), modes.indexOf(cur).coerceAtLeast(0)) { i ->
         prefs.edit().putString("nightMode", modes[i]).putString("uiTheme", "auto").putBoolean("night", modes[i] == "on").apply()
         changed(); reopen()
     }
     if (cur == "time") {
-        ui.slider(card, "Dunkel ab", 0f, 47.5f, prefs.getInt("nightFrom", 20 * 60) / 30f, false, { hhmm(it.roundToInt() * 30) }) {
+        ui.slider(card, L.t("Dunkel ab"), 0f, 47.5f, prefs.getInt("nightFrom", 20 * 60) / 30f, false, { hhmm(it.roundToInt() * 30) }) {
             prefs.edit().putInt("nightFrom", it.roundToInt() * 30).apply(); changed()
         }
-        ui.slider(card, "Hell ab", 0f, 47.5f, prefs.getInt("nightTo", 7 * 60) / 30f, false, { hhmm(it.roundToInt() * 30) }) {
+        ui.slider(card, L.t("Hell ab"), 0f, 47.5f, prefs.getInt("nightTo", 7 * 60) / 30f, false, { hhmm(it.roundToInt() * 30) }) {
             prefs.edit().putInt("nightTo", it.roundToInt() * 30).apply(); changed()
         }
     }
     // wie im Dokument: Standard-Seitenfarbe aller PDFs (einzelne PDFs stellt man im Dokument-Menü um)
-    ui.label(card, "Seiten aller PDFs (Standard)")
+    ui.label(card, L.t("Seiten aller PDFs (Standard)"))
     val papers = listOf("follow", "light", "dark")
     val paper = prefs.getString("paperMode", null) ?: if (prefs.getBoolean("darkPaper", true)) "follow" else "light"
-    ui.segmented(card, listOf("Wie Design", "Immer hell", "Immer dunkel"), papers.indexOf(paper).coerceAtLeast(0)) { i ->
+    ui.segmented(card, listOf(L.t("Wie Design"), L.t("Immer hell"), L.t("Immer dunkel")), papers.indexOf(paper).coerceAtLeast(0)) { i ->
         prefs.edit().putString("paperMode", papers[i]).apply(); changed()
     }
-    ui.hint(card, "Einzelne PDFs stellst du im Dokument-Menü unter „Seiten dieser PDF“ auf Hell oder Dunkel.")
+    ui.hint(card, L.t("Einzelne PDFs stellst du im Dokument-Menü unter „Seiten dieser PDF“ auf Hell oder Dunkel."))
     accentSetting(act, ui, card, changed, reopen)
     orientationSetting(act, ui, card)
     ui.label(card, "E-Ink")
     val emodes = listOf("off", "mono", "color")
-    ui.segmented(card, listOf("Aus", "Schwarz-Weiß", "Farbe"), emodes.indexOf(Ui.einkModeOf(prefs)).coerceAtLeast(0)) { i ->
+    ui.segmented(card, listOf(L.t("Aus"), L.t("Schwarz-Weiß"), L.t("Farbe")), emodes.indexOf(Ui.einkModeOf(prefs)).coerceAtLeast(0)) { i ->
         prefs.edit().putString("einkMode", emodes[i]).apply(); changed(); reopen()
     }
-    ui.hint(card, "Für E-Ink-Tablets: hoher Kontrast; Schwarz-Weiß zeichnet Tinte schwarz, Farbe macht Farben satter.")
-    ui.hint(card, "Schreiben, Gesten, Leiste, Speichern und Papier stellst du im geöffneten Dokument ein (Menü → Einstellungen).")
+    ui.hint(card, L.t("Für E-Ink-Tablets: hoher Kontrast; Schwarz-Weiß zeichnet Tinte schwarz, Farbe macht Farben satter."))
+    ui.hint(card, L.t("Schreiben, Gesten, Leiste, Speichern und Papier stellst du im geöffneten Dokument ein (Menü → Einstellungen)."))
 }
 
 /**
@@ -77,11 +78,11 @@ internal fun applyOrientation(act: Activity) {
 internal fun orientationSetting(act: Activity, ui: PopupUi, card: LinearLayout) {
     val p = act.getSharedPreferences("editor", Activity.MODE_PRIVATE)
     val keys = listOf("auto", "landscape", "portrait")
-    ui.label(card, "Ausrichtung")
-    ui.segmented(card, listOf("Automatisch", "Immer quer", "Immer hochkant"), keys.indexOf(p.getString("orientation", "auto")).coerceAtLeast(0)) { i ->
+    ui.label(card, L.t("Ausrichtung"))
+    ui.segmented(card, listOf(L.t("Automatisch"), L.t("Immer quer"), L.t("Immer hochkant")), keys.indexOf(p.getString("orientation", "auto")).coerceAtLeast(0)) { i ->
         p.edit().putString("orientation", keys[i]).apply(); applyOrientation(act)
     }
-    ui.hint(card, "Liegt das Tablet flach, weiß Android nicht, wie herum es liegt – dann hilft „Immer quer“.")
+    ui.hint(card, L.t("Liegt das Tablet flach, weiß Android nicht, wie herum es liegt – dann hilft „Immer quer“."))
 }
 
 /** Akzentfarbe: Vorschläge und eigene Farbe (Farbwähler). */
@@ -89,27 +90,40 @@ internal fun accentSetting(act: Activity, ui: PopupUi, card: LinearLayout, chang
     // E-Ink: der Akzent ist dort fest (schwarz bzw. dunkelblau) – die Auswahl hätte keine Wirkung
     if (Ui.eink) return
     // wie überall: Zeile „Akzentfarbe ●“, dahinter der Farbwähler (Hex, Ring, Vorgaben)
-    ui.colorRow(card, Ui.ACCENT, "Akzentfarbe") {
+    ui.colorRow(card, Ui.ACCENT, L.t("Akzentfarbe")) {
         var picked = Ui.ACCENT
-        ui.dialog("Akzentfarbe") { c, close ->
+        ui.dialog(L.t("Akzentfarbe")) { c, close ->
             ui.colorPicker(c, picked, Ui.ACCENTS) { picked = it or 0xFF000000.toInt() }
-            ui.button(c, "Übernehmen", primary = true) { close(); Ui.setAccent(act, picked); changed(); reopen() }
+            ui.button(c, L.t("Übernehmen"), primary = true) { close(); Ui.setAccent(act, picked); changed(); reopen() }
         }
     }
 }
 
 /** Rubrik „Über“: Version, Haftungshinweis, Projektseite, Lizenz und Bestandteile von Dritten. */
 internal fun buildAboutPage(act: Activity, ui: PopupUi, card: LinearLayout) {
-    fun open(url: String) { runCatching { act.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(act, "Kein Browser gefunden", Toast.LENGTH_LONG).show() } }
+    fun open(url: String) { runCatching { act.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(act, L.t("Kein Browser gefunden"), Toast.LENGTH_LONG).show() } }
     ui.label(card, "PDF Canvas ${Updater.installed(act)}")
-    ui.hint(card, "Ein privates Projekt zum Beschriften von Uni-Skripten. Nutzung auf eigene Gefahr: ohne Gewährleistung und ohne Haftung für verlorene Daten oder falsche Rechenergebnisse. Wichtige Dateien bitte zusätzlich sichern.")
-    ui.listRow(card, R.drawable.ic_cloud, "Projektseite", "github.com/tobibelm/pdf-canvas") { open("https://github.com/tobibelm/pdf-canvas") }
-    ui.listRow(card, R.drawable.ic_file, "Lizenz", "PolyForm Noncommercial 1.0.0 – nur nicht kommerziell") { open("https://github.com/tobibelm/pdf-canvas/blob/main/LICENSE") }
-    ui.listRow(card, R.drawable.ic_tools, "Bestandteile von Dritten", "Bibliotheken und Schriften") {
-        ui.dialog("Bestandteile von Dritten", width = 420) { c, _ ->
-            ui.hint(c, "Apache License 2.0: PdfBox-Android, OkHttp, AndroidX.\nSIL Open Font License 1.1: die mitgelieferten Schriften (OpenDyslexic, Atkinson Hyperlegible, Lato, Fira, Indie Flower, Pacifico, Open Sans, Caveat, EB Garamond, Liberation Sans).\nGoogle ML Kit (Handschrift-Erkennung, läuft auf dem Gerät) und Huawei Pen Engine (Stift-Vorhersage) unter deren eigenen Bedingungen.")
-            ui.listRow(c, R.drawable.ic_file, "Ausführlich im Projekt", "THIRD_PARTY_NOTICES.md") { open("https://github.com/tobibelm/pdf-canvas/blob/main/THIRD_PARTY_NOTICES.md") }
+    ui.hint(card, L.t("Ein privates Projekt zum Beschriften von Uni-Skripten. Nutzung auf eigene Gefahr: ohne Gewährleistung und ohne Haftung für verlorene Daten oder falsche Rechenergebnisse. Wichtige Dateien bitte zusätzlich sichern."))
+    ui.listRow(card, R.drawable.ic_cloud, L.t("Projektseite"), "github.com/tobibelm/pdf-canvas") { open("https://github.com/tobibelm/pdf-canvas") }
+    ui.listRow(card, R.drawable.ic_file, L.t("Lizenz"), L.t("PolyForm Noncommercial 1.0.0 – nur nicht kommerziell")) { open("https://github.com/tobibelm/pdf-canvas/blob/main/LICENSE") }
+    ui.listRow(card, R.drawable.ic_tools, L.t("Bestandteile von Dritten"), L.t("Bibliotheken und Schriften")) {
+        ui.dialog(L.t("Bestandteile von Dritten"), width = 420) { c, _ ->
+            ui.hint(c, L.t("Apache License 2.0: PdfBox-Android, OkHttp, AndroidX.\nSIL Open Font License 1.1: die mitgelieferten Schriften (OpenDyslexic, Atkinson Hyperlegible, Lato, Fira, Indie Flower, Pacifico, Open Sans, Caveat, EB Garamond, Liberation Sans).\nGoogle ML Kit (Handschrift-Erkennung, läuft auf dem Gerät) und Huawei Pen Engine (Stift-Vorhersage) unter deren eigenen Bedingungen."))
+            ui.listRow(c, R.drawable.ic_file, L.t("Ausführlich im Projekt"), "THIRD_PARTY_NOTICES.md") { open("https://github.com/tobibelm/pdf-canvas/blob/main/THIRD_PARTY_NOTICES.md") }
         }
     }
-    ui.hint(card, "Datenschutz: kein Konto, keine Werbung. Netz nur auf Wunsch (WebDAV-Sync, Update-Prüfung, einmaliger Download des Handschrift-Modells).")
+    ui.hint(card, L.t("Datenschutz: kein Konto, keine Werbung. Netz nur auf Wunsch (WebDAV-Sync, Update-Prüfung, einmaliger Download des Handschrift-Modells)."))
+}
+
+/** Sprache der App: wie das Gerät, Deutsch oder Englisch. Umschalten baut die Ansicht neu auf (Notizen sind gesichert). */
+internal fun languageSetting(act: Activity, ui: PopupUi, card: LinearLayout) {
+    // in beiden Sprachen auffindbar
+    ui.label(card, "Sprache · Language")
+    val modes = listOf("system", "de", "en")
+    ui.segmented(card, listOf(L.t("Wie System"), "Deutsch", "English"), modes.indexOf(L.mode(act)).coerceAtLeast(0)) { i ->
+        if (modes[i] == L.mode(act)) return@segmented
+        val was = L.en
+        L.setMode(act, modes[i])
+        if (L.en != was) act.recreate()
+    }
 }

@@ -62,7 +62,7 @@ object FontLib {
     fun list(ctx: Context): List<Entry> {
         val out = ArrayList<Entry>()
         out.add(Entry("", "Liberation Sans"))
-        for ((f, label) in BUNDLED) out.add(Entry("bld:$f", label))
+        for ((f, label) in BUNDLED) out.add(Entry("bld:$f", L.t(label)))
         dir(ctx).listFiles()?.filter { it.extension.lowercase() in setOf("ttf", "otf") }?.sortedBy { it.name.lowercase() }
             ?.forEach { out.add(Entry("imp:" + it.name, it.nameWithoutExtension.replace('_', ' ').replace('-', ' '))) }
         for ((f, label) in SYSTEM) File("/system/fonts", f).takeIf { it.exists() && !isCff(it) }?.let { out.add(Entry("sys:$f", label)) }
@@ -79,15 +79,15 @@ object FontLib {
     /** Gewählte Datei als eigene Schrift übernehmen. Gibt den Schlüssel zurück oder wirft eine Ausnahme mit lesbarer Meldung. */
     fun import(ctx: Context, uri: android.net.Uri, name: String): String {
         val clean = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
-        require(clean.lowercase().endsWith(".ttf") || clean.lowercase().endsWith(".otf")) { "Bitte eine .ttf- oder .otf-Datei wählen" }
+        require(clean.lowercase().endsWith(".ttf") || clean.lowercase().endsWith(".otf")) { L.t("Bitte eine .ttf- oder .otf-Datei wählen") }
         val dst = File(dir(ctx), clean)
-        ctx.contentResolver.openInputStream(uri).use { inp -> dst.outputStream().use { o -> requireNotNull(inp) { "Datei nicht lesbar" }.copyTo(o) } }
+        ctx.contentResolver.openInputStream(uri).use { inp -> dst.outputStream().use { o -> requireNotNull(inp) { L.t("Datei nicht lesbar") }.copyTo(o) } }
         if (isCff(dst)) {
             dst.delete()
-            throw IllegalArgumentException("Diese Schrift (OpenType mit CFF-Umrissen) lässt sich nicht in PDFs einbetten. Bitte die .ttf-Fassung wählen.")
+            throw IllegalArgumentException(L.t("Diese Schrift (OpenType mit CFF-Umrissen) lässt sich nicht in PDFs einbetten. Bitte die .ttf-Fassung wählen."))
         }
         val ok = runCatching { Typeface.createFromFile(dst) }.getOrNull()
-        if (ok == null || ok == Typeface.DEFAULT) { dst.delete(); throw IllegalArgumentException("Diese Schrift lässt sich nicht lesen") }
+        if (ok == null || ok == Typeface.DEFAULT) { dst.delete(); throw IllegalArgumentException(L.t("Diese Schrift lässt sich nicht lesen")) }
         synchronized(this) { faces.remove("imp:$clean") }
         return "imp:$clean"
     }

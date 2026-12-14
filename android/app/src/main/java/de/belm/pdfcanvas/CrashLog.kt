@@ -77,13 +77,13 @@ object CrashLog {
         if (!f.exists()) return
         val text = runCatching { f.readText() }.getOrDefault("")
         val hang = text.contains("Hänger:")
-        ui.dialog(if (hang) "Die App hing" else "Die App ist abgestürzt", sub = "Beim letzten Mal") { c, close ->
-            ui.button(c, "Bericht teilen", primary = true) {
+        ui.dialog(if (hang) L.t("Die App hing") else L.t("Die App ist abgestürzt"), sub = L.t("Beim letzten Mal")) { c, close ->
+            ui.button(c, L.t("Bericht teilen"), primary = true) {
                 close(); f.delete()
                 act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_SUBJECT, if (hang) "PDF Canvas Hänger" else "PDF Canvas Absturz").putExtra(Intent.EXTRA_TEXT, text), "Bericht teilen"))
+                    .putExtra(Intent.EXTRA_SUBJECT, if (hang) L.t("PDF Canvas Hänger") else L.t("PDF Canvas Absturz")).putExtra(Intent.EXTRA_TEXT, text), L.t("Bericht teilen")))
             }
-            ui.button(c, "Verwerfen") { close(); f.delete() }
+            ui.button(c, L.t("Verwerfen")) { close(); f.delete() }
         }
     }
 }

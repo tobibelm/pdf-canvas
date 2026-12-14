@@ -152,10 +152,10 @@ internal class PageManager(
         fun add(v: View, w: Int = 48) = topBar.addView(v, LinearLayout.LayoutParams(px(w.toFloat()), px(48f)))
         if (selecting) {
             add(icon(R.drawable.ic_close) { exitSelect() })
-            title.text = if (selected.isEmpty()) "Seiten wählen" else "${selected.size} gewählt"
+            title.text = if (selected.isEmpty()) L.t("Seiten wählen") else L.t("{0} gewählt", selected.size)
             topBar.addView(title, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(8f) })
             topBar.addView(TextView(act).apply {
-                text = if (selected.size == n) "Keine" else "Alle"; textSize = 14f; setTextColor(Ui.ACCENT); gravity = Gravity.CENTER
+                text = if (selected.size == n) L.t("Keine") else L.t("Alle"); textSize = 14f; setTextColor(Ui.ACCENT); gravity = Gravity.CENTER
                 setPadding(px(14f), 0, px(14f), 0); background = act.getDrawable(R.drawable.bar_button)
                 setOnClickListener {
                     if (selected.size == n) selected.clear() else { selected.clear(); for (i in 0 until n) selected.add(view.pid(i)) }
@@ -164,12 +164,12 @@ internal class PageManager(
             }, LinearLayout.LayoutParams(-2, px(48f)))
             val has = selected.isNotEmpty()
             // Drehen (eigenes Symbol – das Wiederholen-Pfeil-Symbol war verwechselbar), als neue PDF, löschen
-            add(icon(R.drawable.ic_rotate, if (has) Ui.TEXT else Ui.MUTED) { if (has) rotateSelected() }.apply { contentDescription = "Drehen"; tooltipText = "Drehen" })
-            add(icon(R.drawable.ic_export, if (has) Ui.TEXT else Ui.MUTED) { if (has) act.exportPagesDialog(selIndices().toSet()) }.apply { contentDescription = "Als neue PDF"; tooltipText = "Als neue PDF" })
-            add(icon(R.drawable.ic_delete, if (has) Ui.NEGATIVE else Ui.MUTED) { if (has) deleteSelected() }.apply { contentDescription = "Löschen"; tooltipText = "Löschen" })
+            add(icon(R.drawable.ic_rotate, if (has) Ui.TEXT else Ui.MUTED) { if (has) rotateSelected() }.apply { contentDescription = L.t("Drehen"); tooltipText = L.t("Drehen") })
+            add(icon(R.drawable.ic_export, if (has) Ui.TEXT else Ui.MUTED) { if (has) act.exportPagesDialog(selIndices().toSet()) }.apply { contentDescription = L.t("Als neue PDF"); tooltipText = L.t("Als neue PDF") })
+            add(icon(R.drawable.ic_delete, if (has) Ui.NEGATIVE else Ui.MUTED) { if (has) deleteSelected() }.apply { contentDescription = L.t("Löschen"); tooltipText = L.t("Löschen") })
         } else {
             val selectChip = TextView(act).apply {
-                text = "Auswählen"; textSize = 14f; setTextColor(Ui.ACCENT); gravity = Gravity.CENTER
+                text = L.t("Auswählen"); textSize = 14f; setTextColor(Ui.ACCENT); gravity = Gravity.CENTER
                 setPadding(px(14f), 0, px(14f), 0); background = act.getDrawable(R.drawable.bar_button)
                 setOnClickListener { selecting = true; selected.clear(); refresh() }
             }
@@ -180,7 +180,7 @@ internal class PageManager(
                 add(icon(R.drawable.ic_redo, if (canRedo) Ui.TEXT else Ui.MUTED) { if (view.history.canRedo) { view.redo(); composed.evictAll(); afterEdit() } })
             } else {
                 add(icon(R.drawable.ic_back) { close() })
-                title.text = "Seiten"
+                title.text = L.t("Seiten")
                 topBar.addView(title, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = px(8f) })
                 // Vorschaubilder neu (Drehen/Notizen rückgängig gemacht)
                 add(icon(R.drawable.ic_undo, if (canUndo) Ui.TEXT else Ui.MUTED) { if (view.history.canUndo) { view.undo(); composed.evictAll(); afterEdit() } })
@@ -211,9 +211,9 @@ internal class PageManager(
     private fun deleteSelected() {
         val idx = selIndices()
         if (idx.isEmpty()) return
-        if (idx.size >= n) { act.toast("Die letzte Seite kann nicht gelöscht werden"); return }
-        ui.confirm(if (idx.size == 1) "Seite ${idx[0] + 1} löschen?" else "${idx.size} Seiten löschen?",
-            "Die Seiten fehlen dann in der gespeicherten PDF. Rückgängig geht trotzdem; die Notizen bleiben außerdem unter „Frühere Fassungen“.", "Löschen", danger = true) {
+        if (idx.size >= n) { act.toast(L.t("Die letzte Seite kann nicht gelöscht werden")); return }
+        ui.confirm(if (idx.size == 1) L.t("Seite {0} löschen?", idx[0] + 1) else L.t("{0} Seiten löschen?", idx.size),
+            L.t("Die Seiten fehlen dann in der gespeicherten PDF. Rückgängig geht trotzdem; die Notizen bleiben außerdem unter „Frühere Fassungen“."), L.t("Löschen"), danger = true) {
             for (p in idx.sortedDescending()) view.deletePage(p)
             selected.clear(); selecting = false
             afterEdit()
@@ -221,13 +221,13 @@ internal class PageManager(
     }
 
     private fun addPages() {
-        ui.dialog("Seite hinzufügen") { c, close ->
+        ui.dialog(L.t("Seite hinzufügen")) { c, close ->
             val after = selIndices().lastOrNull() ?: (n - 1)
-            ui.label(c, "Nach Seite ${after + 1}")
+            ui.label(c, L.t("Nach Seite {0}", after + 1))
             fun add(pattern: Pattern) { close(); view.insertBlank(after, view.basePaper.copy(pattern = pattern)); afterEdit() }
-            ui.listRow(c, R.drawable.ic_grid, "Karoseite") { add(Pattern.GRID) }
-            ui.listRow(c, R.drawable.ic_toc, "Linienseite") { add(Pattern.LINES) }
-            ui.listRow(c, R.drawable.ic_file, "Leere Seite") { add(Pattern.PLAIN) }
+            ui.listRow(c, R.drawable.ic_grid, L.t("Karoseite")) { add(Pattern.GRID) }
+            ui.listRow(c, R.drawable.ic_toc, L.t("Linienseite")) { add(Pattern.LINES) }
+            ui.listRow(c, R.drawable.ic_file, L.t("Leere Seite")) { add(Pattern.PLAIN) }
         }
     }
 

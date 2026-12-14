@@ -31,19 +31,19 @@ object HandwritingTest {
     fun show(a: Activity, ui: PopupUi) {
         // ML Kit nicht startbar (z. B. fehlt etwas auf dem Gerät): melden statt abstürzen
         val mgr = runCatching { RemoteModelManager.getInstance() }.getOrElse { e ->
-            ui.confirm("Handschrift-Test", "ML Kit lässt sich hier nicht starten: ${e.message ?: e.javaClass.simpleName}", "OK") {}
+            ui.confirm(L.t("Handschrift-Test"), L.t("ML Kit lässt sich hier nicht starten: {0}", e.message ?: e.javaClass.simpleName), L.t("OK")) {}
             return
         }
-        ui.dialog("Handschrift-Test", width = 520) { c, _ ->
+        ui.dialog(L.t("Handschrift-Test"), width = 520) { c, _ ->
             val status = TextView(a).apply { textSize = 14f; setTextColor(Ui.TEXT2); setPadding(0, 0, 0, (8 * ui.d).toInt()) }
             c.addView(status)
             val pad = Pad(a)
             c.addView(pad, LinearLayout.LayoutParams(-1, (220 * ui.d).toInt()))
             val out = TextView(a).apply { textSize = 18f; setTextColor(Ui.TEXT); setPadding(0, (8 * ui.d).toInt(), 0, (8 * ui.d).toInt()) }
             c.addView(out)
-            fun ready(on: Boolean) { status.text = if (on) "Modell da – schreib etwas (z. B. 5+5) und tippe „Erkennen“." else "Modell (Deutsch, ~20 MB) noch nicht geladen." }
-            runCatching { mgr.isModelDownloaded(model).addOnSuccessListener { ready(it) }.addOnFailureListener { status.text = "Prüfen fehlgeschlagen: ${it.message}" } }
-                .onFailure { status.text = "ML Kit startet nicht: ${it.message ?: it.javaClass.simpleName}" }
+            fun ready(on: Boolean) { status.text = L.t(if (on) "Modell da – schreib etwas (z. B. 5+5) und tippe „Erkennen“." else "Modell (Deutsch, ~20 MB) noch nicht geladen.") }
+            runCatching { mgr.isModelDownloaded(model).addOnSuccessListener { ready(it) }.addOnFailureListener { status.text = L.t("Prüfen fehlgeschlagen: {0}", it.message) } }
+                .onFailure { status.text = L.t("ML Kit startet nicht: {0}", it.message ?: it.javaClass.simpleName) }
             val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
             c.addView(row)
             fun half(label: String, primary: Boolean, f: () -> Unit) {
@@ -51,20 +51,20 @@ object HandwritingTest {
                 row.addView(box, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (4 * ui.d).toInt() })
                 ui.button(box, label, primary) { f() }
             }
-            half("Modell laden", false) {
-                status.text = "Lade Modell …"
+            half(L.t("Modell laden"), false) {
+                status.text = L.t("Lade Modell …")
                 val t0 = System.currentTimeMillis()
                 runCatching { mgr.download(model, DownloadConditions.Builder().build()) }
-                    .getOrElse { status.text = "Laden fehlgeschlagen: ${it.message}"; return@half }
-                    .addOnSuccessListener { status.text = "Modell geladen (${(System.currentTimeMillis() - t0) / 1000} s) – jetzt schreiben und „Erkennen“." }
-                    .addOnFailureListener { status.text = "Laden fehlgeschlagen: ${it.message ?: it.javaClass.simpleName}" }
+                    .getOrElse { status.text = L.t("Laden fehlgeschlagen: {0}", it.message); return@half }
+                    .addOnSuccessListener { status.text = L.t("Modell geladen ({0} s) – jetzt schreiben und „Erkennen“.", (System.currentTimeMillis() - t0) / 1000) }
+                    .addOnFailureListener { status.text = L.t("Laden fehlgeschlagen: {0}", it.message ?: it.javaClass.simpleName) }
             }
-            half("Leeren", false) { pad.clear(); out.text = "" }
-            half("Erkennen", true) {
-                val ink = pad.ink() ?: run { out.text = "Erst etwas schreiben"; return@half }
+            half(L.t("Leeren"), false) { pad.clear(); out.text = "" }
+            half(L.t("Erkennen"), true) {
+                val ink = pad.ink() ?: run { out.text = L.t("Erst etwas schreiben"); return@half }
                 val t0 = System.currentTimeMillis()
                 val client = runCatching { DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(model).build()) }
-                    .getOrElse { out.text = "Erkenner startet nicht: ${it.message}"; return@half }
+                    .getOrElse { out.text = L.t("Erkenner startet nicht: {0}", it.message); return@half }
                 client.recognize(ink)
                     .addOnSuccessListener { r ->
                         val best = r.candidates.firstOrNull()?.text.orEmpty()
@@ -73,14 +73,14 @@ object HandwritingTest {
                             if (e.any { it in "+-−×÷*/^" } && e.any { it.isDigit() }) CasioFmt.show(EtCalc().eval(e.trimEnd('=')).second.re) else null
                         }.getOrNull()
                         out.text = buildString {
-                            append(best.ifEmpty { "(nichts erkannt)" })
+                            append(best.ifEmpty { L.t("(nichts erkannt)") })
                             if (calc != null) append("  =  ").append(calc)
                             append("\n")
                             r.candidates.drop(1).take(3).forEach { append("· ").append(it.text).append("  ") }
                             append("(${System.currentTimeMillis() - t0} ms)")
                         }
                     }
-                    .addOnFailureListener { out.text = "Erkennen fehlgeschlagen: ${it.message}" }
+                    .addOnFailureListener { out.text = L.t("Erkennen fehlgeschlagen: {0}", it.message) }
             }
         }
     }

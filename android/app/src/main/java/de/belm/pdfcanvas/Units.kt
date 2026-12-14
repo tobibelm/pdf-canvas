@@ -209,7 +209,7 @@ internal object Units {
     /** Ergebnis als Text („10 V“), aber nur, wenn tatsächlich Einheiten im Spiel sind; sonst null (normaler Rechner). */
     fun evalText(text: String): String? = run(text)?.takeIf { it.usedUnit }?.let { show(it.q) }
         // nur „4,7 kΩ“ (nichts zu rechnen): kein Ergebnis, sonst würde die Vorschau das Geschriebene wiederholen
-        ?.takeIf { it.replace(" ", "") != norm(text).trimEnd('=').replace('.', ',') }
+        ?.takeIf { it.replace(" ", "") != norm(text).trimEnd('=').replace('.', L.dec) }
 
     /** Eingabe eines Wertes („4,7 kΩ“, „2 mA“, „4,7k“, „230“); null, wenn nicht verständlich. */
     fun value(text: String): Q? = run(text)?.q

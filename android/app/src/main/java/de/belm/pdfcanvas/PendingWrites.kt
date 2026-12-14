@@ -28,7 +28,7 @@ object PendingWrites {
 
     /** Fertig exportierte PDF prüfen – sonst nicht über das Ziel schreiben. */
     fun check(f: File) {
-        if (!valid(f)) throw IllegalStateException("Erzeugte PDF ist fehlerhaft – Ziel nicht angefasst")
+        if (!valid(f)) throw IllegalStateException(L.t("Erzeugte PDF ist fehlerhaft – Ziel nicht angefasst"))
     }
 
     /** Gerade in diesem Prozess beim Schreiben – die Wiederherstellung lässt sie in Ruhe. */
@@ -44,12 +44,12 @@ object PendingWrites {
     fun begin(ctx: Context, sha: String, target: Uri, checked: File, before: String?, saved: Long = 0L, pages: Int = 0) {
         val part = File(dir(ctx), "$sha.pdf.part")
         checked.copyTo(part, overwrite = true)
-        if (!part.renameTo(pdf(ctx, sha))) { pdf(ctx, sha).delete(); if (!part.renameTo(pdf(ctx, sha))) throw IllegalStateException("Kopie lässt sich nicht ablegen") }
+        if (!part.renameTo(pdf(ctx, sha))) { pdf(ctx, sha).delete(); if (!part.renameTo(pdf(ctx, sha))) throw IllegalStateException(L.t("Kopie lässt sich nicht ablegen")) }
         // Merker erst ganz schreiben, dann umbenennen: ein abgebrochenes Schreiben darf keinen halben Merker hinterlassen
         val m = marker(ctx, sha); val mp = File(m.path + ".part")
         // [saved]/[pages]: Stand der Notizen in dieser PDF – nach einem Wiederholen beim Start gilt die Datei sonst als fremd
         mp.writeText(JSONObject().put("uri", target.toString()).put("before", before ?: "").put("saved", saved).put("pages", pages).toString())
-        if (!mp.renameTo(m)) { m.delete(); if (!mp.renameTo(m)) throw IllegalStateException("Merker lässt sich nicht ablegen") }
+        if (!mp.renameTo(m)) { m.delete(); if (!mp.renameTo(m)) throw IllegalStateException(L.t("Merker lässt sich nicht ablegen")) }
         active.add(sha)
     }
 
@@ -152,7 +152,7 @@ object PendingWrites {
         if (done) return
         try {
             cr.openOutputStream(saf, "wt").use { os ->
-                requireNotNull(os) { "Zieldatei lässt sich nicht schreiben" }
+                requireNotNull(os) { L.t("Zieldatei lässt sich nicht schreiben") }
                 tmp.inputStream().use { it.copyTo(os) }
             }
         } catch (x: java.io.FileNotFoundException) { throw TargetLost() } catch (x: SecurityException) { throw TargetLost() }

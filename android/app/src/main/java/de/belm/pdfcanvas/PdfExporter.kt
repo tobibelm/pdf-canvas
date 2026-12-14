@@ -808,7 +808,7 @@ object PdfExporter {
                 if (!f.exists()) { opt.failedImages.incrementAndGet(); continue }
                 runCatching {
                     val x = if (im.file.endsWith(".png")) {
-                        val bm = android.graphics.BitmapFactory.decodeFile(f.path) ?: throw java.io.IOException("Bild unlesbar: ${im.file}")
+                        val bm = android.graphics.BitmapFactory.decodeFile(f.path) ?: throw java.io.IOException(L.t("Bild unlesbar: {0}", im.file))
                         LosslessFactory.createFromImage(doc, bm).also { bm.recycle() }
                     } else f.inputStream().use { JPEGFactory.createFromStream(doc, it) }
                     // y-Achse ist gespiegelt -> Bild mit negativer Höhe zeichnen; zugeschnitten: ganzes Bild mit Clip

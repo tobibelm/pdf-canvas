@@ -33,8 +33,8 @@ object ImageIn {
         val name = UUID.randomUUID().toString().take(12) + ".jpg"
         // erst unter „.part“ ganz schreiben, dann umbenennen: bei vollem Speicher bleibt keine halbe JPEG unter dem Endnamen
         val part = File(dir, "$name.part")
-        part.outputStream().use { if (!bmp.compress(Bitmap.CompressFormat.JPEG, 88, it)) throw java.io.IOException("Bild ließ sich nicht schreiben") }
-        if (!part.renameTo(File(dir, name))) { part.delete(); throw java.io.IOException("Bild ließ sich nicht ablegen") }
+        part.outputStream().use { if (!bmp.compress(Bitmap.CompressFormat.JPEG, 88, it)) throw java.io.IOException(L.t("Bild ließ sich nicht schreiben")) }
+        if (!part.renameTo(File(dir, name))) { part.delete(); throw java.io.IOException(L.t("Bild ließ sich nicht ablegen")) }
         return Triple(name, bmp.width, bmp.height)
     }
 
@@ -43,11 +43,11 @@ object ImageIn {
         val cr = ctx.contentResolver
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         cr.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, o) }
-        if (o.outWidth <= 0) throw IllegalArgumentException("Kein Bild")
+        if (o.outWidth <= 0) throw IllegalArgumentException(L.t("Kein Bild"))
         var sample = 1
         while (max(o.outWidth, o.outHeight) / sample > maxPx * 2) sample *= 2
         var bmp = cr.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
-            ?: throw IllegalArgumentException("Bild lässt sich nicht lesen")
+            ?: throw IllegalArgumentException(L.t("Bild lässt sich nicht lesen"))
         val rot = runCatching {
             cr.openInputStream(uri).use { ExifInterface(it!!).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
@@ -172,7 +172,7 @@ object PdfMaker {
         try {
             sources.forEachIndexed { i, u ->
                 val f = File(ctx.cacheDir, "merge$i.pdf").also { tmps.add(it) }
-                ctx.contentResolver.openInputStream(u).use { inp -> f.outputStream().use { o -> requireNotNull(inp) { "Datei nicht lesbar" }.copyTo(o) } }
+                ctx.contentResolver.openInputStream(u).use { inp -> f.outputStream().use { o -> requireNotNull(inp) { L.t("Datei nicht lesbar") }.copyTo(o) } }
             }
             tmps.forEach { m.addSource(it) }
             m.destinationFileName = out.path

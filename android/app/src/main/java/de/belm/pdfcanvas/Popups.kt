@@ -118,13 +118,13 @@ object Ui {
     fun colorName(c: Int): String {
         val hsv = FloatArray(3); android.graphics.Color.colorToHSV(c or 0xFF000000.toInt(), hsv)
         val (h, sat, v) = Triple(hsv[0], hsv[1], hsv[2])
-        if (v < 0.18f) return "Schwarz"
-        if (sat < 0.15f) return if (v > 0.9f) "Weiß" else "Grau"
+        if (v < 0.18f) return L.t("Schwarz")
+        if (sat < 0.15f) return L.t(if (v > 0.9f) "Weiß" else "Grau")
         val name = when {
             h < 15 || h >= 340 -> "Rot"; h < 40 -> "Orange"; h < 70 -> "Gelb"; h < 160 -> "Grün"
             h < 195 -> "Türkis"; h < 250 -> "Blau"; h < 290 -> "Lila"; else -> "Pink"
         }
-        return when { v < 0.45f -> "Dunkel" + name.lowercase(); v > 0.92f && sat < 0.45f -> "Hell" + name.lowercase(); else -> name }
+        return when { v < 0.45f -> L.t("Dunkel{0}", L.t(name).lowercase()); v > 0.92f && sat < 0.45f -> L.t("Hell{0}", L.t(name).lowercase()); else -> L.t(name) }
     }
 
     fun isNightActive(ctx: Context): Boolean {
@@ -362,7 +362,7 @@ class PopupUi(private val ctx: Context) {
             line.addView(View(ctx).apply {
                 // Farbkreis (Regenbogen-Ring); eigene Farbe gewählt: sie sitzt als Punkt in der Mitte
                 background = SpectrumDrawable(if (own) selected or 0xFF000000.toInt() else null, Ui.TILE)
-                contentDescription = "Eigene Farbe"; tooltipText = "Eigene Farbe"
+                contentDescription = L.t("Eigene Farbe"); tooltipText = L.t("Eigene Farbe")
                 layoutParams = LinearLayout.LayoutParams(s, s).apply { setMargins(px(12f), px(4f), 0, px(4f)) }
                 setOnClickListener { onCustom() }
             })
@@ -399,7 +399,7 @@ class PopupUi(private val ctx: Context) {
         mark(initial)
     }
 
-    fun colorRow(parent: LinearLayout, color: Int, label: String = "Farbe", onClick: () -> Unit): View {
+    fun colorRow(parent: LinearLayout, color: Int, label: String = L.t("Farbe"), onClick: () -> Unit): View {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             minimumHeight = px(44f)
@@ -648,9 +648,9 @@ class PopupUi(private val ctx: Context) {
             tabs.removeAllViews()
             val same = withSame && idx == 0
             val square = names[idx] == "Quadrat"
-            if (!same && !square) segmented(tabs, listOf("Hochformat", "Querformat"), if (land) 1 else 0) { land = it == 1 }
+            if (!same && !square) segmented(tabs, listOf(L.t("Hochformat"), L.t("Querformat")), if (land) 1 else 0) { land = it == 1 }
         }
-        choice(parent, names, idx, perRow = 4) { idx = it; showTabs() }
+        choice(parent, names.map { L.t(it) }, idx, perRow = 4) { idx = it; showTabs() }
         parent.addView(tabs)
         showTabs()
         return { (if (withSame && idx == 0) null else names[idx]) to land }
@@ -683,6 +683,45 @@ class PopupUi(private val ctx: Context) {
     }
 
     /** Knopf: [primary] = helles Papierweiß mit dunkler Schrift (eine Hauptaktion pro Panel), sonst ruhig. */
+    /** Auswahlfeld „Text ▾“: antippen zeigt die Liste. */
+    fun dropdown(label: String, items: List<String>, size: Float = 15f, pick: (Int) -> Unit) = TextView(ctx).apply {
+        text = "$label  ▾"; textSize = size; setTextColor(Ui.TEXT); gravity = Gravity.CENTER_VERTICAL; maxLines = 1
+        background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 10 * d; setStroke(px(1f), Ui.LINE_STRONG) }
+        foreground = ctx.getDrawable(R.drawable.bar_button)
+        setPadding(px(12f), px(7f), px(12f), px(7f))
+        setOnClickListener { v ->
+            // eigene Liste im App-Stil (das Android-Menü ist dunkel und holt die Statusleiste herein); lange Listen scrollen
+            lateinit var pw: android.widget.PopupWindow
+            val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(px(6f), px(6f), px(6f), px(6f)) }
+            items.forEachIndexed { i, s ->
+                val chosen = s == label
+                list.addView(TextView(ctx).apply {
+                    text = s; textSize = 16f; gravity = Gravity.CENTER_VERTICAL
+                    setTextColor(if (chosen) Ui.ACCENT else Ui.TEXT)
+                    setPadding(px(14f), 0, px(24f), 0)
+                    background = if (chosen) android.graphics.drawable.LayerDrawable(arrayOf(
+                        GradientDrawable().apply { setColor((Ui.ACCENT and 0xFFFFFF) or 0x2E000000); cornerRadius = 8 * d },
+                        ctx.getDrawable(R.drawable.bar_button))) else ctx.getDrawable(R.drawable.bar_button)
+                    setOnClickListener { pw.dismiss(); pick(i) }
+                }, LinearLayout.LayoutParams(-1, px(40f)))
+            }
+            val scroll = android.widget.ScrollView(ctx).apply {
+                addView(list)
+                background = GradientDrawable().apply { setColor(Ui.PANEL); cornerRadius = 12 * d; setStroke(px(1f), Ui.LINE_STRONG) }
+            }
+            list.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            val maxH = (v.rootView.height * 0.6f).toInt()
+            pw = android.widget.PopupWindow(scroll, maxOf(v.width, list.measuredWidth), minOf(list.measuredHeight, maxH), false).apply {
+                elevation = 10 * d; isOutsideTouchable = true
+                setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            }
+            (ctx as? EditorActivity)?.keepImmersive(scroll)
+            pw.showAsDropDown(v)
+            // gewählten Eintrag gleich sichtbar
+            items.indexOf(label).takeIf { it > 3 }?.let { i -> scroll.post { scroll.scrollTo(0, px(40f) * (i - 2)) } }
+        }
+    }
+
     fun button(parent: LinearLayout, label: String, primary: Boolean = false, onClick: () -> Unit): TextView {
         val b = TextView(ctx).apply {
             text = label; textSize = 15f; gravity = Gravity.CENTER
@@ -940,7 +979,7 @@ class PopupUi(private val ctx: Context) {
     }
 
     /** Ja/Nein-Frage im Panel-Stil: zwei gleich breite Knöpfe, Abbrechen links, Aktion rechts (wie alle Dialoge). */
-    fun confirm(title: String, message: String, yes: String, no: String = "Abbrechen", danger: Boolean = false, onYes: () -> Unit) {
+    fun confirm(title: String, message: String, yes: String, no: String = L.t("Abbrechen"), danger: Boolean = false, onYes: () -> Unit) {
         dialog(title) { c, close ->
             c.addView(TextView(ctx).apply { text = message; textSize = 15f; setTextColor(Ui.TEXT2); setLineSpacing(0f, 1.25f) })
             buttonRow(c, no, { close() }, yes, danger) { close(); onYes() }
@@ -1002,7 +1041,7 @@ class PopupUi(private val ctx: Context) {
             hex.clearFocus(); hideIme(hex)
             false
         }
-        label(parent, "Vorgaben")
+        label(parent, L.t("Vorgaben"))
         colors(parent, presets, initial) { c -> wheel.setColor(c); hex.setText(String.format("#%06X", c and 0xFFFFFF)); showSample(c); onPick(c) }
     }
 }
@@ -1204,8 +1243,8 @@ object Calibration {
         val ui = PopupUi(ctx)
         val box = ui.card(460)
         lateinit var dlg: AlertDialog
-        ui.header(box, "Stiftdruck kalibrieren", onClose = { dlg.dismiss() })
-        ui.hint(box, "Ein paar Wörter schreiben, so fest wie sonst auch – Bereich und Härte stellen sich dabei von selbst ein.")
+        ui.header(box, L.t("Stiftdruck kalibrieren"), onClose = { dlg.dismiss() })
+        ui.hint(box, L.t("Ein paar Wörter schreiben, so fest wie sonst auch – Bereich und Härte stellen sich dabei von selbst ein."))
         val live = TextView(ctx).apply { textSize = 13f; setTextColor(Ui.ACCENT); setPadding(0, (6 * ui.d).toInt(), 0, 0) }
         box.addView(live)
         lateinit var pad: CalibrationPad
@@ -1213,23 +1252,23 @@ object Calibration {
         pad = CalibrationPad(ctx, cfg) { p, stylus ->
             if (!stylus) sawFinger = true
             val s = pad.samples
-            live.text = if (s.isEmpty()) "Druck jetzt: %.2f  (Finger – kein echter Druck)".format(p)
-            else "Druck jetzt: %.2f · deine Spanne bisher: %.2f – %.2f".format(p, s.min(), s.max())
+            live.text = if (s.isEmpty()) String.format(L.locale, L.t("Druck jetzt: %.2f  (Finger – kein echter Druck)"), p)
+            else String.format(L.locale, L.t("Druck jetzt: %.2f · deine Spanne bisher: %.2f – %.2f"), p, s.min(), s.max())
         }
         box.addView(pad)
         // alles hier gilt für alle Stifte; einzeln nachstellen geht danach im Stift unter „Bearbeiten“
-        ui.label(box, "Für alle Stifte")
-        ui.slider(box, "Druckstärke", 0f, 1f, if (cfg.pen.pressure) cfg.pen.strength else 0f, false, { if (it < 0.03f) "aus" else "${(it * 100).toInt()} %" }) {
+        ui.label(box, L.t("Für alle Stifte"))
+        ui.slider(box, L.t("Druckstärke"), 0f, 1f, if (cfg.pen.pressure) cfg.pen.strength else 0f, false, { if (it < 0.03f) L.t("aus") else "${(it * 100).toInt()} %" }) {
             for (p in cfg.pens) { p.strength = it; p.pressure = it >= 0.03f }
             pad.clear()
         }
         // Härte von Hand gestellt: dann nicht mehr automatisch überschreiben
         var gammaByHand = false
-        fun hardness(g: Float) = when { g < 0.8f -> "weich"; g > 1.25f -> "hart"; else -> "normal" }
-        val hard = ui.slider(box, "Härte", 0.4f, 2.5f, cfg.gamma, true, { hardness(it) }) { cfg.gamma = it; gammaByHand = true; pad.clear() }
+        fun hardness(g: Float) = L.t(when { g < 0.8f -> "weich"; g > 1.25f -> "hart"; else -> "normal" })
+        val hard = ui.slider(box, L.t("Härte"), 0.4f, 2.5f, cfg.gamma, true, { hardness(it) }) { cfg.gamma = it; gammaByHand = true; pad.clear() }
         val info = TextView(ctx).apply {
             textSize = 12f; setTextColor(Ui.TEXT2)
-            text = "Gemessener Bereich: %.2f – %.2f".format(cfg.pLo, cfg.pHi)
+            text = String.format(L.locale, L.t("Gemessener Bereich: %.2f – %.2f"), cfg.pLo, cfg.pHi)
             setPadding(0, (8 * ui.d).toInt(), 0, 0)
         }
         box.addView(info)
@@ -1238,8 +1277,8 @@ object Calibration {
         pad.onStrokeEnd = {
             val s = pad.samples.sorted()
             when {
-                s.isEmpty() -> if (sawFinger) info.text = "Mit dem Finger gibt es keinen Druck – bitte mit dem Stift schreiben."
-                s.size < 40 -> info.text = "Weiterschreiben … (${s.size}/40 Messpunkte)"
+                s.isEmpty() -> if (sawFinger) info.text = L.t("Mit dem Finger gibt es keinen Druck – bitte mit dem Stift schreiben.")
+                s.size < 40 -> info.text = L.t("Weiterschreiben … ({0}/40 Messpunkte)", s.size)
                 else -> {
                     val (lo, hi, g) = fit(s)
                     cfg.pLo = lo; cfg.pHi = hi
@@ -1248,17 +1287,17 @@ object Calibration {
                         hard.progress = ToolConfig.toSlider(cfg.gamma, 0.4f, 2.5f)
                         ((hard.parent as? LinearLayout)?.getChildAt(2) as? TextView)?.text = hardness(cfg.gamma)
                     }
-                    info.text = "Automatisch eingestellt: Bereich %.2f – %.2f · Härte %s – weiterschreiben verfeinert es".format(lo, hi, hardness(cfg.gamma))
+                    info.text = String.format(L.locale, L.t("Automatisch eingestellt: Bereich %.2f – %.2f · Härte %s – weiterschreiben verfeinert es"), lo, hi, hardness(cfg.gamma))
                     // nur die letzten ~600 Punkte zählen: so folgt es, wenn man sich umgewöhnt
                     if (pad.samples.size > 600) pad.samples.subList(0, pad.samples.size - 600).clear()
                 }
             }
         }
-        ui.button(box, "Zurücksetzen") {
+        ui.button(box, L.t("Zurücksetzen")) {
             cfg.pLo = 0f; cfg.pHi = 1f; cfg.gamma = 1f; gammaByHand = false
             hard.progress = ToolConfig.toSlider(1f, 0.4f, 2.5f)
             ((hard.parent as? LinearLayout)?.getChildAt(2) as? TextView)?.text = hardness(1f)
-            info.text = "Bereich und Härte zurückgesetzt"
+            info.text = L.t("Bereich und Härte zurückgesetzt")
             pad.clear(); pad.samples.clear()
         }
         dlg = AlertDialog.Builder(ctx).setView(ui.scrolling(box)).setOnDismissListener { cfg.save(); onDone() }.create()

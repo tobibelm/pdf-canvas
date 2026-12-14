@@ -57,7 +57,7 @@ internal fun applySpeechPrefs(e: TextToSpeech, prefs: SharedPreferences, lang: S
 }
 
 private fun voiceTitle(v: Voice, n: Int): String =
-    "Stimme $n · ${v.locale.toLanguageTag()}" + if (v.isNetworkConnectionRequired) " · online" else ""
+    L.t("Stimme {0} · {1}", n, v.locale.toLanguageTag()) + if (v.isNetworkConnectionRequired) " · online" else ""
 
 /** Rubrik „Vorlesen“. [reopen] baut sie nach einer Auswahl neu auf. */
 internal fun buildSpeechSettings(act: Activity, ui: PopupUi, card: LinearLayout, prefs: SharedPreferences, reopen: () -> Unit) {
@@ -71,23 +71,23 @@ internal fun buildSpeechSettings(act: Activity, ui: PopupUi, card: LinearLayout,
     })
 
     // Verhalten beim Vorlesen einer Seite
-    ui.label(card, "Beim Vorlesen")
-    ui.switchRow(card, "Nach der Seite weiterlesen", "Liest die nächste Seite automatisch vor", prefs.getBoolean("ttsContinue", true)) {
+    ui.label(card, L.t("Beim Vorlesen"))
+    ui.switchRow(card, L.t("Nach der Seite weiterlesen"), L.t("Liest die nächste Seite automatisch vor"), prefs.getBoolean("ttsContinue", true)) {
         prefs.edit().putBoolean("ttsContinue", it).apply()
     }
-    ui.label(card, "Springen mit den Pfeilen")
-    ui.segmented(card, listOf("Satz", "Seite"), if (prefs.getString("ttsSkip", "satz") == "seite") 1 else 0) { i ->
+    ui.label(card, L.t("Springen mit den Pfeilen"))
+    ui.segmented(card, listOf(L.t("Satz"), L.t("Seite")), if (prefs.getString("ttsSkip", "satz") == "seite") 1 else 0) { i ->
         prefs.edit().putString("ttsSkip", if (i == 1) "seite" else "satz").apply()
     }
-    ui.hint(card, "„Seite“ springt zur nächsten/vorigen Seite (nur bei „Seite vorlesen“). Die Art lässt sich auch in der Vorlese-Leiste umschalten.")
+    ui.hint(card, L.t("„Seite“ springt zur nächsten/vorigen Seite (nur bei „Seite vorlesen“). Die Art lässt sich auch in der Vorlese-Leiste umschalten."))
 
     // Sprache
-    ui.label(card, "Sprache")
+    ui.label(card, L.t("Sprache"))
     val langs = listOf("auto", "de", "en")
-    ui.segmented(card, listOf("Automatisch", "Deutsch", "Englisch"), langs.indexOf(prefs.getString("ttsLang", "auto")).coerceAtLeast(0)) { i ->
+    ui.segmented(card, listOf(L.t("Automatisch"), L.t("Deutsch"), L.t("Englisch")), langs.indexOf(prefs.getString("ttsLang", "auto")).coerceAtLeast(0)) { i ->
         prefs.edit().putString("ttsLang", langs[i]).apply(); reopen()
     }
-    ui.hint(card, "Automatisch erkennt Deutsch oder Englisch am Text und wechselt die Stimme von Satz zu Satz.")
+    ui.hint(card, L.t("Automatisch erkennt Deutsch oder Englisch am Text und wechselt die Stimme von Satz zu Satz."))
 
     // Verfügbarkeit: zeigt sofort, ob die Engine Deutsch/Englisch überhaupt kann
     val status = android.widget.TextView(act).apply { textSize = 13f; setTextColor(Ui.MUTED); setPadding(0, 0, 0, (4 * ui.d).toInt()) }
@@ -98,20 +98,20 @@ internal fun buildSpeechSettings(act: Activity, ui: PopupUi, card: LinearLayout,
             val e = engine ?: return
             if (!ready) { if (++tries < 20) card.postDelayed(this, 250); return }
             fun ok(lang: String) = localesOf(lang).any { l -> runCatching { e.isLanguageAvailable(l) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE }
-            status.text = "Diese Engine kann: Deutsch ${if (ok("de")) "✓" else "✗"}   Englisch ${if (ok("en")) "✓" else "✗"}"
+            status.text = L.t("Diese Engine kann: Deutsch {0}   Englisch {1}", if (ok("de")) "✓" else "✗", if (ok("en")) "✓" else "✗")
         }
     }, 300)
 
     // Engine
-    ui.label(card, "Sprachausgabe")
-    ui.listRow(card, R.drawable.ic_settings, "Engine wählen", enginePkg?.split('.')?.takeLast(2)?.joinToString(".") ?: "Standard des Geräts") {
+    ui.label(card, L.t("Sprachausgabe"))
+    ui.listRow(card, R.drawable.ic_settings, L.t("Engine wählen"), enginePkg?.split('.')?.takeLast(2)?.joinToString(".") ?: L.t("Standard des Geräts")) {
         val list = runCatching { engine?.engines }.getOrNull().orEmpty()
-        if (!ready || list.isEmpty()) { Toast.makeText(act, "Engines werden noch geladen – gleich nochmal", Toast.LENGTH_SHORT).show(); return@listRow }
-        ui.dialog("Sprachausgabe-Engine", width = 360) { c, close ->
-            ui.listRow(c, R.drawable.ic_check, "Standard des Geräts", if (enginePkg == null) "aktiv" else null) {
+        if (!ready || list.isEmpty()) { Toast.makeText(act, L.t("Engines werden noch geladen – gleich nochmal"), Toast.LENGTH_SHORT).show(); return@listRow }
+        ui.dialog(L.t("Sprachausgabe-Engine"), width = 360) { c, close ->
+            ui.listRow(c, R.drawable.ic_check, L.t("Standard des Geräts"), if (enginePkg == null) L.t("aktiv") else null) {
                 prefs.edit().remove("ttsEngine").apply(); resetSpeech(act); close(); reopen()
             }
-            for (en in list) ui.listRow(c, R.drawable.ic_read, en.label, if (en.name == enginePkg) "aktiv" else null) {
+            for (en in list) ui.listRow(c, R.drawable.ic_read, en.label, if (en.name == enginePkg) L.t("aktiv") else null) {
                 prefs.edit().putString("ttsEngine", en.name).apply(); resetSpeech(act); close(); reopen()
             }
         }
@@ -121,20 +121,20 @@ internal fun buildSpeechSettings(act: Activity, ui: PopupUi, card: LinearLayout,
     for (lang in listOf("de", "en")) {
         if (prefs.getString("ttsLang", "auto").let { it != "auto" && it != lang }) continue
         val cur = prefs.getString("ttsVoice_$lang", null)
-        val name = if (lang == "de") "Deutsch" else "Englisch"
-        ui.listRow(card, R.drawable.ic_speaker, "Stimme $name", if (cur == null) "Automatisch" else "gewählt") {
+        val name = if (lang == "de") L.t("Deutsch") else L.t("Englisch")
+        ui.listRow(card, R.drawable.ic_speaker, L.t("Stimme {0}", name), if (cur == null) L.t("Automatisch") else L.t("gewählt")) {
             val e = engine
             val all = if (ready) runCatching { e?.voices?.toList() }.getOrNull().orEmpty() else emptyList()
             val list = all.filter { it.locale.language == lang }.sortedBy { it.isNetworkConnectionRequired }
             when {
-                !ready -> Toast.makeText(act, "Stimmen werden noch geladen – gleich nochmal", Toast.LENGTH_SHORT).show()
-                list.isEmpty() -> Toast.makeText(act, "Diese Engine hat keine $name-Stimme. Engine wechseln oder in den Android-Einstellungen eine installieren.", Toast.LENGTH_LONG).show()
-                else -> ui.dialog("Stimme $name", width = 340) { c, close ->
-                    ui.listRow(c, R.drawable.ic_check, "Automatisch", if (cur == null) "aktiv" else null) {
+                !ready -> Toast.makeText(act, L.t("Stimmen werden noch geladen – gleich nochmal"), Toast.LENGTH_SHORT).show()
+                list.isEmpty() -> Toast.makeText(act, L.t("Diese Engine hat keine {0}-Stimme. Engine wechseln oder in den Android-Einstellungen eine installieren.", name), Toast.LENGTH_LONG).show()
+                else -> ui.dialog(L.t("Stimme {0}", name), width = 340) { c, close ->
+                    ui.listRow(c, R.drawable.ic_check, L.t("Automatisch"), if (cur == null) L.t("aktiv") else null) {
                         prefs.edit().remove("ttsVoice_$lang").apply(); close(); reopen()
                     }
                     list.forEachIndexed { i, v ->
-                        ui.listRow(c, R.drawable.ic_read, voiceTitle(v, i + 1), if (v.name == cur) "aktiv" else null) {
+                        ui.listRow(c, R.drawable.ic_read, voiceTitle(v, i + 1), if (v.name == cur) L.t("aktiv") else null) {
                             prefs.edit().putString("ttsVoice_$lang", v.name).apply(); close(); reopen()
                         }
                     }
@@ -144,20 +144,20 @@ internal fun buildSpeechSettings(act: Activity, ui: PopupUi, card: LinearLayout,
     }
 
     // Tempo & Klang
-    ui.label(card, "Geschwindigkeit & Klang")
-    ui.slider(card, "Tempo", 0.5f, 2.5f, prefs.getFloat("ttsRate", 1f), false, { "%.2f×".format(it) }) {
+    ui.label(card, L.t("Geschwindigkeit & Klang"))
+    ui.slider(card, L.t("Tempo"), 0.5f, 2.5f, prefs.getFloat("ttsRate", 1f), false, { String.format(L.locale, "%.2f×", it) }) {
         prefs.edit().putFloat("ttsRate", (it * 20).roundToInt() / 20f).apply()
     }
-    ui.slider(card, "Tonhöhe", 0.5f, 1.5f, prefs.getFloat("ttsPitch", 1f), false, { "%.2f".format(it) }) {
+    ui.slider(card, L.t("Tonhöhe"), 0.5f, 1.5f, prefs.getFloat("ttsPitch", 1f), false, { String.format(L.locale, "%.2f", it) }) {
         prefs.edit().putFloat("ttsPitch", (it * 20).roundToInt() / 20f).apply()
     }
 
     fun probe(sample: String) {
         val e = engine
-        if (!ready || e == null) { Toast.makeText(act, "Sprachausgabe startet noch …", Toast.LENGTH_SHORT).show(); return }
+        if (!ready || e == null) { Toast.makeText(act, L.t("Sprachausgabe startet noch …"), Toast.LENGTH_SHORT).show(); return }
         e.stop()
         val lang = pickSpeechLanguage(e, prefs, sample)
-        if (lang == null) { Toast.makeText(act, "Diese Engine kann weder Deutsch noch Englisch.", Toast.LENGTH_LONG).show(); return }
+        if (lang == null) { Toast.makeText(act, L.t("Diese Engine kann weder Deutsch noch Englisch."), Toast.LENGTH_LONG).show(); return }
         applySpeechPrefs(e, prefs, lang)
         var started = false
         e.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
@@ -167,14 +167,14 @@ internal fun buildSpeechSettings(act: Activity, ui: PopupUi, card: LinearLayout,
         })
         e.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "probe")
         card.postDelayed({
-            if (!started && card.isAttachedToWindow) Toast.makeText(act, "Keine Wiedergabe – für diese Sprache fehlt eine Stimme. Eine installieren oder eine andere Engine wählen.", Toast.LENGTH_LONG).show()
+            if (!started && card.isAttachedToWindow) Toast.makeText(act, L.t("Keine Wiedergabe – für diese Sprache fehlt eine Stimme. Eine installieren oder eine andere Engine wählen."), Toast.LENGTH_LONG).show()
         }, 5000)
     }
     val pl = prefs.getString("ttsLang", "auto")
-    if (pl == "auto" || pl == "de") ui.button(card, "Probe anhören (Deutsch)", primary = pl != "en") { probe("Das ist eine Hörprobe. So klingt das Vorlesen mit diesen Einstellungen.") }
-    if (pl == "auto" || pl == "en") ui.button(card, "Probe anhören (Englisch)", primary = pl == "en") { probe("This is a sample. This is how reading aloud sounds with these settings.") }
-    ui.hint(card, "Mehr Stimmen oder Sprachen installierst du in den Sprachausgabe-Einstellungen von Android.")
-    ui.listRow(card, R.drawable.ic_settings, "Android-Sprachausgabe öffnen") {
+    if (pl == "auto" || pl == "de") ui.button(card, L.t("Probe anhören (Deutsch)"), primary = pl != "en") { probe("Das ist eine Hörprobe. So klingt das Vorlesen mit diesen Einstellungen.") }
+    if (pl == "auto" || pl == "en") ui.button(card, L.t("Probe anhören (Englisch)"), primary = pl == "en") { probe("This is a sample. This is how reading aloud sounds with these settings.") }
+    ui.hint(card, L.t("Mehr Stimmen oder Sprachen installierst du in den Sprachausgabe-Einstellungen von Android."))
+    ui.listRow(card, R.drawable.ic_settings, L.t("Android-Sprachausgabe öffnen")) {
         runCatching { act.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
             .onFailure { runCatching { act.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) } }
     }

@@ -121,6 +121,18 @@ R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über 
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
 
+### Neu in 0.40.0
+- App auf Englisch: Einstellungen → Aussehen (oder Bibliothek) → „Sprache · Language“: Wie System, Deutsch, English. Zahlen und Datum passen sich an (1.5 statt 1,5).
+- Übersetzer: eigenes Werkzeug wie eine Übersetzer-App (Sprache ▾ ⇄ Sprache ▾), übersetzt offline; Sprachpakete (Deutsch, Englisch, Französisch, Spanisch, Italienisch und rund 50 weitere) einmal laden. Markierten PDF-Text übersetzen: Übersetzen-Symbol in der Textauswahl.
+- Schnelleingabe wie Raycast: leeres Feld zeigt Befehle (Übersetzen, Umrechnen, Rechnen, Konstanten); „Hand in Englisch“ übersetzt direkt; passt nichts, wird Übersetzen angeboten.
+- Umrechner versteht jede Schreibweise (qm, m2, m^2, sq m, square meter, Kubikmeter, cbm …), alle SI-Vorsätze (pm, nm, Gm, Megawatt …), ganze Sätze („wie viele Meilen sind 5 km“, „convert 5 km to miles“) und Rechnungen im Betrag („10:4 m in cm“). Neue Einheiten: Daten (B, kB, GB, KiB, bit), Kraft, yd, acre, Gallone, Unze, Woche, Monat, Jahr, kcal, Seemeile, Lichtjahr.
+- Rechner: „:“ rechnet als geteilt.
+- Blättern: Einstellungen → Seiten & Blättern: Scrollen, Blättern ↕ oder Blättern ↔ (wie Folien, ganze Seite im Bild).
+- Unendliche Leinwand: Knopf „Zurück zum Inhalt“, wenn das Geschriebene aus dem Bild ist.
+- Frühere Fassungen: erst ansehen – das Dokument zeigt die Fassung zum Durchscrollen, oben „Zurück“ oder „Wiederherstellen“.
+- Erkennen lernt vorsichtig aus deinen Korrekturen (erst nach mehrfacher gleicher Korrektur, abschaltbar und löschbar); neues Erkennen-Symbol.
+- Einstellungen neu gegliedert mit klaren Beschriftungen.
+
 ### Neu in 0.39.1
 - Umrechner im Rechner neu und übersichtlicher, umschaltbar „Tasten | Tastatur“ wie der Rechner:
   - Tasten: Größe als Auswahlfeld statt 15 Chips, Wert und Ergebnis mit Einheit ▾, ⇅ tauscht, die übrigen Einheiten nur auf „Alle Einheiten anzeigen“. Neue Größe „Währung“ mit EZB-Kursen.

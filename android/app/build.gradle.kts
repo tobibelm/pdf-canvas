@@ -10,8 +10,8 @@ android {
         applicationId = "de.belm.pdfcanvas"
         minSdk = 29          // MatePad Pro 2019 = Android 10
         targetSdk = 36
-        versionCode = 142
-        versionName = "0.39.1"
+        versionCode = 143
+        versionName = "0.40.0"
     }
 
     // Fester Schlüssel im Projekt (keystore/pdf-canvas.keystore): Updates lassen sich von jedem Rechner aus
@@ -64,6 +64,9 @@ dependencies {
     implementation("androidx.core:core:1.13.1")
     // ML Kit Digital Ink – Handschrift erkennen, läuft auf dem Gerät; Sprachmodell (~20 MB) wird einmal geladen
     implementation("com.google.mlkit:digital-ink-recognition:18.1.0")
+    // Übersetzer: Sprachpakete werden bei Bedarf geladen und laufen dann offline; Sprache erkennen ist eingebaut
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation("com.google.mlkit:language-id:17.0.6")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16")

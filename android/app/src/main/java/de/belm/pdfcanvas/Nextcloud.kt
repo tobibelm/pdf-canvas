@@ -85,7 +85,7 @@ object Nextcloud {
             it is java.net.NoRouteToHostException || it is java.io.InterruptedIOException
     }
 
-    class Conflict : Exception("Die Datei wurde inzwischen woanders geändert")
+    class Conflict : Exception(L.t("Die Datei wurde inzwischen woanders geändert"))
 
     /** Was mit der PDF passiert: Original überschreiben oder Kopie daneben. */
     enum class Mode { ORIGINAL, COPY }
@@ -116,7 +116,7 @@ object Nextcloud {
      * Zwei Fassungen: in der Nextcloud liegt ein Stand, den dieses Gerät nicht kennt.
      * [remoteSaved]: Zeitpunkt der Notizen dort (0 = unbekannt, z. B. PDF am PC geändert).
      */
-    class Clash(val remoteSaved: Long, val pdfOnly: Boolean) : Exception("Zwei Fassungen")
+    class Clash(val remoteSaved: Long, val pdfOnly: Boolean) : Exception(L.t("Zwei Fassungen"))
 
     /** Notizen aus der Nextcloud mit ihrem Stand. */
     class Remote(val json: String, val etag: String?) {
@@ -320,9 +320,9 @@ object Nextcloud {
         val r = req(c, folder.trimEnd('/') + "/").header("Depth", "1")
             .method("PROPFIND", propfindBody.toRequestBody("application/xml; charset=utf-8".toMediaType())).build()
         http.newCall(r).execute().use { resp ->
-            if (resp.code == 401) throw IllegalStateException("Anmeldung abgelehnt – Benutzer oder Passwort falsch")
-            if (resp.code == 404) throw IllegalStateException("Ordner nicht gefunden: $folder")
-            if (resp.code != 207) throw IllegalStateException("Server antwortet mit ${resp.code}")
+            if (resp.code == 401) throw IllegalStateException(L.t("Anmeldung abgelehnt – Benutzer oder Passwort falsch"))
+            if (resp.code == 404) throw IllegalStateException(L.t("Ordner nicht gefunden: {0}", folder))
+            if (resp.code != 207) throw IllegalStateException(L.t("Server antwortet mit {0}", resp.code))
             val all = parse(resp.body!!.string(), c)
             val self = normFolder(folder)
             return all.filter { normFolder(it.path) != self }.sortedWith(compareBy({ !it.dir }, { it.name.lowercase() }))
@@ -384,7 +384,7 @@ object Nextcloud {
 
     fun test(c: Config): String {
         val l = list(c, c.folder)
-        return "${l.count { it.dir }} Ordner, ${l.count { !it.dir && it.name.endsWith(".pdf", true) }} PDFs in ${c.folder}"
+        return L.t("{0} Ordner, {1} PDFs in {2}", l.count { it.dir }, l.count { !it.dir && it.name.endsWith(".pdf", true) }, c.folder)
     }
 
     /** Zugang prüfen und dabei herausfinden, ob es eine Nextcloud ist oder die Adresse direkt auf WebDAV zeigt. */
@@ -396,19 +396,20 @@ object Nextcloud {
         val second = runCatching { direct to test(direct) }
         if (second.isSuccess) return second.getOrThrow()
         val e1 = first.exceptionOrNull()!!; val e2 = second.exceptionOrNull()!!
-        throw if (e2.message?.startsWith("Anmeldung abgelehnt") == true && e1.message?.startsWith("Anmeldung abgelehnt") != true) e2 else e1
+        val denied = L.t("Anmeldung abgelehnt – Benutzer oder Passwort falsch")  // gleicher (übersetzter) Text wie beim Werfen
+        throw if (e2.message == denied && e1.message != denied) e2 else e1
     }
 
     /** Lädt herunter; liefert ETag (oder null). null-Rückgabe von [into] bei 404. */
     fun download(c: Config, path: String, into: File, client: OkHttpClient = http): String? {
         client.newCall(req(c, path).get().build()).execute().use { resp ->
             if (resp.code == 404) { into.delete(); return null }
-            if (!resp.isSuccessful) throw IllegalStateException("Download fehlgeschlagen (${resp.code})")
+            if (!resp.isSuccessful) throw IllegalStateException(L.t("Download fehlgeschlagen ({0})", resp.code))
             // erst in .part, dann umbenennen: ein abgebrochener Download hinterlässt nie eine halbe Datei
             val part = File(into.parentFile, into.name + ".part")
             try {
                 part.outputStream().use { o -> resp.body!!.byteStream().copyTo(o) }
-                if (!part.renameTo(into)) { into.delete(); if (!part.renameTo(into)) throw IllegalStateException("Datei lässt sich nicht speichern") }
+                if (!part.renameTo(into)) { into.delete(); if (!part.renameTo(into)) throw IllegalStateException(L.t("Datei lässt sich nicht speichern")) }
             } catch (e: Throwable) {
                 part.delete(); throw e
             }
@@ -425,12 +426,12 @@ object Nextcloud {
         val r = req(c, from).method("MOVE", null).header("Destination", url(c, to)).header("Overwrite", "F").build()
         http.newCall(r).execute().use { resp ->
             when {
-                resp.code == 401 -> throw IllegalStateException("Anmeldung abgelehnt – Benutzer oder Passwort falsch")
-                resp.code == 404 -> throw IllegalStateException("Datei nicht gefunden")
-                resp.code == 412 -> throw IllegalStateException("Den Namen gibt es schon")
-                resp.code == 409 -> throw IllegalStateException("Zielordner fehlt")
-                resp.code == 423 -> throw IllegalStateException("Datei ist gesperrt")
-                !resp.isSuccessful -> throw IllegalStateException("Umbenennen fehlgeschlagen (${resp.code})")
+                resp.code == 401 -> throw IllegalStateException(L.t("Anmeldung abgelehnt – Benutzer oder Passwort falsch"))
+                resp.code == 404 -> throw IllegalStateException(L.t("Datei nicht gefunden"))
+                resp.code == 412 -> throw IllegalStateException(L.t("Den Namen gibt es schon"))
+                resp.code == 409 -> throw IllegalStateException(L.t("Zielordner fehlt"))
+                resp.code == 423 -> throw IllegalStateException(L.t("Datei ist gesperrt"))
+                !resp.isSuccessful -> throw IllegalStateException(L.t("Umbenennen fehlgeschlagen ({0})", resp.code))
             }
         }
     }
@@ -440,9 +441,9 @@ object Nextcloud {
         http.newCall(req(c, path).delete().build()).execute().use { resp ->
             when {
                 resp.code == 404 -> return // schon weg
-                resp.code == 401 -> throw IllegalStateException("Anmeldung abgelehnt – Benutzer oder Passwort falsch")
-                resp.code == 423 -> throw IllegalStateException("Datei ist gesperrt")
-                !resp.isSuccessful -> throw IllegalStateException("Löschen fehlgeschlagen (${resp.code})")
+                resp.code == 401 -> throw IllegalStateException(L.t("Anmeldung abgelehnt – Benutzer oder Passwort falsch"))
+                resp.code == 423 -> throw IllegalStateException(L.t("Datei ist gesperrt"))
+                !resp.isSuccessful -> throw IllegalStateException(L.t("Löschen fehlgeschlagen ({0})", resp.code))
             }
         }
     }
@@ -502,8 +503,8 @@ object Nextcloud {
         else if (mustBeNew) b.header("If-None-Match", "*")
         http.newCall(b.build()).execute().use { resp ->
             if (resp.code == 412) throw Conflict()
-            if (resp.code == 409) throw IllegalStateException("Zielordner fehlt auf dem Server")
-            if (!resp.isSuccessful) throw IllegalStateException("Upload fehlgeschlagen (${resp.code})")
+            if (resp.code == 409) throw IllegalStateException(L.t("Zielordner fehlt auf dem Server"))
+            if (!resp.isSuccessful) throw IllegalStateException(L.t("Upload fehlgeschlagen ({0})", resp.code))
             return etagOf(resp)
         }
     }
@@ -518,7 +519,7 @@ object Nextcloud {
             .method("PROPFIND", propfindBody.toRequestBody("application/xml; charset=utf-8".toMediaType())).build()
         http.newCall(r).execute().use { resp ->
             if (resp.code == 404) return null
-            if (resp.code != 207) throw IllegalStateException("Server antwortet mit ${resp.code}")
+            if (resp.code != 207) throw IllegalStateException(L.t("Server antwortet mit {0}", resp.code))
             return parse(resp.body!!.string(), c).firstOrNull()?.etag
         }
     }
@@ -529,9 +530,9 @@ object Nextcloud {
      * Liefert eine kurze Meldung.
      */
     fun push(ctx: Context, sha: String, pdf: File, inkJson: String, original: File, imgDir: File? = null, force: Boolean = false): String {
-        val l = link(ctx, sha) ?: throw IllegalStateException("Diese PDF kommt nicht vom WebDAV-Server")
-        val c = config(ctx, l.acc) ?: throw IllegalStateException("WebDAV ist nicht eingerichtet")
-        val target = l.target ?: throw IllegalStateException("Noch nicht festgelegt, wohin die PDF soll")
+        val l = link(ctx, sha) ?: throw IllegalStateException(L.t("Diese PDF kommt nicht vom WebDAV-Server"))
+        val c = config(ctx, l.acc) ?: throw IllegalStateException(L.t("WebDAV ist nicht eingerichtet"))
+        val target = l.target ?: throw IllegalStateException(L.t("Noch nicht festgelegt, wohin die PDF soll"))
         followMove(ctx, c, l, sha)
         if (!force) {
             val inkNow = stat(c, l.inkPath(sha))
@@ -722,7 +723,7 @@ object Nextcloud {
         tmp.delete()
         // keine Fehlerseite/abgeschnittene Datei als Notizen übernehmen
         // (nur die Form prüfen: ein ganzer org.json-Baum bräuchte bei vollen Skripten Hunderte MB – gelesen wird später sparsam)
-        text.trim().let { t -> if (!t.startsWith("{") || !t.endsWith("}")) throw java.io.IOException("Notizen vom Server unlesbar") }
+        text.trim().let { t -> if (!t.startsWith("{") || !t.endsWith("}")) throw java.io.IOException(L.t("Notizen vom Server unlesbar")) }
         val r = Remote(text, if (fromOld) null else etag ?: stat(c, l.inkPath(sha)))
         if (imgDir != null) for (n in imageNames(r.json)) {
             val f = File(imgDir, n)
@@ -773,8 +774,8 @@ object Nextcloud {
     /** Ordner anlegen (für die Ordner-Auswahl). */
     fun makeFolder(c: Config, path: String) {
         http.newCall(req(c, path).method("MKCOL", null).build()).execute().use { resp ->
-            if (resp.code == 405) throw IllegalStateException("Den Ordner gibt es schon")
-            if (!resp.isSuccessful) throw IllegalStateException("Ordner anlegen fehlgeschlagen (${resp.code})")
+            if (resp.code == 405) throw IllegalStateException(L.t("Den Ordner gibt es schon"))
+            if (!resp.isSuccessful) throw IllegalStateException(L.t("Ordner anlegen fehlgeschlagen ({0})", resp.code))
         }
     }
 
@@ -783,7 +784,7 @@ object Nextcloud {
      * wird „Name (2).pdf“ usw. genommen – nie eine fremde Datei überschrieben. Liefert den Pfad.
      */
     fun uploadNew(ctx: Context, sha: String, file: File, folder: String, name: String, acc: String = ""): String {
-        val c = config(ctx, acc) ?: throw IllegalStateException("WebDAV ist nicht eingerichtet")
+        val c = config(ctx, acc) ?: throw IllegalStateException(L.t("WebDAV ist nicht eingerichtet"))
         val base = name.removeSuffix(".pdf").removeSuffix(".PDF")
         val dir = normFolder(folder).trimEnd('/')
         for (k in 1..50) {
@@ -794,7 +795,7 @@ object Nextcloud {
                 return path
             } catch (e: Conflict) { /* Name vergeben, nächster */ }
         }
-        throw IllegalStateException("Kein freier Dateiname gefunden")
+        throw IllegalStateException(L.t("Kein freier Dateiname gefunden"))
     }
 
     /** Sauberes Original eines überschriebenen Skripts holen (null, wenn es keins gibt). */
