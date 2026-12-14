@@ -155,7 +155,7 @@ internal val EN_CALC: Map<String, String> = mapOf(
     "Antippen setzt das Kürzel in die Rechnung. Im Tastatur-Modus lassen sie sich auch direkt tippen (z. B. eps0, ε0, q, c)." to
         "Tap to put the symbol into the calculation. In keyboard mode you can also type them directly (e.g. eps0, ε0, q, c).",
     "Keine Konstante gefunden" to "No constant found",
-    "Größe" to "Quantity",
+    "Größe" to "Size",
     "Wechselkurse werden geladen …" to "Loading exchange rates …",
     "Wechselkurse nicht ladbar (kein Internet?)" to "Can't load exchange rates (no internet?)",
     "Einheiten tauschen" to "Swap units",
@@ -307,4 +307,13 @@ internal val EN_CALC: Map<String, String> = mapOf(
     "Ergebnis-Vorschau ausschalten?" to "Turn off result preview?",
     "Wieder einschalten: Einstellungen → Schreiben → Rechnen mit „=“." to "Turn on again: Settings → Writing → Calculate with “=”.",
     "Ausschalten" to "Turn off",
+    "Einheit ergänzen – antippen und weitertippen" to "Complete unit – tap and keep typing",
+    "Graph einfügen: f(x) = {0}" to "Insert graph: f(x) = {0}",
+    "Antippen oder Enter · auf der Seite doppelt antippen zum Bearbeiten" to "Tap or Enter · double-tap on the page to edit",
+    "Keine Funktion von x erkannt – z. B. sin(x) oder x^2 - 1" to "No function of x recognized – e.g. sin(x) or x^2 - 1",
+    "sin(x) · x^2 - 1 · plot 1/x" to "sin(x) · x^2 - 1 · plot 1/x",
+    "Funktion von x …" to "Function of x …",
+    "Zurück zum Inhalt" to "Back to content",
+    "Vorige Stelle mit Inhalt" to "Previous content",
+    "Nächste Stelle mit Inhalt" to "Next content",
 )

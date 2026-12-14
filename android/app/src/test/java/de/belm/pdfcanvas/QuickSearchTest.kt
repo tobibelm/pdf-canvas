@@ -49,4 +49,36 @@ class QuickSearchTest {
         assertTrue(hits("sin").any { it.complete == "sin(" })
         assertTrue(hits("wurzel").any { it.complete == "sqrt(" })
     }
+
+    @Test fun graphErkennen() {
+        val c = EtCalc()
+        assertEquals("sin(x)", QuickSearch.graphFn("plot sin(x)", c))
+        assertEquals("x^2", QuickSearch.graphFn("f(x) = x^2", c))
+        assertEquals("2x+1", QuickSearch.graphFn("2x+1", c))
+        // „plot …“ steht vorn, auch wenn es mehr Treffer gibt
+        assertEquals("x^2", hits("plot x^2").first().graph)
+        // keine Funktion: Text, Rechnung ohne x, Unsinn
+        assertEquals(null, QuickSearch.graphFn("Hand in Englisch", c))
+        assertEquals(null, QuickSearch.graphFn("3+4", c))
+        assertEquals(null, QuickSearch.graphFn("max marks", c))
+        // Befehl „Graph“ gewählt: jeder gültige Ausdruck
+        assertEquals("5", QuickSearch.graphFn("5", c, force = true))
+    }
+
+    @Test fun einheitErgaenzen() {
+        val fills = hits("5 km in mei").mapNotNull { it.fill }
+        assertTrue(fills.toString(), fills.any { it.startsWith("5 km in ") && it != "5 km in mei" })
+        // fertige Einheit: kein Vorschlag
+        assertTrue(hits("5 km in mi").none { it.fill != null })
+        // Text ohne Zahl: keine Einheiten
+        assertTrue(hits("Hand").none { it.fill != null })
+    }
+
+    @Test fun inhaltsGruppen() {
+        val r = groupRects(listOf(android.graphics.RectF(0f, 0f, 50f, 20f), android.graphics.RectF(60f, 0f, 90f, 20f),
+            android.graphics.RectF(2000f, 2000f, 2050f, 2020f)), 200f)
+        assertEquals(2, r.size)
+        assertEquals(90f, r[0].right)
+        assertEquals(2000f, r[1].left)
+    }
 }

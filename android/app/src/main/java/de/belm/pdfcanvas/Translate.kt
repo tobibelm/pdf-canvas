@@ -1,7 +1,6 @@
 package de.belm.pdfcanvas
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.view.Gravity
@@ -200,16 +199,6 @@ class TranslatePanel(private val ctx: Context, private val onInsert: (String) ->
         }
         act("Auf Seite", true) { out.text.toString().ifBlank { null }?.let { onInsert(it) } }
         root.addView(acts)
-        // andere Übersetzer-Apps (Google Übersetzer, DeepL …) bleiben erreichbar
-        root.addView(TextView(ctx).apply {
-            text = L.t("Mit anderer App übersetzen …"); textSize = 13f; setTextColor(Ui.ACCENT); setPadding(px(4f), px(10f), px(4f), px(2f))
-            setOnClickListener {
-                val i = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
-                    .putExtra(Intent.EXTRA_PROCESS_TEXT, input.text.toString()).putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-                if (ctx.packageManager.queryIntentActivities(i, 0).isEmpty()) android.widget.Toast.makeText(ctx, L.t("Keine andere Übersetzer-App installiert"), android.widget.Toast.LENGTH_LONG).show()
-                else ctx.startActivity(Intent.createChooser(i, L.t("Übersetzen mit …")))
-            }
-        })
         input.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) {
                 prefs.edit().putString("text", s?.toString().orEmpty().take(5000)).apply()

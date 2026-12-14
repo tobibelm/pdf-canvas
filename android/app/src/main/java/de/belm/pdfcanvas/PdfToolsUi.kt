@@ -184,7 +184,7 @@ internal class PdfToolsUi(
                     })
                     ui.slider(c, L.t("Größe"), 20f, 140f, size, false, { "${it.toInt()} pt" }) { size = it; upd() }
                     ui.slider(c, L.t("Deckkraft"), 0.1f, 0.8f, opacity, false, { "${(it * 100).toInt()} %" }) { opacity = it; upd() }
-                    ui.label(c, L.t("Ausrichtung"))
+                    ui.label(c, L.tc("Ausrichtung", "align"))
                     ui.segmented(c, listOf(L.t("Diagonal"), L.t("Waagerecht")), 0) { angle = if (it == 0) 45f else 0f; upd() }
                     val range = ui.field(c, L.t("Seiten (leer = alle)"), "", L.t("z. B. 1-3, 5"), type = InputType.TYPE_CLASS_PHONE)
                     upd()
@@ -214,7 +214,7 @@ internal class PdfToolsUi(
                     }
                     fmt.addTextChangedListener(watcher); start.addTextChangedListener(watcher)
                     ui.slider(c, L.t("Schriftgröße"), 6f, 36f, nsize, false, { "${it.toInt()} pt" }) { nsize = it; upd() }
-                    ui.label(c, L.t("Ausrichtung"))
+                    ui.label(c, L.tc("Ausrichtung", "align"))
                     ui.segmented(c, listOf(L.t("Links"), L.t("Mitte"), L.t("Rechts")), align) { align = it; upd() }
                     ui.label(c, L.t("Ort"))
                     ui.segmented(c, listOf(L.t("Unten"), L.t("Oben")), 0) { top = it == 1; upd() }

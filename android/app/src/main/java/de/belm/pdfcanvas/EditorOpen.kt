@@ -1,9 +1,14 @@
 package de.belm.pdfcanvas
 
 import android.content.Intent
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import de.belm.pdfcanvas.EditorActivity.Companion.REQ_OPEN
@@ -74,7 +79,7 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                     }
                 }
                 ncFile != null && ncPath != null -> {
-                    val imported = store.importFile(ncFile) { step("Kopieren", it) }
+                    val imported = store.importFile(ncFile) { step("Wird kopiert", it) }
                     ncFile.delete()
                     val src = if (noMap) null else originalOf(imported, ncPath, Nextcloud.shaFor(this, ncPath, ncAcc), ncAcc) { step("Datei prüfen") }
                     val it = src ?: imported
@@ -111,7 +116,7 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                     if (known != null) { store.touchRecent(known.uri, known.name, known.sha); known.sha } else {
                         val name = timedOrNull(3000) { store.displayName(uri) } ?: prev?.name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Dokument.pdf"
                         val imported: String? = try {
-                            importWatched(uri, sizeIn(st), if (prev != null) 12_000 else 30_000) { step("Kopieren", it) }
+                            importWatched(uri, sizeIn(st), if (prev != null) 12_000 else 30_000) { step("Wird kopiert", it) }
                         } catch (e: Exception) {
                             // offline (z. B. „Öffnen mit“ aus der Nextcloud-App ohne Netz): letzte Fassung aus der App, sonst gleichnamige
                             offline = prev ?: store.recents().filter { it.name == name && store.pdfFile(it.sha).exists() }.singleOrNull()
@@ -192,7 +197,7 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                 java.util.concurrent.FutureTask(java.util.concurrent.Callable { store.parseInk(t) }).also { Thread(it, "ink-parse").start() }
             }
             val textDir = File(filesDir, "text").apply { mkdirs() }
-            step("PDF öffnen")
+            step("PDF wird geöffnet")
             val r = PageRenderer.open(store.shownPdf(s), File(textDir, "$s.sizes")) { i, n -> step("Seiten lesen", i / n.toFloat()) }
             lap("pdf")
             var idx0: DocIndex? = null
@@ -671,7 +676,7 @@ internal class AlreadyOpen(val sha: String, name: String) : Exception(L.t("„{0
  */
 internal enum class Merge { APPLIED, NOT_OURS, NEWER_NOTES }
 
-internal fun EditorActivity.applyExternal(s: Session, emb: PdfExporter.Embedded): Merge {
+internal fun EditorActivity.applyExternal(s: Session, emb: PdfExporter.Embedded, flash: Boolean = false): Merge {
     if (s.superseded || emb.source != s.sha || !sessions.contains(s)) return Merge.NOT_OURS
     // in der Datei stehen Notizen, die neuer sind als unser letztes Speichern dorthin: ein anderes Gerät hat mit der App
     // gespeichert. Nur die Anmerkungen zu übernehmen und dann zu speichern, würde dessen Notizen überschreiben.
@@ -688,8 +693,79 @@ internal fun EditorActivity.applyExternal(s: Session, emb: PdfExporter.Embedded)
     // auch ohne Änderung abschließen: sonst hinge der offene Vorher-Stand an der nächsten, fremden Rückgängig-Aktion
     if (!AnnotSync.apply(s.doc, ch)) { v.history.commit(s.doc); return Merge.APPLIED }
     v.changed(ch.pages.keys)
-    toast(L.t("Änderungen aus der PDF übernommen"))
+    if (!flash) { toast(L.t("Änderungen aus der PDF übernommen")); return Merge.APPLIED }
+    // Neues und Geändertes kurz aufleuchten lassen, Pille mit Rückgängig
+    val rects = HashMap<Int, List<RectF>>()
+    var n = 0
+    for ((id, pc) in ch.pages) {
+        val i = s.doc.layout.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: continue
+        val rs = ArrayList<RectF>()
+        (pc.added.strokes + pc.strokes.flatMap { it.new }).forEach { rs.add(RectF(it.minX, it.minY, it.maxX, it.maxY)) }
+        (pc.added.texts + pc.texts.flatMap { it.new }).forEach { rs.add(it.bounds()) }
+        (pc.added.highlights + pc.highlights.flatMap { it.new }).forEach { h -> var k = 0; while (k + 3 < h.rects.size) { rs.add(RectF(h.rects[k], h.rects[k + 1], h.rects[k + 2], h.rects[k + 3])); k += 4 } }
+        n += pc.added.strokes.size + pc.added.texts.size + pc.added.highlights.size + pc.strokes.size + pc.texts.size + pc.highlights.size
+        if (rs.isNotEmpty()) rects[i] = rs
+    }
+    v.flash(rects)
+    undoPill(pane, if (n == 1) L.t("1 Änderung aus anderer App übernommen") else L.t("{0} Änderungen aus anderer App übernommen", n)) { v.undo(); updateUndo() }
     return Merge.APPLIED
+}
+
+/**
+ * Zurück in der App: wurde die gespeicherte PDF eines offenen Dokuments inzwischen in einem anderen Programm geändert
+ * (Xodo …), die Änderungen gleich übernehmen – nicht erst beim nächsten Speichern fragen. Schwierige Fälle (Seiten
+ * eingefügt, neuere Notizen eines anderen Geräts, Datei nicht lesbar) bleiben beim Speichern-Dialog.
+ */
+internal fun EditorActivity.adoptTargetChanges() {
+    for (p in panes) {
+        val s = p.s ?: continue
+        val sha = s.sha
+        if (s.superseded || sha in exporting || sha in clashPending || prefs.getBoolean("foreignPages_$sha", false)) continue
+        val saf = target(sha) ?: continue
+        val known = prefs.getString("exTail_$sha", null) ?: continue
+        io.execute {
+            val now = targetStamp(saf) ?: return@execute
+            if (now == known || PendingWrites.unfinished(this, sha)) return@execute
+            val f = File(cacheDir, "adopt-$sha.pdf")
+            val emb = try {
+                if (contentResolver.openInputStream(saf)?.use { i -> f.outputStream().use { i.copyTo(it) } } == null) return@execute
+                // Seiten woanders eingefügt/gelöscht: Notizen passen nicht mehr Seite für Seite – das klärt der Speichern-Dialog
+                val pages = prefs.getInt("exPages_$sha", -1)
+                if (pages > 0 && pdfPageCount(f) != pages) return@execute
+                runCatching { PdfExporter.readEmbedded(this, f, cacheDir, imgDir) { false } }.getOrNull() ?: return@execute
+            } finally { f.delete() }
+            main.post {
+                // inzwischen selbst gespeichert oder Dokument zu: nichts tun
+                if (isDestroyed || p.s !== s || sha in exporting || prefs.getString("exTail_$sha", null) != known) return@post
+                if (applyExternal(s, emb, flash = true) != Merge.APPLIED) return@post
+                // dieser Stand der Datei ist übernommen; die PDF wird mit unseren Notizen neu geschrieben (wie sonst auch)
+                prefs.edit().putString("exTail_$sha", now).apply()
+                if (emb.changes?.pages?.values?.any { !it.isEmpty } == true) setPdfDirty(sha, true)
+            }
+        }
+    }
+}
+
+/** Kleine Pille unten im Fenster mit einer Aktion (z. B. Rückgängig); verschwindet nach ein paar Sekunden. */
+internal fun EditorActivity.undoPill(pane: Pane, msg: String, undo: () -> Unit) {
+    val d = ui.d
+    fun px(v: Float) = (v * d).toInt()
+    val pill = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        background = GradientDrawable().apply { cornerRadius = 100 * d; setColor(Ui.DEEP); setStroke(px(1f), Ui.LINE_STRONG) }
+        elevation = 6 * d
+        setPadding(px(16f), px(4f), px(4f), px(4f))
+        addView(TextView(this@undoPill).apply { text = msg; textSize = 14f; setTextColor(Ui.TEXT) })
+    }
+    val gone = Runnable { pill.animate().alpha(0f).setDuration(200).withEndAction { (pill.parent as? ViewGroup)?.removeView(pill) } }
+    pill.addView(TextView(this).apply {
+        text = L.t("Rückgängig"); textSize = 14f; setTextColor(Ui.ACCENT); paint.isFakeBoldText = true
+        setPadding(px(14f), px(8f), px(14f), px(8f))
+        foreground = getDrawable(R.drawable.bar_button)
+        setOnClickListener { undo(); pill.removeCallbacks(gone); gone.run() }
+    })
+    pane.frame.addView(pill, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(24f) })
+    pill.postDelayed(gone, 8000)
 }
 
 

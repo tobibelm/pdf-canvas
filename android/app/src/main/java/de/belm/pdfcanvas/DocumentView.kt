@@ -700,7 +700,58 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     /** Leinwand: alles Geschriebene ins Bild holen (passend gezoomt, mittig). */
     fun showCanvasContent() {
         val d = doc ?: return
-        val c = d.layout.firstOrNull()?.let { d.peek(it.id)?.contentBounds() } ?: return
+        showCanvasRect(d.layout.firstOrNull()?.let { d.peek(it.id)?.contentBounds() } ?: return)
+    }
+
+    /** Aus einer anderen App übernommen: kurz aufleuchten lassen (Seiten-Index → Flächen in Seiten-Koordinaten). */
+    private var flashRects: Map<Int, List<RectF>> = emptyMap()
+    private var flashT0 = 0L
+    private val flashPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    fun flash(rects: Map<Int, List<RectF>>) { flashRects = rects; flashT0 = android.os.SystemClock.uptimeMillis(); invalidate() }
+
+    private fun drawFlash(c: Canvas, rs: List<RectF>) {
+        val t = (android.os.SystemClock.uptimeMillis() - flashT0) / 3500f
+        if (t >= 1f) { flashRects = emptyMap(); return }
+        // ruhig stehen, am Ende ausblenden
+        val a = if (t < 0.7f) 1f else (1f - t) / 0.3f
+        val pad = 4f
+        flashPaint.style = Paint.Style.FILL
+        flashPaint.color = (Ui.ACCENT and 0xFFFFFF) or ((0x38 * a).toInt() shl 24)
+        for (r in rs) c.drawRoundRect(r.left - pad, r.top - pad, r.right + pad, r.bottom + pad, 4f, 4f, flashPaint)
+        flashPaint.style = Paint.Style.STROKE
+        flashPaint.strokeWidth = 2f / scale * density
+        flashPaint.color = (Ui.ACCENT and 0xFFFFFF) or ((0xDD * a).toInt() shl 24)
+        for (r in rs) c.drawRoundRect(r.left - pad, r.top - pad, r.right + pad, r.bottom + pad, 4f, 4f, flashPaint)
+        postInvalidateOnAnimation()
+    }
+
+    private var groupsKey = 0L
+    private var groupsCache: List<RectF> = emptyList()
+
+    /** Leinwand: getrennte Stellen mit Inhalt (für die Pfeile). Zwischengespeichert, solange sich die Anzahl der Objekte nicht ändert. */
+    fun canvasGroups(fresh: Boolean = false): List<RectF> {
+        val d = doc ?: return emptyList()
+        val p = d.layout.firstOrNull()?.let { d.peek(it.id) } ?: return emptyList()
+        val k = System.identityHashCode(p).toLong() * 31 + p.strokes.size * 7919L + p.texts.size * 104729L + p.images.size * 1299709L + p.highlights.size
+        if (fresh || k != groupsKey) { groupsCache = p.contentGroups(); groupsKey = k }
+        return groupsCache
+    }
+
+    /** Leinwand: zur nächsten ([dir] = 1) bzw. vorigen Stelle mit Inhalt; ist keine im Bild, zur nächstgelegenen. */
+    fun canvasStep(dir: Int) {
+        val g = canvasGroups(fresh = true)
+        val vis = visiblePageRect(0) ?: return
+        if (g.isEmpty()) return
+        fun overlap(r: RectF) = RectF().let { if (it.setIntersect(r, vis)) it.width() * it.height() else 0f }
+        val cur = g.indices.maxByOrNull { overlap(g[it]) }?.takeIf { overlap(g[it]) > 0f }
+        val target = if (cur != null) (cur + dir + g.size) % g.size
+            else g.indices.minByOrNull { kotlin.math.hypot(g[it].centerX() - vis.centerX(), g[it].centerY() - vis.centerY()) }!!
+        showCanvasRect(g[target])
+    }
+
+    /** Leinwand: Bereich [c] (Seiten-Koordinaten) ins Bild holen, passend gezoomt, mittig. */
+    private fun showCanvasRect(c: RectF) {
         if (!initialized || width == 0 || sizes.isEmpty()) return
         scroller.forceFinished(true)
         val pad = 24f
@@ -1039,6 +1090,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
                 if (searchFocus.isNotEmpty()) drawSearchRects(canvas, searchFocus, focus = true)
             }
             tsRects[i]?.let { drawTextSel(canvas, it) }
+            flashRects[i]?.let { drawFlash(canvas, it) }
             val c = cur
             if (c != null && inkPage == i && !frontActive) drawStroke(canvas, liveStroke(c))
             if (mode == Mode.LASSO && inkPage == i && lassoN > 1) drawLasso(canvas)
