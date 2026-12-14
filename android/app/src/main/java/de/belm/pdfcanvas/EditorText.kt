@@ -180,45 +180,45 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     // Art als kleiner Knopf mit Menü (Text, Formel, Code, Notiz – und Löschen); Tabelle hat einen eigenen Werkzeug-Knopf
     var kindMenu: (View) -> Unit = {}
     lateinit var kindChip: TextView
-    kindChip = tile(header, "", "Art") { if (pop?.isShowing == true) pop?.dismiss() else kindMenu(kindChip) }
+    kindChip = tile(header, "", L.t("Art")) { if (pop?.isShowing == true) pop?.dismiss() else kindMenu(kindChip) }
     lateinit var widthChip: TextView
     val widthMenu = { anchor: View ->
         val room = room()
         fun on(w: Float) = if (w == 0f) wrapW == 0f else wrapW > 0f && kotlin.math.abs(wrapW - w) < 2f
         val items = ArrayList<Item?>()
         // Automatisch = bricht am Seitenrand um; eigene Breite in mm eintippen oder am rechten Rand des Felds ziehen
-        items.add(Item(if (on(room)) "✓" else "", "Automatisch (bis zum Seitenrand)") { wrapW = room; render() })
-        items.add(Item(if (on(0f)) "✓" else "", "Kein Umbruch (Zeile läuft weiter)") { wrapW = 0f; render() })
+        items.add(Item(if (on(room)) "✓" else "", L.t("Automatisch (bis zum Seitenrand)")) { wrapW = room; render() })
+        items.add(Item(if (on(0f)) "✓" else "", L.t("Kein Umbruch (Zeile läuft weiter)")) { wrapW = 0f; render() })
         val custom = wrapW > 0f && !on(room)
-        items.add(Item(if (custom) "✓" else "", if (custom) "Eigene Breite: %.0f mm …".format(wrapW / 72f * 25.4f) else "Eigene Breite in mm …") {
-            ui.dialog("Breite des Textfelds", width = 340) { c, close ->
-                val f = ui.field(c, "Breite in mm", "%.0f".format((if (wrapW > 0f) wrapW else room) / 72f * 25.4f),
+        items.add(Item(if (custom) "✓" else "", if (custom) L.t("Eigene Breite: {0} mm …", "%.0f".format(wrapW / 72f * 25.4f)) else L.t("Eigene Breite in mm …")) {
+            ui.dialog(L.t("Breite des Textfelds"), width = 340) { c, close ->
+                val f = ui.field(c, L.t("Breite in mm"), "%.0f".format((if (wrapW > 0f) wrapW else room) / 72f * 25.4f),
                     type = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL)
-                ui.hint(c, "Tipp: Die Breite lässt sich auch direkt am rechten Rand des Textfelds ziehen.")
-                ui.button(c, "Übernehmen", primary = true) {
+                ui.hint(c, L.t("Tipp: Die Breite lässt sich auch direkt am rechten Rand des Textfelds ziehen."))
+                ui.button(c, L.t("Übernehmen"), primary = true) {
                     val mm = f.text.toString().replace(',', '.').toFloatOrNull()
-                    if (mm == null || mm <= 0f) { toast("Bitte eine Zahl eingeben"); return@button }
+                    if (mm == null || mm <= 0f) { toast(L.t("Bitte eine Zahl eingeben")); return@button }
                     close(); wrapW = (mm / 25.4f * 72f).coerceIn(20f, room); render(); imeWanted(true)
                 }
             }
         })
         popMenu(anchor, items)
     }
-    widthChip = tile(header, "", "Breite") { if (pop?.isShowing == true) pop?.dismiss() else widthMenu(widthChip) }
+    widthChip = tile(header, "", L.t("Breite")) { if (pop?.isShowing == true) pop?.dismiss() else widthMenu(widthChip) }
     lateinit var fontChip: TextView
     val fontMenu = { anchor: View ->
         val items = ArrayList<Item?>()
-        for (e in FontLib.list(this)) items.add(Item(if (e.key == font) "✓" else "", e.label, FontLib.typeface(e.key)) {
+        for (e in FontLib.list(this)) items.add(Item(if (e.key == font) "✓" else "", L.t(e.label), FontLib.typeface(e.key)) {
             font = e.key; prefs.edit().putString("textFont", e.key).apply(); render()
         })
         items.add(null)
-        items.add(Item("+", "Schrift importieren …") { pendingFontImport = true; startActivityForResult(fontPickIntent(), EditorActivity.REQ_FONT) })
+        items.add(Item("+", L.t("Schrift importieren …")) { pendingFontImport = true; startActivityForResult(fontPickIntent(), EditorActivity.REQ_FONT) })
         popMenu(anchor, items)
     }
-    fontChip = tile(header, "", "Schrift") { if (pop?.isShowing == true) pop?.dismiss() else fontMenu(fontChip) }
+    fontChip = tile(header, "", L.t("Schrift")) { if (pop?.isShowing == true) pop?.dismiss() else fontMenu(fontChip) }
     val sizeLabel = TextView(this).apply { textSize = 13f; setTextColor(Ui.TEXT); gravity = Gravity.CENTER; minWidth = px(46f) }
     val sizeBox = line().apply { setPadding(px(10f), 0, 0, 0) }
-    tile(sizeBox, "−", "Kleiner") { size = (size / 1.15f).coerceAtLeast(6f); render() }
+    tile(sizeBox, "−", L.t("Kleiner")) { size = (size / 1.15f).coerceAtLeast(6f); render() }
     // Größe antippen: übliche Größen oder eine eigene eintippen
     sizeLabel.setOnClickListener { anchor ->
         if (pop?.isShowing == true) { pop?.dismiss(); return@setOnClickListener }
@@ -226,26 +226,26 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
         for (pt in listOf(8, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48))
             items.add(Item(if (kotlin.math.abs(size - pt) < 0.5f) "✓" else "", "$pt pt") { size = pt.toFloat(); render() })
         items.add(null)
-        items.add(Item("…", "Eigene Größe eintippen") {
-            ui.dialog("Schriftgröße", width = 320) { c, close ->
-                val f = ui.field(c, "Größe in pt (6–96)", "%.0f".format(size), type = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        items.add(Item("…", L.t("Eigene Größe eintippen")) {
+            ui.dialog(L.t("Schriftgröße"), width = 320) { c, close ->
+                val f = ui.field(c, L.t("Größe in pt (6–96)"), "%.0f".format(size), type = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL)
                 f.selectAll()
                 fun apply() {
                     val v = f.text.toString().replace(',', '.').toFloatOrNull()
-                    if (v == null) { toast("Bitte eine Zahl eingeben"); return }
+                    if (v == null) { toast(L.t("Bitte eine Zahl eingeben")); return }
                     close(); size = v.coerceIn(6f, 96f); render(); imeWanted(true)
                 }
                 f.setOnEditorActionListener { _, _, _ -> apply(); true }
-                ui.button(c, "Übernehmen", primary = true) { apply() }
+                ui.button(c, L.t("Übernehmen"), primary = true) { apply() }
             }
         })
         popMenu(anchor, items)
     }
     sizeBox.addView(sizeLabel)
-    tile(sizeBox, "+", "Größer") { size = (size * 1.15f).coerceAtMost(96f); render() }
+    tile(sizeBox, "+", L.t("Größer")) { size = (size * 1.15f).coerceAtMost(96f); render() }
     header.addView(sizeBox)
     colorDot = View(this).apply {
-        contentDescription = "Farbe"; tooltipText = "Farbe"
+        contentDescription = L.t("Farbe"); tooltipText = L.t("Farbe")
         setOnClickListener { v -> if (pop?.isShowing == true) pop?.dismiss() else showColors(v) }
     }
     header.removeView(sizeBox)
@@ -328,9 +328,9 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     fun customColor(initial: Int, onPick: (Int) -> Unit) {
         pop?.dismiss()
         var picked = initial or 0xFF000000.toInt()
-        ui.dialog("Eigene Farbe") { c, close ->
+        ui.dialog(L.t("Eigene Farbe")) { c, close ->
             ui.colorPicker(c, picked, ToolConfig.PEN_COLORS) { picked = it or 0xFF000000.toInt() }
-            ui.button(c, "Übernehmen", primary = true) { close(); onPick(picked); input.post { input.requestFocus() } }
+            ui.button(c, L.t("Übernehmen"), primary = true) { close(); onPick(picked); input.post { input.requestFocus() } }
         }
     }
     /** Kachel „eigene Farbe“: kleiner Farbkreis */
@@ -340,7 +340,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
             colors = intArrayOf(0xFFFF4040.toInt(), 0xFFFFD640.toInt(), 0xFF40D060.toInt(), 0xFF40B0FF.toInt(), 0xFF8050FF.toInt(), 0xFFFF4040.toInt())
             setStroke(px(1.5f), if (Ui.dark) 0x66FFFFFF else Ui.LINE_STRONG)
         }
-        contentDescription = "Eigene Farbe"; tooltipText = "Eigene Farbe"
+        contentDescription = L.t("Eigene Farbe"); tooltipText = L.t("Eigene Farbe")
         setOnClickListener { onClick() }
     }
     // Füllfarben: hell (durchscheinend), damit Text lesbar bleibt
@@ -351,7 +351,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
                 shape = GradientDrawable.OVAL; setColor(fc ?: 0); setStroke(px(1.5f), if (Ui.dark) 0x66FFFFFF else Ui.LINE_STRONG)
                 if (fc == null) setStroke(px(2f), Ui.NEGATIVE)
             }
-            contentDescription = if (fc == null) "Keine Füllung" else "Füllung"
+            contentDescription = if (fc == null) L.t("Keine Füllung") else L.t("Füllung")
             setOnClickListener {
                 tstyle = (tstyle ?: TableStyle.EMPTY).withFill(cells(), fc).takeUnless { it.isEmpty }
                 pop?.dismiss(); render()
@@ -384,73 +384,73 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
         tstyle = (tstyle ?: TableStyle.EMPTY).withWidths(FloatArray(n) { xs[n] / n }); render()
     }
     fun rowItems(anchor: View, at: IntArray? = null) = listOf(
-        Item("↥", "Zeile darüber einfügen") { tableEdit({ e, p -> TextFormat.addRow(e, p, above = true) }) { s, r, _ -> s.insertRow(r) } },
-        Item("↧", "Zeile darunter einfügen") { tableEdit({ e, p -> TextFormat.addRow(e, p) }) { s, r, _ -> s.insertRow(r + 1) } },
-        Item("↑", "Zeile nach oben") { tableEdit({ e, p -> TextFormat.moveRow(e, p, -1) }) { s, r, _ -> if (r > 0) s.swapRows(r, r - 1) else s } },
-        Item("↓", "Zeile nach unten") { tableEdit({ e, p -> TextFormat.moveRow(e, p, 1) }) { s, r, _ -> if (r + 1 < TextFormat.grid(input.text).size) s.swapRows(r, r + 1) else s } },
+        Item("↥", L.t("Zeile darüber einfügen")) { tableEdit({ e, p -> TextFormat.addRow(e, p, above = true) }) { s, r, _ -> s.insertRow(r) } },
+        Item("↧", L.t("Zeile darunter einfügen")) { tableEdit({ e, p -> TextFormat.addRow(e, p) }) { s, r, _ -> s.insertRow(r + 1) } },
+        Item("↑", L.t("Zeile nach oben")) { tableEdit({ e, p -> TextFormat.moveRow(e, p, -1) }) { s, r, _ -> if (r > 0) s.swapRows(r, r - 1) else s } },
+        Item("↓", L.t("Zeile nach unten")) { tableEdit({ e, p -> TextFormat.moveRow(e, p, 1) }) { s, r, _ -> if (r + 1 < TextFormat.grid(input.text).size) s.swapRows(r, r + 1) else s } },
         null,
-        Item("▧", "Zeile füllen …") { pickFill(anchor, ::rowCells, at) },
-        Item("A", "Textfarbe der Zeile …") { pickTextColor(anchor, ::rowCells, at) },
-        Item("B", "Zeile fett") { boldCells(rowCells()) },
-        Item("▀", "Erste Zeile als Kopfzeile") {
+        Item("▧", L.t("Zeile füllen …")) { pickFill(anchor, ::rowCells, at) },
+        Item("A", L.t("Textfarbe der Zeile …")) { pickTextColor(anchor, ::rowCells, at) },
+        Item("B", L.t("Zeile fett")) { boldCells(rowCells()) },
+        Item("▀", L.t("Erste Zeile als Kopfzeile")) {
             val g = TextFormat.grid(input.text); val head = g.firstOrNull()?.indices?.map { 0 to it } ?: emptyList()
             tstyle = (tstyle ?: TableStyle.EMPTY).withFill(head, 0x33808080); formatCells(head) { f, i -> if (i >= 0) f[i] = f[i] or TextLayout.BOLD }
         },
         null,
-        Item("✕", "Zeile löschen") { val n = TextFormat.grid(input.text).size; tableEdit(TextFormat::removeRow) { s, r, _ -> if (n > 1) s.removeRow(r) else s } },
+        Item("✕", L.t("Zeile löschen")) { val n = TextFormat.grid(input.text).size; tableEdit(TextFormat::removeRow) { s, r, _ -> if (n > 1) s.removeRow(r) else s } },
     )
     fun colItems(anchor: View, at: IntArray? = null) = listOf(
-        Item("↤", "Spalte links einfügen") { tableEdit({ e, p -> TextFormat.addColumn(e, p, left = true) }) { s, _, c -> s.insertCol(c) } },
-        Item("↦", "Spalte rechts einfügen") { tableEdit({ e, p -> TextFormat.addColumn(e, p) }) { s, _, c -> s.insertCol(c + 1) } },
-        Item("←", "Spalte nach links") { tableEdit({ e, p -> TextFormat.moveColumn(e, p, -1) }) { s, _, c -> if (c > 0) s.swapCols(c, c - 1) else s } },
-        Item("→", "Spalte nach rechts") { val n = colCount(); tableEdit({ e, p -> TextFormat.moveColumn(e, p, 1) }) { s, _, c -> if (c + 1 < n) s.swapCols(c, c + 1) else s } },
+        Item("↤", L.t("Spalte links einfügen")) { tableEdit({ e, p -> TextFormat.addColumn(e, p, left = true) }) { s, _, c -> s.insertCol(c) } },
+        Item("↦", L.t("Spalte rechts einfügen")) { tableEdit({ e, p -> TextFormat.addColumn(e, p) }) { s, _, c -> s.insertCol(c + 1) } },
+        Item("←", L.t("Spalte nach links")) { tableEdit({ e, p -> TextFormat.moveColumn(e, p, -1) }) { s, _, c -> if (c > 0) s.swapCols(c, c - 1) else s } },
+        Item("→", L.t("Spalte nach rechts")) { val n = colCount(); tableEdit({ e, p -> TextFormat.moveColumn(e, p, 1) }) { s, _, c -> if (c + 1 < n) s.swapCols(c, c + 1) else s } },
         null,
-        Item("▧", "Spalte füllen …") { pickFill(anchor, ::colCells, at) },
-        Item("A", "Textfarbe der Spalte …") { pickTextColor(anchor, ::colCells, at) },
-        Item("B", "Spalte fett") { boldCells(colCells()) },
+        Item("▧", L.t("Spalte füllen …")) { pickFill(anchor, ::colCells, at) },
+        Item("A", L.t("Textfarbe der Spalte …")) { pickTextColor(anchor, ::colCells, at) },
+        Item("B", L.t("Spalte fett")) { boldCells(colCells()) },
         null,
-        Item("↔", "Feste Breite (Text bricht um)") { fixWidth(true) },
-        Item("⇿", "Breite automatisch") { fixWidth(false) },
-        Item("▥", "Alle Spalten gleich breit") { evenWidths() },
+        Item("↔", L.t("Feste Breite (Text bricht um)")) { fixWidth(true) },
+        Item("⇿", L.t("Breite automatisch")) { fixWidth(false) },
+        Item("▥", L.t("Alle Spalten gleich breit")) { evenWidths() },
         null,
-        Item("✕", "Spalte löschen") { val n = colCount(); tableEdit(TextFormat::removeColumn) { s, _, c -> if (n > 1) s.removeCol(c) else s } },
+        Item("✕", L.t("Spalte löschen")) { val n = colCount(); tableEdit(TextFormat::removeColumn) { s, _, c -> if (n > 1) s.removeCol(c) else s } },
     )
 
     // Werkzeug-Gruppen brechen in weitere Zeilen um, statt seitlich zu scrollen
     val tools = FlowLayout(this, px(4f))
     // Formatierung (Text und Tabelle)
     val fmtGroup = line()
-    fmtBtns.add(TextLayout.BOLD to tile(fmtGroup, styled("B", android.text.style.StyleSpan(android.graphics.Typeface.BOLD)), "Fett") { toggleFmt(TextLayout.BOLD) })
-    fmtBtns.add(TextLayout.ITALIC to tile(fmtGroup, styled("I", android.text.style.StyleSpan(android.graphics.Typeface.ITALIC)), "Kursiv") { toggleFmt(TextLayout.ITALIC) })
-    fmtBtns.add(TextLayout.UNDER to tile(fmtGroup, styled("U", android.text.style.UnderlineSpan()), "Unterstrichen") { toggleFmt(TextLayout.UNDER) })
-    fmtBtns.add(TextLayout.STRIKE to tile(fmtGroup, styled("S", android.text.style.StrikethroughSpan()), "Durchgestrichen") { toggleFmt(TextLayout.STRIKE) })
+    fmtBtns.add(TextLayout.BOLD to tile(fmtGroup, styled("B", android.text.style.StyleSpan(android.graphics.Typeface.BOLD)), L.t("Fett")) { toggleFmt(TextLayout.BOLD) })
+    fmtBtns.add(TextLayout.ITALIC to tile(fmtGroup, styled("I", android.text.style.StyleSpan(android.graphics.Typeface.ITALIC)), L.t("Kursiv")) { toggleFmt(TextLayout.ITALIC) })
+    fmtBtns.add(TextLayout.UNDER to tile(fmtGroup, styled("U", android.text.style.UnderlineSpan()), L.t("Unterstrichen")) { toggleFmt(TextLayout.UNDER) })
+    fmtBtns.add(TextLayout.STRIKE to tile(fmtGroup, styled("S", android.text.style.StrikethroughSpan()), L.t("Durchgestrichen")) { toggleFmt(TextLayout.STRIKE) })
     divider(fmtGroup)
     fun indent(by: Int) { input.setSelection(TextFormat.indent(input.text, input.selectionEnd.coerceAtLeast(0), by)); render() }
     lateinit var listBtn: TextView
-    listBtn = tile(fmtGroup, "≡ ▾", "Liste") {
+    listBtn = tile(fmtGroup, "≡ ▾", L.t("Liste")) {
         if (pop?.isShowing == true) pop?.dismiss() else popMenu(listBtn, listOf(
-            Item("•", "Aufzählung") { list("dot") },
-            Item("1.", "Nummerierte Liste") { list("num") },
-            Item(TextLayout.BOX_OPEN.toString(), "Aufgaben-Liste") { list("box") },
-            Item("→", "Pfeil-Liste") { list("arrow") },
+            Item("•", L.t("Aufzählung")) { list("dot") },
+            Item("1.", L.t("Nummerierte Liste")) { list("num") },
+            Item(TextLayout.BOX_OPEN.toString(), L.t("Aufgaben-Liste")) { list("box") },
+            Item("→", L.t("Pfeil-Liste")) { list("arrow") },
             null,
-            Item("⇥", "Einrücken") { indent(1) },
-            Item("⇤", "Ausrücken") { indent(-1) },
+            Item("⇥", L.t("Einrücken")) { indent(1) },
+            Item("⇤", L.t("Ausrücken")) { indent(-1) },
         ))
     }
     tools.addView(fmtGroup)
     // Tabelle
     val tableGroup = line()
     divider(tableGroup)
-    tile(tableGroup, "⇥", "Nächste Zelle (Tab)") { tableEdit(TextFormat::nextCell) }
+    tile(tableGroup, "⇥", L.t("Nächste Zelle (Tab)")) { tableEdit(TextFormat::nextCell) }
     lateinit var rowBtn: TextView
-    rowBtn = tile(tableGroup, "Zeile ▾", "Zeile") { if (pop?.isShowing == true) pop?.dismiss() else popMenu(rowBtn, rowItems(rowBtn)) }
+    rowBtn = tile(tableGroup, L.t("Zeile ▾"), L.t("Zeile")) { if (pop?.isShowing == true) pop?.dismiss() else popMenu(rowBtn, rowItems(rowBtn)) }
     lateinit var colBtn: TextView
-    colBtn = tile(tableGroup, "Spalte ▾", "Spalte") { if (pop?.isShowing == true) pop?.dismiss() else popMenu(colBtn, colItems(colBtn)) }
+    colBtn = tile(tableGroup, L.t("Spalte ▾"), L.t("Spalte")) { if (pop?.isShowing == true) pop?.dismiss() else popMenu(colBtn, colItems(colBtn)) }
     lateinit var cellFillBtn: TextView
-    cellFillBtn = tile(tableGroup, "▧", "Zellen füllen") { if (pop?.isShowing == true) pop?.dismiss() else pickFill(cellFillBtn, { selectedCells() ?: listOf(here()) }) }
+    cellFillBtn = tile(tableGroup, "▧", L.t("Zellen füllen")) { if (pop?.isShowing == true) pop?.dismiss() else pickFill(cellFillBtn, { selectedCells() ?: listOf(here()) }) }
     lateinit var lineBtn: TextView
-    lineBtn = tile(tableGroup, "▦", "Linienstärke") {
+    lineBtn = tile(tableGroup, "▦", L.t("Linienstärke")) {
         if (pop?.isShowing == true) { pop?.dismiss(); return@tile }
         pop?.dismiss()
         val card = LinearLayout(this).apply {
@@ -475,7 +475,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
             pRow.addView(btn, LinearLayout.LayoutParams(-2, px(34f)).apply { marginEnd = px(4f) })
         }
         card.addView(pRow)
-        ui.slider(card, "Stärke", 0.2f, 4.0f, if (curLw > 0f) curLw else kotlin.math.max(size * 0.05f, 0.4f), false, { "%.1f pt".format(it) }) { setLw(it) }
+        ui.slider(card, L.t("Stärke"), 0.2f, 4.0f, if (curLw > 0f) curLw else kotlin.math.max(size * 0.05f, 0.4f), false, { String.format(L.locale, "%.1f pt", it) }) { setLw(it) }
         card.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         val pw = minOf(card.measuredWidth, root.width - px(24f))
         pop = android.widget.PopupWindow(card, pw, -2, false).apply {
@@ -489,12 +489,12 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     val symGroup = line()
     divider(symGroup)
     lateinit var symBtn: TextView
-    symBtn = tile(symGroup, "Ω", "Sonderzeichen") { if (pop?.isShowing == true) pop?.dismiss() else showSyms(symBtn) }
+    symBtn = tile(symGroup, "Ω", L.t("Sonderzeichen")) { if (pop?.isShowing == true) pop?.dismiss() else showSyms(symBtn) }
     tools.addView(symGroup)
     // Sprache (Code)
     val langGroup = line()
     val langBtns = ArrayList<TextView>()
-    for (l in Syntax.Lang.entries) langBtns.add(tile(langGroup, l.label, l.label) { lang = l.key; render() }.apply { tag = l.key })
+    for (l in Syntax.Lang.entries) langBtns.add(tile(langGroup, L.t(l.label), L.t(l.label)) { lang = l.key; render() }.apply { tag = l.key })
     tools.addView(langGroup)
     val toolsRow: View = tools
 
@@ -574,16 +574,16 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     }
     render = {
         sizeLabel.text = "%.0f pt".format(size)
-        kindChip.text = (if (kind == TextKind.TABLE) "Tabelle" else kind.label) + " ▾"
+        kindChip.text = (if (kind == TextKind.TABLE) L.t("Tabelle") else L.t(kind.label)) + " ▾"
         fontChip.visibility = if (kind == TextKind.TEXT || kind == TextKind.TABLE) View.VISIBLE else View.GONE
         widthChip.visibility = if (kind == TextKind.TEXT) View.VISIBLE else View.GONE
         // aktuelle Breite gleich sehen: Auto, frei (kein Umbruch) oder in mm
-        widthChip.text = "Breite: " + when {
-            wrapW == 0f -> "frei"
+        widthChip.text = L.t("Breite: {0}", when {
+            wrapW == 0f -> L.t("frei")
             kotlin.math.abs(wrapW - room()) < 2f -> "Auto"
             else -> "%.0f mm".format(wrapW / 72f * 25.4f)
-        } + " ▾"
-        fontChip.text = FontLib.label(this, font).let { if (it.length > 12) it.take(11) + "…" else it } + " ▾"
+        }) + " ▾"
+        fontChip.text = L.t(FontLib.label(this, font)).let { if (it.length > 12) it.take(11) + "…" else it } + " ▾"
         fmtGroup.visibility = if (formatted()) View.VISIBLE else View.GONE
         tableGroup.visibility = if (kind == TextKind.TABLE) View.VISIBLE else View.GONE
         symGroup.visibility = if (kind == TextKind.TEXT || kind == TextKind.TABLE || kind == TextKind.FORMULA) View.VISIBLE else View.GONE
@@ -620,7 +620,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
         if (kind != TextKind.TABLE && kind != TextKind.NOTE) prefs.edit().putString("textKind", kind.key).apply()
         close()
         val page = pos()
-        if (page < 0) { if (s.isNotBlank()) toast("Die Seite gibt es nicht mehr – Text nicht eingefügt", long = true) }
+        if (page < 0) { if (s.isNotBlank()) toast(L.t("Die Seite gibt es nicht mehr – Text nicht eingefügt"), long = true) }
         else if (existing == null) {
             cfg.textSizePt = size; cfg.text.color = color
             if (kind == TextKind.CODE) prefs.edit().putString("codeLang", lang).apply()
@@ -632,10 +632,10 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     kindMenu = { anchor ->
         val kinds = if (kind == TextKind.TABLE) emptyList() else TextKind.entries.filter { it != TextKind.TABLE }
         val items = ArrayList<Item?>()
-        for (k in kinds) items.add(Item(if (k == kind) "✓" else "", k.label) { kind = k; render() })
+        for (k in kinds) items.add(Item(if (k == kind) "✓" else "", L.t(k.label)) { kind = k; render() })
         if (existing != null) {
             if (items.isNotEmpty()) items.add(null)
-            items.add(Item("✕", if (kind == TextKind.TABLE) "Tabelle löschen" else "Löschen") {
+            items.add(Item("✕", if (kind == TextKind.TABLE) L.t("Tabelle löschen") else L.t("Löschen")) {
                 close(); pos().let { p -> if (p >= 0) view.updateText(p, existing, "", size, color) }
             })
         }
@@ -646,7 +646,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     header.removeView(widthChip)
     header.removeView(colorDot)
     act("✕", Ui.TEXT2) { cancel() }
-    act("Fertig", Ui.ACCENT) { commit() }
+    act(L.t("Fertig"), Ui.ACCENT) { commit() }
     val acts = (0 until bottom.childCount).map { bottom.getChildAt(it) }
     bottom.removeAllViews()
     val sep = View(this).apply { setBackgroundColor(Ui.LINE_STRONG) }
@@ -737,10 +737,10 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
             keyboard()
             val cells = { selectedCells() ?: listOf(cell) }
             popMenu(view, listOf(
-                Item("▧", if (one) "Zelle füllen …" else "Zellen füllen …") { pickFill(view, cells, at) },
-                Item("A", "Textfarbe …") { pickTextColor(view, cells, at) },
-                Item("B", "Fett") { boldCells(cells()) },
-                Item("⌫", "Inhalt löschen") {
+                Item("▧", if (one) L.t("Zelle füllen …") else L.t("Zellen füllen …")) { pickFill(view, cells, at) },
+                Item("A", L.t("Textfarbe …")) { pickTextColor(view, cells, at) },
+                Item("B", L.t("Fett")) { boldCells(cells()) },
+                Item("⌫", L.t("Inhalt löschen")) {
                     val gg = TextFormat.grid(input.text)
                     val ranges = cells().mapNotNull { (r, c) -> gg.getOrNull(r)?.getOrNull(c) }.sortedByDescending { it.start }
                     busy = true
@@ -748,8 +748,8 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
                     render()
                 },
                 null,
-                Item("▤", "Zeile …") { popMenu(view, rowItems(view, at), at) },
-                Item("▥", "Spalte …") { popMenu(view, colItems(view, at), at) },
+                Item("▤", L.t("Zeile …")) { popMenu(view, rowItems(view, at), at) },
+                Item("▥", L.t("Spalte …")) { popMenu(view, colItems(view, at), at) },
             ), at)
         }
     }
@@ -771,9 +771,9 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
         val at = intArrayOf((loc[0] + vx).toInt(), (loc[1] + vy).toInt())
         // erst wählen, was gemeint ist – dann das passende Menü an derselben Stelle
         popMenu(view, listOf(
-            Item("▤", "Zeile …") { popMenu(view, rowItems(view, at), at) },
-            Item("▥", "Spalte …") { popMenu(view, colItems(view, at), at) },
-            Item("▧", "Zelle füllen …") { pickFill(view, { listOf(here()) }, at) },
+            Item("▤", L.t("Zeile …")) { popMenu(view, rowItems(view, at), at) },
+            Item("▥", L.t("Spalte …")) { popMenu(view, colItems(view, at), at) },
+            Item("▧", L.t("Zelle füllen …")) { pickFill(view, { listOf(here()) }, at) },
         ), at)
     }
 
@@ -858,7 +858,7 @@ internal fun EditorActivity.tablePicker(pane: Pane, page: Int, x: Float, y: Floa
     var size = cfg.textSizePt
     val d = ui.d
     fun px(v: Float) = (v * d).toInt()
-    ui.dialog("Tabelle", width = 340) { c, close ->
+    ui.dialog(L.t("Tabelle"), width = 340) { c, close ->
         val label = TextView(this).apply { textSize = 15f; setTextColor(Ui.TEXT); gravity = Gravity.CENTER }
         // Raster: antippen oder darüber ziehen = so viele Zeilen und Spalten
         val grid = object : View(this) {
@@ -878,13 +878,13 @@ internal fun EditorActivity.tablePicker(pane: Pane, page: Int, x: Float, y: Floa
                 val cell = width / n.toFloat()
                 cols = (e.x / cell).toInt().coerceIn(0, n - 1) + 1
                 rows = (e.y / cell).toInt().coerceIn(0, n - 1) + 1
-                label.text = "$rows Zeilen × $cols Spalten"
+                label.text = L.t("{0} × {1} (Zeilen × Spalten)", rows, cols)
                 invalidate()
                 return true
             }
         }
         c.addView(grid, LinearLayout.LayoutParams(px(280f), px(280f)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(4f) })
-        label.text = "$rows Zeilen × $cols Spalten"
+        label.text = L.t("{0} × {1} (Zeilen × Spalten)", rows, cols)
         c.addView(label, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8f); bottomMargin = px(8f) })
         // Schriftgröße (bestimmt auch die Zellhöhe)
         val sizeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -895,7 +895,7 @@ internal fun EditorActivity.tablePicker(pane: Pane, page: Int, x: Float, y: Floa
             background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 8 * d; setStroke(px(1f), Ui.LINE) }
             setOnClickListener { f(); showSize() }
         }, LinearLayout.LayoutParams(px(44f), px(38f)))
-        sizeRow.addView(TextView(this).apply { text = "Schrift"; textSize = 14f; setTextColor(Ui.TEXT2); setPadding(0, 0, px(12f), 0) })
+        sizeRow.addView(TextView(this).apply { text = L.t("Schrift"); textSize = 14f; setTextColor(Ui.TEXT2); setPadding(0, 0, px(12f), 0) })
         step("−") { size = (size / 1.15f).coerceAtLeast(6f) }
         sizeRow.addView(sizeLabel)
         step("+") { size = (size * 1.15f).coerceAtMost(48f) }
@@ -904,19 +904,19 @@ internal fun EditorActivity.tablePicker(pane: Pane, page: Int, x: Float, y: Floa
         var linePt = prefs.getFloat("tableLinePt", 0f)
         val lineRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         val lineLabel = TextView(this).apply { textSize = 14f; setTextColor(Ui.TEXT); gravity = Gravity.CENTER; minWidth = px(70f) }
-        fun showLine() { lineLabel.text = if (linePt <= 0f) "Auto" else "%.1f pt".format(linePt) }
+        fun showLine() { lineLabel.text = if (linePt <= 0f) "Auto" else String.format(L.locale, "%.1f pt", linePt) }
         fun stepLine(s: String, f: () -> Unit) = lineRow.addView(TextView(this).apply {
             text = s; textSize = 16f; setTextColor(Ui.TEXT); gravity = Gravity.CENTER
             background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 8 * d; setStroke(px(1f), Ui.LINE) }
             setOnClickListener { f(); showLine() }
         }, LinearLayout.LayoutParams(px(44f), px(38f)))
-        lineRow.addView(TextView(this).apply { text = "Linien"; textSize = 14f; setTextColor(Ui.TEXT2); setPadding(0, 0, px(12f), 0) })
+        lineRow.addView(TextView(this).apply { text = L.t("Linien"); textSize = 14f; setTextColor(Ui.TEXT2); setPadding(0, 0, px(12f), 0) })
         stepLine("−") { linePt = if (linePt <= 0.3f) 0f else (linePt - 0.2f).coerceAtLeast(0.2f) }
         lineRow.addView(lineLabel)
         stepLine("+") { linePt = if (linePt <= 0f) 0.4f else (linePt + 0.2f).coerceAtMost(4.0f) }
         showLine()
         c.addView(lineRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(4f) })
-        ui.button(c, "Einfügen", primary = true) {
+        ui.button(c, L.t("Einfügen"), primary = true) {
             close()
             prefs.edit().putInt("tableRows", rows).putInt("tableCols", cols).putFloat("tableLinePt", linePt).apply()
             // Breite: wächst mit dem Inhalt; Spaltenlinien ziehen setzt sie fest (dann bricht der Text um)

@@ -70,7 +70,7 @@ fun DocumentView.setMargins(pages: Collection<Int>, l: Float, t: Float, r: Float
     relayout(); restoreAnchor(ap, off, height / 2f)
     changed(pages.filter { it in refs.indices }.map { pid(it) })
     if (pages.size == 1) showPageWidth(pages.first())
-    return if (limited > 0) "Wo Notizen im Rand stehen, wurde der Rand nur so weit wie möglich verkleinert" else ""
+    return if (limited > 0) L.t("Wo Notizen im Rand stehen, wurde der Rand nur so weit wie möglich verkleinert") else ""
 }
 
 /** Papier im Rand setzen: [side] 0 links, 1 oben, 2 rechts, 3 unten; -1 = ganzer Rand (eigene Randseiten fallen weg). */
@@ -95,7 +95,7 @@ fun DocumentView.cycleMargin(): String {
     val w = sizes[p].width
     val next = floatArrayOf(0f, MM90, w).firstOrNull { it > m[2] + 0.5f } ?: 0f
     val msg = setMargins(listOf(p), m[0], m[1], next, m[3], null)
-    return msg.ifEmpty { if (next == 0f) "Seite ${p + 1}: Rand rechts eingefahren" else "Seite ${p + 1}: Rand rechts +${(next / MM).roundToInt()} mm" }
+    return msg.ifEmpty { if (next == 0f) L.t("Seite {0}: Rand rechts eingefahren", p + 1) else L.t("Seite {0}: Rand rechts +{1} mm", p + 1, (next / MM).roundToInt()) }
 }
 
 internal fun DocumentView.showPageWidth(p: Int) {
@@ -294,7 +294,7 @@ fun DocumentView.rotatePage(p: Int): String {
     val w = sizes[p].width; val h = sizes[p].height
     val cb = pg.contentBounds()
     if (cb != null && (cb.left < -0.5f || cb.top < -0.5f || cb.right > w + 0.5f || cb.bottom > h + 0.5f))
-        return "Seite ${p + 1}: Im Rand stehen Notizen – zum Drehen erst in die Seite schieben"
+        return L.t("Seite {0}: Im Rand stehen Notizen – zum Drehen erst in die Seite schieben", p + 1)
     history.touchLayout(d)
     history.touch(d, id)
     // Anzeige (x, y) -> gedreht (h - y, x)
@@ -335,5 +335,6 @@ fun DocumentView.rotatePage(p: Int): String {
     d.layout[d.indexOf(id)] = r.rotated(90)
     changed(listOf(id))
     layoutChangedKeep()
+    // nicht übersetzt: PageManager erkennt Erfolg an endsWith("gedreht") und zeigt den Text nicht
     return "Seite ${p + 1} gedreht"
 }

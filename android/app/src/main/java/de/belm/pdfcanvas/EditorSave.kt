@@ -82,7 +82,7 @@ internal fun EditorActivity.shareOrSave(card: LinearLayout, go: (share: Boolean)
     for ((label, share) in listOf("Teilen" to true, "Speichern" to false)) {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         row.addView(box, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { if (share) marginEnd = (8 * ui.d).toInt() })
-        ui.button(box, label, primary = !share) { go(share) }
+        ui.button(box, L.t(label), primary = !share) { go(share) }
     }
 }
 
@@ -90,28 +90,28 @@ internal fun EditorActivity.exportPagesDialog(start: Set<Int>? = null) {
     val s = active.s ?: return
     val v = active.view
     val n = v.pageCount
-    ui.dialog("PDF exportieren", sub = if (n == 1) "1 Seite" else "$n Seiten", width = 460) { card, close ->
+    ui.dialog(L.t("PDF exportieren"), sub = if (n == 1) L.t("1 Seite") else L.t("{0} Seiten", n), width = 460) { card, close ->
         // Vorschaubilder antippen oder Bereich tippen; beides hält sich gegenseitig aktuell
         lateinit var picked: () -> List<Int>
         var variant = PdfVariant.entries.getOrElse(prefs.getInt("pdfVariant", 0)) { PdfVariant.BURNED }
         picked = buildPagePicker(this, ui, card, v, s.renderer, start ?: (0 until n).toSet(), parse = { parseRange(it, n) }, onChange = {}, beforeGrid = {
-          ui.label(card, "Notizen")
+          ui.label(card, L.t("Notizen"))
           lateinit var hint: android.widget.TextView
-          ui.segmented(card, PdfVariant.entries.map { it.label }, variant.ordinal) { i ->
-              variant = PdfVariant.entries[i]; prefs.edit().putInt("pdfVariant", i).apply(); hint.text = variant.hint
+          ui.segmented(card, PdfVariant.entries.map { L.t(it.label) }, variant.ordinal) { i ->
+              variant = PdfVariant.entries[i]; prefs.edit().putInt("pdfVariant", i).apply(); hint.text = L.t(variant.hint)
           }
-          hint = ui.hint(card, variant.hint)
+          hint = ui.hint(card, L.t(variant.hint))
           // einzeln abwählbar, was mitkommt (z. B. ohne Markierungen, nur die Handschrift) – gemerkt
           var omit = prefs.getString("exportOmit", "")!!.split(',').filter { it.isNotEmpty() }.toSet()
-          ui.label(card, "Mit dabei")
-          ui.chips(card, EXPORT_KINDS.map { it.second }, EXPORT_KINDS.indices.filter { EXPORT_KINDS[it].first !in omit }.toSet(), perRow = 4) { i, on ->
+          ui.label(card, L.t("Mit dabei"))
+          ui.chips(card, EXPORT_KINDS.map { L.t(it.second) }, EXPORT_KINDS.indices.filter { EXPORT_KINDS[it].first !in omit }.toSet(), perRow = 4) { i, on ->
               omit = if (on) omit - EXPORT_KINDS[i].first else omit + EXPORT_KINDS[i].first
               prefs.edit().putString("exportOmit", omit.joinToString(",")).apply()
           }
           // Knöpfe über den Vorschaubildern: bleiben immer sichtbar
           shareOrSave(card) { share ->
             val pages = picked()
-            if (pages.isEmpty()) { toast("Keine Seiten gewählt"); return@shareOrSave }
+            if (pages.isEmpty()) { toast(L.t("Keine Seiten gewählt")); return@shareOrSave }
             close()
             val base = s.name.removeSuffix(".pdf")
             // zusammenhängend „S3-5“, sonst „S1,5“ (S1-5 sähe nach Seite 1 bis 5 aus)
@@ -123,7 +123,7 @@ internal fun EditorActivity.exportPagesDialog(start: Set<Int>? = null) {
                 omit.isNotEmpty() -> " (ohne " + EXPORT_KINDS.filter { it.first in omit }.joinToString(", ") { it.second } + ")"
                 else -> ""
             }
-            buildThenSave(s, "$base$label$suffix.pdf", "application/pdf", if (pages.size == 1) "1 Seite gespeichert" else "${pages.size} Seiten gespeichert", share) { snap, out ->
+            buildThenSave(s, "$base$label$suffix.pdf", "application/pdf", if (pages.size == 1) L.t("1 Seite gespeichert") else L.t("{0} Seiten gespeichert", pages.size), share) { snap, out ->
                 // nur die gewählten Seiten werden überhaupt gebaut
                 exportTemp(s.sha, snap, pages.toSet(), variant, omit).let { it.copyTo(out, overwrite = true); it.delete() }
                 null
@@ -143,7 +143,7 @@ internal fun EditorActivity.exportAsDialog(kind: Int? = null, doc: Int? = null) 
     prefs.edit().apply { kind?.let { putInt("exKind", it) }; doc?.let { putInt("exDoc", it) } }.apply()
     val v = active.view
     val n = v.pageCount
-    ui.dialog("Exportieren als …", sub = (if (n == 1) "1 Seite" else "$n Seiten") + ", mit allen Notizen", width = 460) { card, close ->
+    ui.dialog(L.t("Exportieren als …"), sub = L.t("{0}, mit allen Notizen", if (n == 1) L.t("1 Seite") else L.t("{0} Seiten", n)), width = 460) { card, close ->
         lateinit var picked: () -> List<Int>
         var kind = prefs.getInt("exKind", 0)                       // 0 Bilder, 1 Dokument
         var imgFmt = prefs.getInt("exImg", 0).coerceIn(0, 2)       // PNG, JPG, WebP
@@ -157,32 +157,32 @@ internal fun EditorActivity.exportAsDialog(kind: Int? = null, doc: Int? = null) 
             lateinit var rebuild: () -> Unit
             rebuild = {
                 opts.removeAllViews()
-                ui.label(opts, "Format")
-                ui.segmented(opts, listOf("Bilder", "Dokument"), kind) { kind = it; prefs.edit().putInt("exKind", it).apply(); rebuild() }
+                ui.label(opts, L.t("Format"))
+                ui.segmented(opts, listOf(L.t("Bilder"), L.t("Dokument")), kind) { kind = it; prefs.edit().putInt("exKind", it).apply(); rebuild() }
                 if (kind == 0) {
                     ui.segmented(opts, imgFormats.map { it.label }, imgFmt) { imgFmt = it; prefs.edit().putInt("exImg", it).apply() }
-                    ui.hint(opts, "Mehrere Seiten kommen als ZIP-Datei mit einem Bild je Seite.")
+                    ui.hint(opts, L.t("Mehrere Seiten kommen als ZIP-Datei mit einem Bild je Seite."))
                 } else {
                     ui.segmented(opts, listOf("Word", "ODT", "Web", "Text"), docFmt) { docFmt = it; prefs.edit().putInt("exDoc", it).apply(); rebuild() }
                     if (docFormats[docFmt] != OutFormat.TXT) {
-                        ui.label(opts, "Inhalt")
-                        ui.segmented(opts, listOf("Text", "Seitenbild"), content) { content = it; prefs.edit().putInt("exContent", it).apply(); rebuild() }
-                        ui.hint(opts, if (content == 0) "Der Text der PDF zum Weiterbearbeiten. Handschrift ist kein Text und fehlt; das Layout wird vereinfacht."
-                            else "Jede Seite, wie sie aussieht (samt Handschrift), als Bild im Dokument – nicht als Text bearbeitbar.")
-                    } else ui.hint(opts, "Nur der Text der PDF, ohne Formatierung. Handschrift ist kein Text und fehlt.")
+                        ui.label(opts, L.t("Inhalt"))
+                        ui.segmented(opts, listOf("Text", L.t("Seitenbild")), content) { content = it; prefs.edit().putInt("exContent", it).apply(); rebuild() }
+                        ui.hint(opts, if (content == 0) L.t("Der Text der PDF zum Weiterbearbeiten. Handschrift ist kein Text und fehlt; das Layout wird vereinfacht.")
+                            else L.t("Jede Seite, wie sie aussieht (samt Handschrift), als Bild im Dokument – nicht als Text bearbeitbar."))
+                    } else ui.hint(opts, L.t("Nur der Text der PDF, ohne Formatierung. Handschrift ist kein Text und fehlt."))
                 }
             }
             rebuild()
             card.addView(opts)
             var omit = prefs.getString("exportOmit", "")!!.split(',').filter { it.isNotEmpty() }.toSet()
-            ui.label(card, "Mit dabei")
-            ui.chips(card, EXPORT_KINDS.map { it.second }, EXPORT_KINDS.indices.filter { EXPORT_KINDS[it].first !in omit }.toSet(), perRow = 4) { i, on ->
+            ui.label(card, L.t("Mit dabei"))
+            ui.chips(card, EXPORT_KINDS.map { L.t(it.second) }, EXPORT_KINDS.indices.filter { EXPORT_KINDS[it].first !in omit }.toSet(), perRow = 4) { i, on ->
                 omit = if (on) omit - EXPORT_KINDS[i].first else omit + EXPORT_KINDS[i].first
                 prefs.edit().putString("exportOmit", omit.joinToString(",")).apply()
             }
             shareOrSave(card) { share ->
                 val pages = picked()
-                if (pages.isEmpty()) { toast("Keine Seiten gewählt"); return@shareOrSave }
+                if (pages.isEmpty()) { toast(L.t("Keine Seiten gewählt")); return@shareOrSave }
                 val fmt = if (kind == 0) imgFormats[imgFmt] else docFormats[docFmt]
                 val asImages = kind == 1 && content == 1 && fmt != OutFormat.TXT
                 close()
@@ -192,7 +192,7 @@ internal fun EditorActivity.exportAsDialog(kind: Int? = null, doc: Int? = null) 
                 val zip = fmt.images && pages.size > 1
                 val ext = if (zip) "zip" else fmt.ext
                 val mime = if (zip) "application/zip" else fmt.mime
-                buildThenSave(s, "$base$label.$ext", mime, "Als ${fmt.label} gespeichert", share) { snap, outFile ->
+                buildThenSave(s, "$base$label.$ext", mime, L.t("Als {0} gespeichert", L.t(fmt.label)), share) { snap, outFile ->
                     val files = ArrayList<File>()
                     var noText = false
                     try {
@@ -221,7 +221,7 @@ internal fun EditorActivity.exportAsDialog(kind: Int? = null, doc: Int? = null) 
                             }
                         }
                     } finally { files.forEach { runCatching { it.delete() } } }
-                    if (noText) "Gespeichert – die PDF enthält aber keinen Text (Scan oder nur Handschrift). Nimm „Seitenbild“." else null
+                    if (noText) L.t("Gespeichert – die PDF enthält aber keinen Text (Scan oder nur Handschrift). Nimm „Seitenbild“.") else null
                 }
             }
         })
@@ -232,7 +232,7 @@ internal fun EditorActivity.exportAsDialog(kind: Int? = null, doc: Int? = null) 
 internal fun EditorActivity.exportPng(share: Boolean = false) {
     val s = active.s ?: return
     val page = active.view.currentPage()
-    buildThenSave(s, "${s.name.removeSuffix(".pdf")} S${page + 1}.png", "image/png", "Seite ${page + 1} als Bild gespeichert", share) { snap, out ->
+    buildThenSave(s, "${s.name.removeSuffix(".pdf")} S${page + 1}.png", "image/png", L.t("Seite {0} als Bild gespeichert", page + 1), share) { snap, out ->
         val tmp = exportTemp(s.sha, snap, setOf(page))
         try {
             val imgs = FormatExport.renderPages(this, tmp, android.graphics.Bitmap.CompressFormat.PNG, 100, 200f, 6000)
@@ -334,9 +334,9 @@ internal fun EditorActivity.saveInk(s: Session) {
                 unsaved[s.sha] = s
                 if (backup) s.doc.droppedInk = true
                 if (!isDestroyed) {
-                    toast("Notizen nicht gesichert: ${e.message ?: e.javaClass.simpleName}")
+                    toast(L.t("Notizen nicht gesichert: {0}", e.message ?: e.javaClass.simpleName))
                     main.postDelayed({ saveInk(s) }, tok(INK_TOKEN, s.sha), 30_000)
-                } else android.widget.Toast.makeText(applicationContext, "Notizen nicht gesichert (Speicher voll?): ${e.message ?: e.javaClass.simpleName}", android.widget.Toast.LENGTH_LONG).show()
+                } else android.widget.Toast.makeText(applicationContext, L.t("Notizen nicht gesichert (Speicher voll?): {0}", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -361,7 +361,7 @@ internal fun EditorActivity.saveClicked(askTarget: Boolean) {
     // Leinwand bleibt in der App: „Speichern“ heißt hier einen Ausschnitt exportieren
     if (s.doc.canvas) { canvasExportDialog(); return }
     // eine neue (leere) PDF darf man auch ohne Notizen schon irgendwo ablegen
-    if (!s.doc.hasChanges() && !isOwn(s.sha)) { toast("Noch keine Notizen auf diesem Dokument"); return }
+    if (!s.doc.hasChanges() && !isOwn(s.sha)) { toast(L.t("Noch keine Notizen auf diesem Dokument")); return }
     if (!askTarget && hasTarget(s.sha)) runExport(s, quiet = false) else if (askTarget) askTarget(s) else askWhere(s)
 }
 
@@ -371,21 +371,21 @@ internal fun EditorActivity.askWhere(s: Session) {
     val r = store.recent(s.sha)
     val orig = r?.uri?.takeIf { it.startsWith("content:") }?.let(Uri::parse)
     var picked = false
-    val dlg = ui.dialog("Wohin mit deinen Notizen?", sub = s.name.removeSuffix(".pdf")) { c, close ->
+    val dlg = ui.dialog(L.t("Wohin mit deinen Notizen?"), sub = s.name.removeSuffix(".pdf")) { c, close ->
         if (nc != null) {
-            ui.listRow(c, R.drawable.ic_save, "Original überschreiben", nc.path.substringAfterLast('/')) { picked = true; close(); chooseNc(s, Nextcloud.Mode.ORIGINAL) }
-            ui.listRow(c, R.drawable.ic_copy, "Als Kopie daneben", nc.annoPath.substringAfterLast('/')) { picked = true; close(); chooseNc(s, Nextcloud.Mode.COPY) }
+            ui.listRow(c, R.drawable.ic_save, L.t("Original überschreiben"), nc.path.substringAfterLast('/')) { picked = true; close(); chooseNc(s, Nextcloud.Mode.ORIGINAL) }
+            ui.listRow(c, R.drawable.ic_copy, L.t("Als Kopie daneben"), nc.annoPath.substringAfterLast('/')) { picked = true; close(); chooseNc(s, Nextcloud.Mode.COPY) }
         } else {
             // in der App angelegt (Heft, Fotos, Zusammengefügt): kein Original – einfach „speichern“, ohne „annotiert“
             val own = isOwn(s.sha)
-            if (orig != null) ui.listRow(c, R.drawable.ic_save, "Original überschreiben", r.name) { picked = true; close(); overwriteLocal(s, orig) }
-            if (orig != null && !own) ui.listRow(c, R.drawable.ic_copy, "Neben dem Original speichern", fileNameFor(s)) { picked = true; close(); saveBesideOriginal(s, orig) }
-            ui.listRow(c, if (own) R.drawable.ic_saveas else R.drawable.ic_copy, if (own) "Speichern unter …" else "Als Kopie speichern …", "Ort wählen") { picked = true; close(); askTarget(s) }
+            if (orig != null) ui.listRow(c, R.drawable.ic_save, L.t("Original überschreiben"), r.name) { picked = true; close(); overwriteLocal(s, orig) }
+            if (orig != null && !own) ui.listRow(c, R.drawable.ic_copy, L.t("Neben dem Original speichern"), fileNameFor(s)) { picked = true; close(); saveBesideOriginal(s, orig) }
+            ui.listRow(c, if (own) R.drawable.ic_saveas else R.drawable.ic_copy, if (own) L.t("Speichern unter …") else L.t("Als Kopie speichern …"), L.t("Ort wählen")) { picked = true; close(); askTarget(s) }
             // verknüpfte Ordner nicht einzeln in der Hauptliste (allgemein halten), sondern gesammelt in einer Zeile
             val folders = Folders.usable(this)
             val servers = Nextcloud.accounts(this).count { Nextcloud.config(this, it.id) != null }
-            if (folders.isNotEmpty() || servers > 0) ui.listRow(c, R.drawable.ic_folder, "In Ordner speichern …",
-                "Verknüpfte Ordner und WebDAV durchsuchen") { picked = true; close(); saveBrowser(s) }
+            if (folders.isNotEmpty() || servers > 0) ui.listRow(c, R.drawable.ic_folder, L.t("In Ordner speichern …"),
+                L.t("Verknüpfte Ordner und WebDAV durchsuchen")) { picked = true; close(); saveBrowser(s) }
         }
     }
     dlg.setOnDismissListener { if (!picked) cancelClosing(s) }
@@ -398,16 +398,16 @@ internal fun EditorActivity.askWhere(s: Session) {
 internal fun EditorActivity.saveBrowser(s: Session) {
     val finish = closing
     var picked = false
-    val dlg = ui.dialog("Wo speichern?", sub = fileNameFor(s), width = 440) { box, close ->
+    val dlg = ui.dialog(L.t("Wo speichern?"), sub = fileNameFor(s), width = 440) { box, close ->
         for (f in Folders.usable(this)) ui.listRow(box, R.drawable.ic_folder, Folders.name(this, f), Folders.source(this, f)) {
             picked = true; close(); saveBrowse(s, f, listOf(Folders.rootId(f) to Folders.name(this, f)), finish)
         }
         for (a in Nextcloud.accounts(this)) {
             val c = Nextcloud.config(this, a.id) ?: continue
-            ui.listRow(box, R.drawable.ic_cloud, a.name, "WebDAV – wird abgeglichen") { picked = true; close(); closing = false; uploadToNextcloud(s, c) }
+            ui.listRow(box, R.drawable.ic_cloud, a.name, L.t("WebDAV – wird abgeglichen")) { picked = true; close(); closing = false; uploadToNextcloud(s, c) }
         }
         ui.divider(box)
-        ui.listRow(box, R.drawable.ic_saveas, "Anderer Ort …", "Android-Dateiauswahl") { picked = true; close(); askTarget(s) }
+        ui.listRow(box, R.drawable.ic_saveas, L.t("Anderer Ort …"), L.t("Android-Dateiauswahl")) { picked = true; close(); askTarget(s) }
     }
     dlg.setOnDismissListener { if (!picked) cancelClosing(s) }
 }
@@ -415,18 +415,18 @@ internal fun EditorActivity.saveBrowser(s: Session) {
 /** Ein Ordner im Explorer: [path] = Ordnerkette ab dem verknüpften Ordner (docId, Name), der letzte ist der aktuelle. */
 private fun EditorActivity.saveBrowse(s: Session, tree: Uri, path: List<Pair<String, String>>, finish: Boolean) {
     val (docId, _) = path.last()
-    val busy = ui.busy("Lade ${path.last().second} …")
+    val busy = ui.busy(L.t("Lade {0} …", path.last().second))
     io.execute {
         val r = runCatching { Folders.children(this, tree, docId) }
         main.post {
             busy.dismiss()
             if (isFinishing || isDestroyed) return@post
-            r.onFailure { toast("Ordner lässt sich nicht lesen: ${it.deutsch()}", long = true); cancelClosing(s) }
+            r.onFailure { toast(L.t("Ordner lässt sich nicht lesen: {0}", it.deutsch()), long = true); cancelClosing(s) }
             r.onSuccess { entries ->
                 var picked = false
-                val dlg = ui.dialog("Wo speichern?", sub = path.joinToString(" › ") { it.second }, width = 440) { box, close ->
-                    val name = ui.field(box, "Dateiname", fileNameFor(s).removeSuffix(".pdf"))
-                    ui.listRow(box, R.drawable.ic_back, if (path.size > 1) "Übergeordneter Ordner" else "Alle Orte") {
+                val dlg = ui.dialog(L.t("Wo speichern?"), sub = path.joinToString(" › ") { it.second }, width = 440) { box, close ->
+                    val name = ui.field(box, L.t("Dateiname"), fileNameFor(s).removeSuffix(".pdf"))
+                    ui.listRow(box, R.drawable.ic_back, if (path.size > 1) L.t("Übergeordneter Ordner") else L.t("Alle Orte")) {
                         picked = true; close()
                         if (path.size > 1) saveBrowse(s, tree, path.dropLast(1), finish) else saveBrowser(s)
                     }
@@ -435,13 +435,13 @@ private fun EditorActivity.saveBrowse(s: Session, tree: Uri, path: List<Pair<Str
                         picked = true; close(); saveBrowse(s, tree, path + (e.docId to e.name), finish)
                     }
                     val pdfs = entries.count { !it.dir }
-                    if (pdfs > 0) ui.hint(box, if (pdfs == 1) "1 PDF in diesem Ordner" else "$pdfs PDFs in diesem Ordner")
-                    ui.listRow(box, R.drawable.ic_add, "Neuer Ordner") {
+                    if (pdfs > 0) ui.hint(box, if (pdfs == 1) L.t("1 PDF in diesem Ordner") else L.t("{0} PDFs in diesem Ordner", pdfs))
+                    ui.listRow(box, R.drawable.ic_add, L.t("Neuer Ordner")) {
                         picked = true; close()
                         var made = false
-                        val d2 = ui.dialog("Neuer Ordner", sub = path.last().second) { b2, close2 ->
-                            val f = ui.field(b2, "Name", "")
-                            ui.button(b2, "Anlegen", primary = true) {
+                        val d2 = ui.dialog(L.t("Neuer Ordner"), sub = path.last().second) { b2, close2 ->
+                            val f = ui.field(b2, L.t("Name"), "")
+                            ui.button(b2, L.t("Anlegen"), primary = true) {
                                 val n = f.text.toString().trim()
                                 if (n.isEmpty()) return@button
                                 made = true; close2()
@@ -449,7 +449,7 @@ private fun EditorActivity.saveBrowse(s: Session, tree: Uri, path: List<Pair<Str
                                     val m = runCatching { Folders.createFolder(this, tree, docId, n) }
                                     main.post {
                                         if (isDestroyed) return@post
-                                        m.onFailure { toast(it.message ?: "Fehlgeschlagen", long = true); saveBrowse(s, tree, path, finish) }
+                                        m.onFailure { toast(it.message ?: L.t("Fehlgeschlagen"), long = true); saveBrowse(s, tree, path, finish) }
                                         m.onSuccess { u -> saveBrowse(s, tree, path + (DocumentsContract.getDocumentId(u) to n), finish) }
                                     }
                                 }
@@ -457,7 +457,7 @@ private fun EditorActivity.saveBrowse(s: Session, tree: Uri, path: List<Pair<Str
                         }
                         d2.setOnDismissListener { if (!made) saveBrowse(s, tree, path, finish) }
                     }
-                    ui.button(box, "Hier speichern", primary = true) {
+                    ui.button(box, L.t("Hier speichern"), primary = true) {
                         val n = name.text.toString().trim().replace(Regex("[\\\\/:*?\"<>|]"), "_").ifEmpty { fileNameFor(s).removeSuffix(".pdf") }
                         picked = true; close(); saveIntoFolder(s, tree, docId, "$n.pdf", finish)
                     }
@@ -473,10 +473,10 @@ internal fun EditorActivity.saveIntoFolder(s: Session, tree: Uri, parentDocId: S
                                            finishAfter: Boolean? = null) {
     val finish = finishAfter ?: closing; closing = false
     io.execute {
-        val r = runCatching { Folders.createPdfIn(this, tree, parentDocId, fileName) ?: error("Datei lässt sich nicht anlegen") }
+        val r = runCatching { Folders.createPdfIn(this, tree, parentDocId, fileName) ?: error(L.t("Datei lässt sich nicht anlegen")) }
         main.post {
             // nicht gespeichert: beim nächsten Zurück wieder fragen
-            r.onFailure { toast("Nicht gespeichert: ${it.deutsch()}", long = true); if (finish && !sameAsStart(s)) s.changed = true }
+            r.onFailure { toast(L.t("Nicht gespeichert: {0}", it.deutsch()), long = true); if (finish && !sameAsStart(s)) s.changed = true }
             r.onSuccess { uri ->
                 store.recent(s.sha)?.let { store.touchRecent(it.uri, it.name, s.sha, uri.toString()) }
                 if (sessions.contains(s)) runExport(s, quiet = false, thenFinish = finish)
@@ -496,7 +496,7 @@ internal fun EditorActivity.chooseNc(s: Session, mode: Nextcloud.Mode) {
     io.execute {
         val r = runCatching { Nextcloud.chooseMode(this, s.sha, mode) }
         main.post {
-            r.onFailure { toast("WebDAV nicht erreichbar: ${it.deutsch()}", long = true); if (finish && !sameAsStart(s)) s.changed = true }
+            r.onFailure { toast(L.t("WebDAV nicht erreichbar: {0}", it.deutsch()), long = true); if (finish && !sameAsStart(s)) s.changed = true }
             updateSaveBadge()
             if (r.isSuccess && sessions.contains(s)) runExport(s, quiet = false, thenFinish = finish)
         }
@@ -506,7 +506,7 @@ internal fun EditorActivity.chooseNc(s: Session, mode: Nextcloud.Mode) {
 internal fun EditorActivity.overwriteLocal(s: Session, uri: Uri, checked: Boolean = false) {
     store.takePermission(uri, write = true)
     if (!canWrite(uri)) {
-        toast("Für diese Datei hat die App keine Schreibrechte. Bitte als Kopie speichern", long = true)
+        toast(L.t("Für diese Datei hat die App keine Schreibrechte. Bitte als Kopie speichern"), long = true)
         askTarget(s); return
     }
     if (!checked) {
@@ -519,11 +519,10 @@ internal fun EditorActivity.overwriteLocal(s: Session, uri: Uri, checked: Boolea
                 if (isDestroyed || !sessions.contains(s)) return@post
                 if (known == null || now == null || now == known) { overwriteLocal(s, uri, checked = true); return@post }
                 var chose = false
-                ui.dialog("Original inzwischen geändert", sub = store.displayName(uri).removeSuffix(".pdf")) { card, close ->
-                    ui.hint(card, "Die Datei wurde seit dem Öffnen woanders geändert (z. B. in einem anderen Programm annotiert). " +
-                        "Beim Überschreiben gingen diese Änderungen verloren.")
-                    ui.button(card, "Als Kopie speichern", primary = true) { chose = true; close(); askTarget(s) }
-                    ui.button(card, "Trotzdem überschreiben") { chose = true; close(); overwriteLocal(s, uri, checked = true) }.setTextColor(Ui.NEGATIVE)
+                ui.dialog(L.t("Original inzwischen geändert"), sub = store.displayName(uri).removeSuffix(".pdf")) { card, close ->
+                    ui.hint(card, L.t("Die Datei wurde seit dem Öffnen woanders geändert (z. B. in einem anderen Programm annotiert). Beim Überschreiben gingen diese Änderungen verloren."))
+                    ui.button(card, L.t("Als Kopie speichern"), primary = true) { chose = true; close(); askTarget(s) }
+                    ui.button(card, L.t("Trotzdem überschreiben")) { chose = true; close(); overwriteLocal(s, uri, checked = true) }.setTextColor(Ui.NEGATIVE)
                 }.setOnDismissListener { if (!chose) cancelClosing(s) }
             }
         }
@@ -538,9 +537,9 @@ internal fun EditorActivity.overwriteLocal(s: Session, uri: Uri, checked: Boolea
 internal fun EditorActivity.uploadToNextcloud(s: Session) {
     val ready = Nextcloud.accounts(this).mapNotNull { a -> Nextcloud.config(this, a.id)?.let { a to it } }
     when {
-        ready.isEmpty() -> toast("Erst in der Bibliothek unter „WebDAV“ anmelden", long = true)
+        ready.isEmpty() -> toast(L.t("Erst in der Bibliothek unter „WebDAV“ anmelden"), long = true)
         ready.size == 1 -> uploadToNextcloud(s, ready[0].second)
-        else -> ui.dialog("Auf welchen Server?", sub = s.name.removeSuffix(".pdf")) { box, close ->
+        else -> ui.dialog(L.t("Auf welchen Server?"), sub = s.name.removeSuffix(".pdf")) { box, close ->
             for ((a, c) in ready) ui.listRow(box, R.drawable.ic_cloud, a.name) { close(); uploadToNextcloud(s, c) }
         }
     }
@@ -556,9 +555,9 @@ internal fun EditorActivity.uploadToNextcloud(s: Session, c: Nextcloud.Config) {
                 // Editor inzwischen zu: kein Dialog mehr auf einem beendeten Fenster (Absturz)
                 if (isDestroyed) return@post
                 pane?.setLoading(false)
-                r.onFailure { toast("Nicht hochgeladen: ${it.deutsch()}", long = true) }
+                r.onFailure { toast(L.t("Nicht hochgeladen: {0}", it.deutsch()), long = true) }
                 r.onSuccess { path ->
-                    toast("Hochgeladen: $path")
+                    toast(L.t("Hochgeladen: {0}", path))
                     updateSaveBadge()
                     // Notizen: wie bei jedem Nextcloud-Skript einmal fragen, Original oder Kopie
                     if (s.doc.hasChanges() && sessions.contains(s)) askWhere(s)
@@ -570,7 +569,7 @@ internal fun EditorActivity.uploadToNextcloud(s: Session, c: Nextcloud.Config) {
 
 /** Ordner in der Nextcloud wählen (mit „Neuer Ordner“). */
 internal fun EditorActivity.pickFolder(c: Nextcloud.Config, folder: String, fileName: String, onPick: (String) -> Unit) {
-    val busy = ui.busy("Lade $folder …")
+    val busy = ui.busy(L.t("Lade {0} …", folder))
     io.execute {
         val r = runCatching { Nextcloud.list(c, folder).filter { it.dir && !it.name.startsWith(".") } }
         main.post {
@@ -580,16 +579,16 @@ internal fun EditorActivity.pickFolder(c: Nextcloud.Config, folder: String, file
                 if (folder != "/") pickFolder(c, "/", fileName, onPick) else toast("WebDAV: ${e.deutsch()}", long = true)
             }
             r.onSuccess { dirs ->
-                ui.dialog("Wohin hochladen?", sub = folder, width = 440) { box, close ->
-                    if (folder != "/") ui.listRow(box, R.drawable.ic_back, "Übergeordneter Ordner") {
+                ui.dialog(L.t("Wohin hochladen?"), sub = folder, width = 440) { box, close ->
+                    if (folder != "/") ui.listRow(box, R.drawable.ic_back, L.t("Übergeordneter Ordner")) {
                         close(); pickFolder(c, folder.substringBeforeLast('/').ifEmpty { "/" }, fileName, onPick)
                     }
                     for (e in dirs) ui.listRow(box, R.drawable.ic_folder, e.name) { close(); pickFolder(c, e.path, fileName, onPick) }
-                    ui.listRow(box, R.drawable.ic_add, "Neuer Ordner") {
+                    ui.listRow(box, R.drawable.ic_add, L.t("Neuer Ordner")) {
                         close()
-                        ui.dialog("Neuer Ordner", sub = folder) { b2, close2 ->
-                            val name = ui.field(b2, "Name", "")
-                            ui.button(b2, "Anlegen", primary = true) {
+                        ui.dialog(L.t("Neuer Ordner"), sub = folder) { b2, close2 ->
+                            val name = ui.field(b2, L.t("Name"), "")
+                            ui.button(b2, L.t("Anlegen"), primary = true) {
                                 val n = name.text.toString().trim().replace("/", "_")
                                 if (n.isEmpty()) return@button
                                 close2()
@@ -598,14 +597,14 @@ internal fun EditorActivity.pickFolder(c: Nextcloud.Config, folder: String, file
                                     val m = runCatching { Nextcloud.makeFolder(c, path) }
                                     main.post {
                                         if (isDestroyed) return@post
-                                        m.onFailure { toast(it.message ?: "Fehlgeschlagen", long = true) }
+                                        m.onFailure { toast(it.message ?: L.t("Fehlgeschlagen"), long = true) }
                                         pickFolder(c, if (m.isSuccess) path else folder, fileName, onPick)
                                     }
                                 }
                             }
                         }
                     }
-                    ui.button(box, "Hier hochladen", primary = true) { close(); onPick(folder) }
+                    ui.button(box, L.t("Hier hochladen"), primary = true) { close(); onPick(folder) }
                 }
             }
         }
@@ -618,12 +617,12 @@ internal fun EditorActivity.showClash(sha: String, c: Nextcloud.Clash, mergeable
     clashPending.add(sha); updateSaveBadge()
     // nur zeigen, wenn es ein Zeitpunkt sein kann (ältere Notizen ohne Stempel, Uhr des anderen Geräts verstellt)
     val whenTxt = if (c.remoteSaved in 1_600_000_000_000L..System.currentTimeMillis() + 86_400_000L)
-        java.text.SimpleDateFormat("d. MMMM, HH:mm", java.util.Locale.GERMANY).format(java.util.Date(c.remoteSaved)) else null
+        java.text.SimpleDateFormat(if (L.en) "MMMM d, HH:mm" else "d. MMMM, HH:mm", L.locale).format(java.util.Date(c.remoteSaved)) else null
     var picked = false
-    val dlg = ui.dialog("Zwei Fassungen", sub = s.name.removeSuffix(".pdf")) { card, close ->
-        ui.hint(card, if (c.pdfOnly) "Die PDF wurde außerhalb der App geändert."
-            else "Auch auf einem anderen Gerät geändert" + (whenTxt?.let { ", zuletzt am $it" } ?: "") + ".")
-        if (c.pdfOnly && mergeable) ui.button(card, "Übernehmen und speichern", primary = true) {
+    val dlg = ui.dialog(L.t("Zwei Fassungen"), sub = s.name.removeSuffix(".pdf")) { card, close ->
+        ui.hint(card, if (c.pdfOnly) L.t("Die PDF wurde außerhalb der App geändert.")
+            else (whenTxt?.let { L.t("Auch auf einem anderen Gerät geändert, zuletzt am {0}.", it) } ?: L.t("Auch auf einem anderen Gerät geändert.")))
+        if (c.pdfOnly && mergeable) ui.button(card, L.t("Übernehmen und speichern"), primary = true) {
             picked = true; close(); clashPending.remove(sha)
             val l = Nextcloud.link(this, sha); val nc = Nextcloud.configFor(this, sha)
             var etag: String? = null
@@ -632,13 +631,13 @@ internal fun EditorActivity.showClash(sha: String, c: Nextcloud.Clash, mergeable
                 notOurs = { msg -> toast(msg, long = true); showClash(sha, c, mergeable = false) })
         }
         // Notizen auf beiden Geräten geändert: beides behalten (Striche, Texte, Markierungen von beiden Seiten)
-        if (!c.pdfOnly) ui.button(card, "Zusammenführen", primary = true) {
+        if (!c.pdfOnly) ui.button(card, L.t("Zusammenführen"), primary = true) {
             picked = true; close(); clashPending.remove(sha); mergeRemote(s)
         }
-        ui.button(card, "Diese hier behalten", primary = c.pdfOnly && !mergeable) {
+        ui.button(card, L.t("Diese hier behalten"), primary = c.pdfOnly && !mergeable) {
             picked = true; close(); clashPending.remove(sha); runExport(s, quiet = false, force = true)
         }
-        ui.button(card, if (c.pdfOnly) "Die vom Server öffnen" else "Die vom Server") {
+        ui.button(card, if (c.pdfOnly) L.t("Die vom Server öffnen") else L.t("Die vom Server")) {
             picked = true; close(); clashPending.remove(sha); keepRemote(s, c.pdfOnly)
         }
     }
@@ -663,7 +662,7 @@ internal fun EditorActivity.mergeRemote(s: Session, auto: Boolean = false) {
     val page = pane.view.currentPage()
     io.execute {
         val r = runCatching {
-            val remote = Nextcloud.pullInk(this, s.sha, imgDir) ?: throw IllegalStateException("Keine Notizen auf dem Server")
+            val remote = Nextcloud.pullInk(this, s.sha, imgDir) ?: throw IllegalStateException(L.t("Keine Notizen auf dem Server"))
             inkIo.submit(Runnable {
                 val local = store.inkJson(s.sha) ?: remote.json
                 val stamp = maxOf(System.currentTimeMillis(), remote.saved + 1, store.inkSavedAt(s.sha) + 1)
@@ -678,7 +677,7 @@ internal fun EditorActivity.mergeRemote(s: Session, auto: Boolean = false) {
             if (isDestroyed) return@post
             pane.setLoading(false)
             if (pane.s === s) pane.view.inputLocked = false
-            r.onFailure { s.superseded = false; toast("Nicht zusammengeführt: ${it.deutsch()}", long = true) }
+            r.onFailure { s.superseded = false; toast(L.t("Nicht zusammengeführt: {0}", it.deutsch()), long = true) }
             r.onSuccess {
                 s.inkDirty = false
                 main.removeCallbacksAndMessages(tok(INK_TOKEN, s.sha))
@@ -689,7 +688,7 @@ internal fun EditorActivity.mergeRemote(s: Session, auto: Boolean = false) {
                     pane.onLoaded.add { pane.s?.let { ns -> if (ns.sha == s.sha) pushNotes(ns) } }
                     reload(pane)
                 }
-                toast(if (auto) "Änderungen vom anderen Gerät eingearbeitet" else "Zusammengeführt – deine Fassung liegt zusätzlich als Sicherung in der App", long = !auto)
+                toast(if (auto) L.t("Änderungen vom anderen Gerät eingearbeitet") else L.t("Zusammengeführt – deine Fassung liegt zusätzlich als Sicherung in der App"), long = !auto)
             }
         }
     }
@@ -724,7 +723,7 @@ internal fun EditorActivity.mergeFileNotes(s: Session, fileNotes: String, then: 
             if (isDestroyed) return@post
             pane.setLoading(false)
             if (pane.s === s) pane.view.inputLocked = false
-            r.onFailure { s.superseded = false; toast("Nicht zusammengeführt: ${it.deutsch()}", long = true) }
+            r.onFailure { s.superseded = false; toast(L.t("Nicht zusammengeführt: {0}", it.deutsch()), long = true) }
             r.onSuccess {
                 s.inkDirty = false
                 main.removeCallbacksAndMessages(tok(INK_TOKEN, s.sha))
@@ -733,7 +732,7 @@ internal fun EditorActivity.mergeFileNotes(s: Session, fileNotes: String, then: 
                     pane.onLoaded.add { pane.s?.let { ns -> if (ns.sha == s.sha) then(ns) } }
                     reload(pane)
                 }
-                toast("Notizen vom anderen Gerät mit deinen zusammengeführt – deine Fassung liegt zusätzlich als Sicherung in der App", long = true)
+                toast(L.t("Notizen vom anderen Gerät mit deinen zusammengeführt – deine Fassung liegt zusätzlich als Sicherung in der App"), long = true)
             }
         }
     }
@@ -757,7 +756,7 @@ internal fun EditorActivity.keepRemote(s: Session, pdfOnly: Boolean) {
                 l.mode = null; Nextcloud.setLink(this, s.sha, l)
                 Pair(Triple(f, path, etag), l.acc)
             } else {
-                val remote = Nextcloud.pullInk(this, s.sha, imgDir) ?: throw IllegalStateException("Keine Notizen auf dem Server")
+                val remote = Nextcloud.pullInk(this, s.sha, imgDir) ?: throw IllegalStateException(L.t("Keine Notizen auf dem Server"))
                 // in der Notizen-Warteschlange: nach dem Sichern der eigenen Fassung (Sicherung) schreiben
                 inkIo.submit(Runnable {
                     store.backupInk(s.sha)
@@ -771,7 +770,7 @@ internal fun EditorActivity.keepRemote(s: Session, pdfOnly: Boolean) {
             if (isDestroyed) return@post
             pane.setLoading(false)
             if (pane.s === s) pane.view.inputLocked = false
-            r.onFailure { s.superseded = false; toast("Nicht geladen: ${it.deutsch()}", long = true) }
+            r.onFailure { s.superseded = false; toast(L.t("Nicht geladen: {0}", it.deutsch()), long = true) }
             r.onSuccess { t ->
                 if (t == null) {
                     // eigene PDF-Datei im Gerät hat noch die verworfene Fassung: neu schreiben
@@ -779,7 +778,7 @@ internal fun EditorActivity.keepRemote(s: Session, pdfOnly: Boolean) {
                     s.inkDirty = false
                     main.removeCallbacksAndMessages(tok(INK_TOKEN, s.sha))
                     if (pane.s === s) reload(pane)
-                    toast("Fassung vom Server geladen. Deine liegt als Sicherung in der App", long = true)
+                    toast(L.t("Fassung vom Server geladen. Deine liegt als Sicherung in der App"), long = true)
                 } else {
                     setPdfDirty(s.sha, false)
                     open(pane, ncFile = t.first.first, ncPath = t.first.second, ncEtag = t.first.third, noMap = true, ncAcc = t.second)
@@ -858,13 +857,14 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
             android.util.Log.i("PdfCanvas", "Speichern: Ziel in der Nextcloud-App übersprungen, WebDAV übernimmt ($t)")
             if (!quiet && !prefs.getBoolean("ncDoubleTold_$sha", false)) {
                 prefs.edit().putBoolean("ncDoubleTold_$sha", true).apply()
-                toast("Dieses Dokument liegt in der Nextcloud-App und ist per WebDAV verknüpft – gespeichert wird nur per WebDAV", long = true)
+                toast(L.t("Dieses Dokument liegt in der Nextcloud-App und ist per WebDAV verknüpft – gespeichert wird nur per WebDAV"), long = true)
             }
             null
         } else t
     }
     var clash: Nextcloud.Clash? = null
     var ncFailed = false
+    var ncFailMsg: String? = null  // Meldung „nicht hochgeladen“ (nicht über den Text suchen – der ist übersetzt)
     var imgMissing = 0          // Bilder, die nicht in die PDF kamen
     var wroteNothing = false    // weder Datei noch WebDAV: es wurde nichts gespeichert
     // „ungespeichert“ bleibt stehen, bis der Export wirklich geklappt hat (sonst ginge es beim Beenden verloren)
@@ -907,7 +907,7 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                     // nachlesen: genau die neue PDF angekommen? Sonst noch einmal über „wt“, dann melden (die Kopie bleibt für den nächsten Start)
                     if (targetStamp(saf).let { it != null && it != want }) {
                         PendingWrites.write(contentResolver, saf, tmp, truncateOnOpen = true)
-                        if (targetStamp(saf).let { it != null && it != want }) throw IllegalStateException("PDF kam nicht vollständig an")
+                        if (targetStamp(saf).let { it != null && it != want }) throw IllegalStateException(L.t("PDF kam nicht vollständig an"))
                     }
                 } catch (e: Throwable) { PendingWrites.failed(sha); throw e }
                 // erst die eigene Fassung merken (sonst gälte die Datei nach einem Abbruch genau hier als fremd), dann den
@@ -921,14 +921,14 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                         if (saf.toString() == store.recent(sha)?.uri) putString("inStamp_$sha", st)
                     }.apply()
                 }
-                msgs.add("Gespeichert: ${store.displayName(saf)}")
+                msgs.add(L.t("Gespeichert: {0}", store.displayName(saf)))
             }
             if (nc) {
                 val up = runCatching { synchronized(Nextcloud.ioLock) { Nextcloud.push(app, sha, tmp, snapshotJson, store.pdfFile(sha), imgDir, force) } }
                 clash = up.exceptionOrNull() as? Nextcloud.Clash
                 msgs.add(up.getOrElse {
-                    if (it is Nextcloud.Clash) "WebDAV: zwei Fassungen"
-                    else "WebDAV: nicht hochgeladen (${it.deutsch()}), wird beim nächsten Speichern nachgeholt"
+                    if (it is Nextcloud.Clash) L.t("WebDAV: zwei Fassungen")
+                    else L.t("WebDAV: nicht hochgeladen ({0}), wird beim nächsten Speichern nachgeholt", it.deutsch()).also { m -> ncFailMsg = m }
                 })
                 ncFailed = up.isFailure
                 // nur WebDAV: erst jetzt (hochgeladen) ist das der gespeicherte Stand – sonst hielte ein späteres Zusammenführen
@@ -936,8 +936,8 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                 if (saf == null && up.isSuccess) remember()
             }
             imgMissing = opt.failedImages.get()
-            if (imgMissing > 0) msgs.add("Achtung: ${if (imgMissing == 1) "1 Bild fehlt" else "$imgMissing Bilder fehlen"} in der PDF (Datei nicht lesbar oder zu wenig Speicher). Die Notizen in der App sind vollständig.")
-            if (saf == null && !nc) { wroteNothing = true; msgs.add("Nicht gespeichert: kein Speicherort. Bitte „Speichern unter …“ wählen.") }
+            if (imgMissing > 0) msgs.add(L.t("Achtung: {0} in der PDF (Datei nicht lesbar oder zu wenig Speicher). Die Notizen in der App sind vollständig.", if (imgMissing == 1) L.t("1 Bild fehlt") else L.t("{0} Bilder fehlen", imgMissing)))
+            if (saf == null && !nc) { wroteNothing = true; msgs.add(L.t("Nicht gespeichert: kein Speicherort. Bitte „Speichern unter …“ wählen.")) }
             r to msgs
         }
         tmp.delete()
@@ -961,10 +961,10 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                     if (!quiet) { s.changed = s.edits != gen; s.startJson = snapshotJson; s.startAt = saved; s.startIsSave = true }
                     if (!quiet) toast(msgs.joinToString("\n"), long = ncFailed || imgMissing > 0 || wroteNothing)
                     // im Hintergrund: ein nicht erreichbarer Server wird nicht bei jedem Speichern wieder gemeldet
-                    else if (ncFailed) { if (!ncFailTold) msgs.firstOrNull { it.contains("nicht hochgeladen") }?.let { toast(it, long = true) } }
+                    else if (ncFailed) { if (!ncFailTold) ncFailMsg?.let { toast(it, long = true) } }
                     // automatisch gespeichert (Verlassen, Schließen, alle 10 min): kurz sagen, welche PDF – man soll es wissen
                     else if (wroteNothing) Unit
-                    else if (imgMissing == 0) Toast.makeText(applicationContext, "„${s.name.removeSuffix(".pdf")}“ als PDF gespeichert", Toast.LENGTH_SHORT).show()
+                    else if (imgMissing == 0) Toast.makeText(applicationContext, L.t("„{0}“ als PDF gespeichert", s.name.removeSuffix(".pdf")), Toast.LENGTH_SHORT).show()
                     else Toast.makeText(applicationContext, msgs.joinToString("\n"), Toast.LENGTH_LONG).show()
                     if (nc) ncFailTold = ncFailed
                 }
@@ -975,7 +975,7 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                 if (e is TargetChanged || e is ForeignKept) setSaveBlocked(sha, true)
                 if (e is TargetChanged) {
                     // automatisch: einmal je Dokument fragen, danach still nicht überschreiben; bewusst gespeichert: immer fragen
-                    if (isDestroyed) Toast.makeText(app, "„${store.recent(sha)?.name ?: "PDF"}“ wurde woanders geändert und nicht überschrieben", Toast.LENGTH_LONG).show()
+                    if (isDestroyed) Toast.makeText(app, L.t("„{0}“ wurde woanders geändert und nicht überschrieben", store.recent(sha)?.name ?: "PDF"), Toast.LENGTH_LONG).show()
                     else if (!quiet || targetChangedTold.add(sha)) sessions.firstOrNull { it.sha == sha }?.let { ss ->
                         targetChanged(ss, saf!!)
                     }
@@ -983,12 +983,12 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                     return@post
                 }
                 if (e is ForeignKept) {
-                    if (isDestroyed) Toast.makeText(app, "„${store.recent(sha)?.name ?: "PDF"}“ nicht gespeichert: fremde Kommentare in der Datei – beim nächsten Speichern fragt die App", Toast.LENGTH_LONG).show()
+                    if (isDestroyed) Toast.makeText(app, L.t("„{0}“ nicht gespeichert: fremde Kommentare in der Datei – beim nächsten Speichern fragt die App", store.recent(sha)?.name ?: "PDF"), Toast.LENGTH_LONG).show()
                     if (!isDestroyed && (!quiet || targetChangedTold.add(sha))) sessions.firstOrNull { it.sha == sha }?.let { ss ->
-                        ui.dialog("Fremde Kommentare in der PDF", sub = ss.name.removeSuffix(".pdf")) { card, close ->
-                            ui.hint(card, "Ein anderes Programm hat Kommentare oder Stempel hinzugefügt, die die App nicht übernehmen kann. Beim Überschreiben gehen sie verloren.")
-                            ui.button(card, "Als Kopie speichern", primary = true) { close(); askTarget(ss) }
-                            ui.button(card, "Trotzdem überschreiben") {
+                        ui.dialog(L.t("Fremde Kommentare in der PDF"), sub = ss.name.removeSuffix(".pdf")) { card, close ->
+                            ui.hint(card, L.t("Ein anderes Programm hat Kommentare oder Stempel hinzugefügt, die die App nicht übernehmen kann. Beim Überschreiben gehen sie verloren."))
+                            ui.button(card, L.t("Als Kopie speichern"), primary = true) { close(); askTarget(ss) }
+                            ui.button(card, L.t("Trotzdem überschreiben")) {
                                 close(); prefs.edit().remove("foreignKept_$sha").apply(); runExport(ss, quiet = false, overwrite = true)
                             }.setTextColor(Ui.NEGATIVE)
                         }
@@ -1001,14 +1001,14 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                     store.recent(sha)?.let { store.touchRecent(it.uri, it.name, sha, null) }
                     updateSaveBadge()
                     sessions.firstOrNull { it.sha == sha }?.let { ss ->
-                        ui.confirm("Zieldatei nicht mehr da", "Die gespeicherte PDF wurde gelöscht oder verschoben. Neu speichern?",
-                            "Speichern unter", no = "Später") { askTarget(ss) }
+                        ui.confirm(L.t("Zieldatei nicht mehr da"), L.t("Die gespeicherte PDF wurde gelöscht oder verschoben. Neu speichern?"),
+                            L.t("Speichern unter"), no = L.t("Später")) { askTarget(ss) }
                     }
                     return@post
                 }
-                if (isDestroyed) Toast.makeText(app, "PDF-Speichern fehlgeschlagen: ${e.deutsch()}", Toast.LENGTH_LONG).show()
-                else ui.confirm("PDF nicht gespeichert", (e.message ?: e.javaClass.simpleName) + "\nDeine Notizen sind in der App gesichert.",
-                    "Nochmal versuchen", no = "Schließen") { sessions.firstOrNull { it.sha == sha }?.let { runExport(it, quiet = false) } }
+                if (isDestroyed) Toast.makeText(app, L.t("PDF-Speichern fehlgeschlagen: {0}", e.deutsch()), Toast.LENGTH_LONG).show()
+                else ui.confirm(L.t("PDF nicht gespeichert"), (e.message ?: e.javaClass.simpleName) + "\n" + L.t("Deine Notizen sind in der App gesichert."),
+                    L.t("Nochmal versuchen"), no = L.t("Schließen")) { sessions.firstOrNull { it.sha == sha }?.let { runExport(it, quiet = false) } }
             }
             updateSaveBadge()
             // nach einem Fehler offen bleiben, sonst verschwindet die Meldung mit dem Editor
@@ -1060,9 +1060,9 @@ internal fun EditorActivity.close() {
     sessions.filter { it.changed && it.doc.canvas && !hasTarget(it.sha) }.forEach { it.changed = false }
     val s = sessions.firstOrNull { it.changed } ?: run { finish(); return }
     fun next() = this@close.close()
-    ui.dialog("Änderungen behalten?", sub = s.name.removeSuffix(".pdf")) { card, dismiss ->
+    ui.dialog(L.t("Änderungen behalten?"), sub = s.name.removeSuffix(".pdf")) { card, dismiss ->
         if (hasTarget(s.sha)) {
-            ui.buttonRow(card, "Verwerfen", { dismiss(); confirmDiscard(s) }, "Speichern") {
+            ui.buttonRow(card, L.t("Verwerfen"), { dismiss(); confirmDiscard(s) }, L.t("Speichern")) {
                 dismiss(); s.changed = false
                 val more = sessions.any { it.changed }
                 // sofort zur Bibliothek: Export und Upload laufen im Hintergrund fertig (die Notizen sind ohnehin gesichert;
@@ -1072,13 +1072,13 @@ internal fun EditorActivity.close() {
             }
         } else {
             // „geändert“ fällt erst weg, wenn ein Ort gewählt ist – wird die Auswahl weggewischt, setzt cancelClosing es zurück
-            ui.button(card, "Als PDF speichern", primary = true) { dismiss(); s.changed = false; closing = true; askWhere(s) }
-            ui.button(card, "Nur in der App behalten") {
+            ui.button(card, L.t("Als PDF speichern"), primary = true) { dismiss(); s.changed = false; closing = true; askWhere(s) }
+            ui.button(card, L.t("Nur in der App behalten")) {
                 dismiss(); s.changed = false
                 prefs.edit().putBoolean("keepInApp_${s.sha}", true).apply()
                 next()
             }
-            ui.button(card, "Verwerfen") { dismiss(); confirmDiscard(s) }.setTextColor(Ui.NEGATIVE)
+            ui.button(card, L.t("Verwerfen")) { dismiss(); confirmDiscard(s) }.setTextColor(Ui.NEGATIVE)
         }
     }
 }
@@ -1095,9 +1095,9 @@ internal fun EditorActivity.cancelClosing(s: Session) {
 
 /** Verwerfen ist endgültig: vorher sagen, bis wohin es zurückgeht. */
 internal fun EditorActivity.confirmDiscard(s: Session) {
-    val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale.GERMANY).format(java.util.Date(s.startAt))
-    val since = if (s.startIsSave) "seit dem Speichern ($t)" else "seit dem Öffnen ($t)"
-    ui.confirm("Änderungen verwerfen?", "Alle Änderungen $since gehen verloren.", "Verwerfen", danger = true) { discard(s) }
+    val t = java.text.SimpleDateFormat("HH:mm", L.locale).format(java.util.Date(s.startAt))
+    val since = if (s.startIsSave) L.t("seit dem Speichern ({0})", t) else L.t("seit dem Öffnen ({0})", t)
+    ui.confirm(L.t("Änderungen verwerfen?"), L.t("Alle Änderungen {0} gehen verloren.", since), L.t("Verwerfen"), danger = true) { discard(s) }
 }
 
 /** Änderungen dieser Sitzung zurücknehmen; hat das Dokument ein Ziel, wird die PDF mit dem alten Stand neu geschrieben. */
@@ -1119,7 +1119,7 @@ internal fun EditorActivity.discard(s: Session) {
     val json = s.doc.toJsonText(nextStamp(s))
     // verworfener Stand bleibt unter „Frühere Fassungen“ (falls versehentlich getippt); Fehler melden statt schlucken
     runCatching { inkIo.execute { runCatching { store.backupInk(s.sha); store.saveInk(json, s.sha) }.onFailure { e ->
-        main.post { android.widget.Toast.makeText(applicationContext, "Verwerfen nicht gespeichert: ${e.message ?: e.javaClass.simpleName}", android.widget.Toast.LENGTH_LONG).show() }
+        main.post { android.widget.Toast.makeText(applicationContext, L.t("Verwerfen nicht gespeichert: {0}", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show() }
     } } }
     // ohne PDF-Ziel geht der alte Stand nur so in die Nextcloud (die verworfenen Notizen sind evtl. schon oben)
     if (ncLinked(s.sha) && !ncReady(s.sha)) { notesUpPending.add(s.sha); flushNotes(s) }
@@ -1146,8 +1146,8 @@ internal fun EditorActivity.targetStamp(u: android.net.Uri): String? = PendingWr
 internal fun EditorActivity.targetChanged(s: Session, saf: android.net.Uri, mergeable: Boolean = true) {
     // in einem anderen Programm Seiten eingefügt/gelöscht: die kann die App nicht übernehmen – nicht still überschreiben
     if (prefs.getBoolean("foreignPages_${s.sha}", false)) { foreignPagesDialog(s, saf); return }
-    ui.dialog("Datei woanders geändert", sub = store.displayName(saf).removeSuffix(".pdf")) { card, close ->
-        if (mergeable) ui.button(card, "Übernehmen und speichern", primary = true) {
+    ui.dialog(L.t("Datei woanders geändert"), sub = store.displayName(saf).removeSuffix(".pdf")) { card, close ->
+        if (mergeable) ui.button(card, L.t("Übernehmen und speichern"), primary = true) {
             close()
             mergeThenSave(s, read = { f ->
                 contentResolver.openInputStream(saf)?.use { i -> f.outputStream().use { i.copyTo(it) } } != null
@@ -1156,7 +1156,7 @@ internal fun EditorActivity.targetChanged(s: Session, saf: android.net.Uri, merg
                 io.execute { targetStamp(saf)?.let { ts -> prefs.edit().putString("exTail_${s.sha}", ts).apply() } }
             }, notOurs = { msg -> toast(msg, long = true); targetChanged(s, saf, mergeable = false) })
         }
-        ui.button(card, "Überschreiben", primary = !mergeable) { close(); runExport(s, quiet = false, overwrite = true) }.setTextColor(Ui.NEGATIVE)
+        ui.button(card, L.t("Überschreiben"), primary = !mergeable) { close(); runExport(s, quiet = false, overwrite = true) }.setTextColor(Ui.NEGATIVE)
     }
 }
 
@@ -1166,16 +1166,15 @@ internal fun EditorActivity.targetChanged(s: Session, saf: android.net.Uri, merg
  */
 internal fun EditorActivity.foreignPagesDialog(s: Session, saf: android.net.Uri) {
     fun done() = prefs.edit().remove("foreignPages_${s.sha}").apply()
-    ui.dialog("Seiten in anderem Programm geändert", sub = store.displayName(saf).removeSuffix(".pdf")) { card, close ->
-        ui.hint(card, "In dieser Datei wurden woanders Seiten eingefügt oder gelöscht. PDF Canvas kann diese Seiten " +
-            "nicht übernehmen – beim Überschreiben gingen sie verloren.")
-        ui.button(card, "Als Kopie speichern", primary = true) { close(); askTarget(s) }
-        ui.button(card, "Fassung aus dem anderen Programm öffnen") {
+    ui.dialog(L.t("Seiten in anderem Programm geändert"), sub = store.displayName(saf).removeSuffix(".pdf")) { card, close ->
+        ui.hint(card, L.t("In dieser Datei wurden woanders Seiten eingefügt oder gelöscht. PDF Canvas kann diese Seiten nicht übernehmen – beim Überschreiben gingen sie verloren."))
+        ui.button(card, L.t("Als Kopie speichern"), primary = true) { close(); askTarget(s) }
+        ui.button(card, L.t("Fassung aus dem anderen Programm öffnen")) {
             close()
             // als eigenes Dokument (mit dessen Seiten); dieses hier bleibt, wie es ist
             panes.firstOrNull { it.s === s }?.let { p -> open(p, uri = saf, noMap = true) }
         }
-        ui.button(card, "Trotzdem überschreiben") { close(); done(); runExport(s, quiet = false, overwrite = true) }.setTextColor(Ui.NEGATIVE)
+        ui.button(card, L.t("Trotzdem überschreiben")) { close(); done(); runExport(s, quiet = false, overwrite = true) }.setTextColor(Ui.NEGATIVE)
     }
 }
 
@@ -1194,7 +1193,7 @@ internal fun EditorActivity.buildThenSave(s: Session, name: String, mime: String
             pane.setLoading(false)
             if (isDestroyed) { out.delete(); return@post }
             r.onSuccess { msg -> if (share) { shareFile(name, out, mime); msg?.takeIf { it != okMsg }?.let { toast(it, long = true) } } else saveFileAs(name, out, mime, msg ?: okMsg) }
-                .onFailure { out.delete(); android.util.Log.e("PdfCanvas", "Export $name", it); toast("Fehlgeschlagen: ${it.deutsch()}", long = true) }
+                .onFailure { out.delete(); android.util.Log.e("PdfCanvas", "Export $name", it); toast(L.t("Fehlgeschlagen: {0}", it.deutsch()), long = true) }
         }
     }
 }
@@ -1211,11 +1210,11 @@ internal fun EditorActivity.shareFile(name: String, file: File, mime: String) {
     val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
         .putExtra(Intent.EXTRA_SUBJECT, clean.substringBeforeLast('.')).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = android.content.ClipData.newRawUri(clean, uri)
-    runCatching { startActivity(Intent.createChooser(send, null)) }.onFailure { toast("Keine App zum Teilen gefunden") }
+    runCatching { startActivity(Intent.createChooser(send, null)) }.onFailure { toast(L.t("Keine App zum Teilen gefunden")) }
 }
 
 /** Fertige Datei (im Cache) per Dateiauswahl speichern; danach wird sie gelöscht. Merkt sich die Datei auch über einen Neustart. */
-internal fun EditorActivity.saveFileAs(name: String, file: File, mime: String = "application/pdf", okMsg: String = "Gespeichert") {
+internal fun EditorActivity.saveFileAs(name: String, file: File, mime: String = "application/pdf", okMsg: String = L.t("Gespeichert")) {
     prefs.edit().putString("pendingSave", file.path).putString("pendingSaveMsg", okMsg).apply()
     pendingPagesJob = null
     startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name), REQ_PAGES)
@@ -1224,14 +1223,14 @@ internal fun EditorActivity.saveFileAs(name: String, file: File, mime: String = 
 /** Ergebnis der Dateiauswahl für [saveFileAs]: vorbereitete Datei hineinkopieren (auch nach einem Neustart der App). */
 internal fun EditorActivity.finishPendingSave(uri: Uri?) {
     val path = prefs.getString("pendingSave", null) ?: return
-    val msg = prefs.getString("pendingSaveMsg", null) ?: "Gespeichert"
+    val msg = prefs.getString("pendingSaveMsg", null) ?: L.t("Gespeichert")
     prefs.edit().remove("pendingSave").remove("pendingSaveMsg").apply()
     val file = File(path)
     if (uri == null || !file.exists()) { file.delete(); return }
     io.execute {
-        val r = runCatching { contentResolver.openOutputStream(uri, "wt").use { os -> requireNotNull(os) { "Datei nicht beschreibbar" }; file.inputStream().use { it.copyTo(os) } } }
+        val r = runCatching { contentResolver.openOutputStream(uri, "wt").use { os -> requireNotNull(os) { L.t("Datei nicht beschreibbar") }; file.inputStream().use { it.copyTo(os) } } }
         // nur nach Erfolg löschen: sonst wäre die fertige Datei bei vollem Ziel weg
         if (r.isSuccess) file.delete()
-        main.post { r.onSuccess { toast(msg, long = msg.length > 40) }.onFailure { toast("Fehlgeschlagen: ${it.deutsch()}", long = true) } }
+        main.post { r.onSuccess { toast(msg, long = msg.length > 40) }.onFailure { toast(L.t("Fehlgeschlagen: {0}", it.deutsch()), long = true) } }
     }
 }

@@ -56,7 +56,7 @@ class GraphPanel(
                 row.addView(TextView(ctx).apply { text = "${NAMES[i % NAMES.length]}(x) ="; textSize = 14f; setTextColor(Ui.TEXT2); typeface = Fonts.mono })
                 val e = EditText(ctx).apply {
                     setText(fn.text); textSize = 16f; setTextColor(Ui.TEXT); typeface = Fonts.sans
-                    hint = "z. B. sin(x), x^2 − 4, 1/x"; setHintTextColor(Ui.MUTED)
+                    hint = L.t("z. B. sin(x), x^2 − 4, 1/x"); setHintTextColor(Ui.MUTED)
                     background = null; setPadding(px(8f), px(4f), px(8f), px(4f)); isSingleLine = true
                     inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 }
@@ -74,7 +74,7 @@ class GraphPanel(
                 row.addView(TextView(ctx).apply {
                     text = "✕"; textSize = 14f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER
                     setPadding(px(10f), px(4f), px(10f), px(4f)); foreground = ctx.getDrawable(R.drawable.bar_button)
-                    contentDescription = "Funktion entfernen"
+                    contentDescription = L.t("Funktion entfernen")
                     setOnClickListener { fns.removeAt(i); rows(); gv.recompute() }
                 })
                 list.addView(row, LinearLayout.LayoutParams(-1, -2))
@@ -82,7 +82,7 @@ class GraphPanel(
                 check()
             }
             if (fns.size < 5) list.addView(TextView(ctx).apply {
-                text = "+ Funktion"; textSize = 14f; setTextColor(Ui.ACCENT)
+                text = L.t("+ Funktion"); textSize = 14f; setTextColor(Ui.ACCENT)
                 setPadding(px(20f), px(4f), px(8f), px(4f)); foreground = ctx.getDrawable(R.drawable.bar_button)
                 // erste freie Farbe: die Tabelle unterscheidet die Funktionen an der Farbe
                 setOnClickListener { fns.add(GraphFn("", GRAPH_COLORS.firstOrNull { c -> fns.none { it.color == c } } ?: GRAPH_COLORS[fns.size % GRAPH_COLORS.size])); rows() }
@@ -94,7 +94,7 @@ class GraphPanel(
         val chips = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(6f), 0, 0) }
         fun chip(t: String, on: Boolean, f: (TextView, Boolean) -> Unit): TextView = TextView(ctx).apply {
             var st = on
-            text = t; textSize = 12f; maxLines = 1
+            text = L.t(t); textSize = 12f; maxLines = 1
             fun style() {
                 setTextColor(if (st) Ui.TEXT else Ui.TEXT2)
                 background = GradientDrawable().apply {
@@ -114,12 +114,12 @@ class GraphPanel(
         chips.addView(chip("Schnittpunkte", gv.showCross) { _, on -> gv.showCross = on; keep(); gv.recompute() }, lp())
         chips.addView(chip(if (deg) "Grad" else "Bogenmaß", false) { v, _ ->
             deg = !deg; if (edit == null) sessionDeg = deg
-            v.text = if (deg) "Grad" else "Bogenmaß"; gv.math = mathNow(); gv.recompute()
+            v.text = L.t(if (deg) "Grad" else "Bogenmaß"); gv.math = mathNow(); gv.recompute()
         }, lp())
         root.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
         val acts = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         fun act(label: String, primary: Boolean, f: () -> Unit) = acts.addView(TextView(ctx).apply {
-            text = label; textSize = 13f; gravity = Gravity.CENTER; maxLines = 1
+            text = L.t(label); textSize = 13f; gravity = Gravity.CENTER; maxLines = 1
             setTextColor(if (primary) Ui.PRIMARY_TEXT else Ui.TEXT)
             background = GradientDrawable().apply { setColor(if (primary) Ui.TEXT else Ui.TILE); cornerRadius = 10 * d; if (!primary) setStroke(px(1f), Ui.LINE) }
             foreground = ctx.getDrawable(R.drawable.bar_button)
@@ -148,7 +148,7 @@ class GraphPanel(
         val values = gv.table(21)
         val pts = gv.allPoints()
         val m = gv.math
-        ui.dialog("Wertetabelle", sub = "Sichtbarer Bereich: x von ${GraphMath.short(gv.x0)} bis ${GraphMath.short(gv.x1)}", width = 540) { c, _ ->
+        ui.dialog(L.t("Wertetabelle"), sub = L.t("Sichtbarer Bereich: x von {0} bis {1}", GraphMath.short(gv.x0), GraphMath.short(gv.x1)), width = 540) { c, _ ->
             val body = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
             // eine Tabellenzeile: Zellen gleich breit, Zahlen rechtsbündig, jede zweite Zeile leicht hinterlegt
             fun row(cells: List<Pair<String, Int>>, head: Boolean, odd: Boolean) = body.addView(LinearLayout(ctx).apply {
@@ -166,20 +166,20 @@ class GraphPanel(
                     }, LinearLayout.LayoutParams(0, -2, 1f))
                 }
             })
-            fun empty(t: String) = body.addView(TextView(ctx).apply { text = t; textSize = 14f; setTextColor(Ui.MUTED); setPadding(px(6f), px(14f), px(6f), px(14f)) })
+            fun empty(t: String) = body.addView(TextView(ctx).apply { text = L.t(t); textSize = 14f; setTextColor(Ui.MUTED); setPadding(px(6f), px(14f), px(6f), px(14f)) })
             fun num(v: Double?) = v?.let { GraphMath.short(it) } ?: "—"
             fun pointTab(kinds: Set<Int>, none: String) {
                 val l = pts.filter { it.kind in kinds }
                 if (l.isEmpty()) { empty(none); return }
                 val withKind = kinds.size > 1
-                row(listOfNotNull("Funktion" to Ui.TEXT2, if (withKind) "Art" to Ui.TEXT2 else null, "x" to Ui.TEXT2, "y" to Ui.TEXT2), true, false)
+                row(listOfNotNull(L.t("Funktion") to Ui.TEXT2, if (withKind) L.t("Art") to Ui.TEXT2 else null, "x" to Ui.TEXT2, "y" to Ui.TEXT2), true, false)
                 l.forEachIndexed { i, p ->
                     val who = if (p.kind == GraphPoint.CROSS) {
                         // Partner: die andere Kurve, die an dieser Stelle denselben Wert hat
                         val other = used.firstOrNull { o -> o.value.color != p.color && m?.f(o.value.text, p.x)?.let { y -> kotlin.math.abs(y - p.y) < 1e-6 * maxOf(1.0, kotlin.math.abs(p.y)) } == true }
                         "${nameOf[p.color] ?: "?"} = ${other?.let { name(it.index) } ?: "?"}"
                     } else nameOf[p.color] ?: "?"
-                    val kind = if (p.kind == GraphPoint.MAX) "Hochpunkt" else if (p.kind == GraphPoint.MIN) "Tiefpunkt" else p.label
+                    val kind = L.t(if (p.kind == GraphPoint.MAX) "Hochpunkt" else if (p.kind == GraphPoint.MIN) "Tiefpunkt" else p.label)
                     row(listOfNotNull(who to col(p.color), if (withKind) kind to Ui.TEXT else null, num(p.x) to Ui.TEXT, num(p.y) to Ui.TEXT), false, i % 2 == 1)
                 }
             }
@@ -197,7 +197,7 @@ class GraphPanel(
                         else pointTab(setOf(GraphPoint.CROSS), "Keine Schnittpunkte im sichtbaren Bereich")
                 }
             }
-            ui.segmented(c, listOf("Werte", "Nullstellen", "Extrema", "Wendepunkte", "Schnittpunkte"), 0) { show(it) }
+            ui.segmented(c, listOf("Werte", "Nullstellen", "Extrema", "Wendepunkte", "Schnittpunkte").map { L.t(it) }, 0) { show(it) }
             c.addView(body)
             show(0)
             // Höhe der Wertetabelle behalten: kürzere Tabs sollen den Dialog nicht springen lassen

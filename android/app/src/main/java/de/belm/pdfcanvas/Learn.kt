@@ -78,7 +78,7 @@ internal fun EditorActivity.exportMarkdown() {
     for ((p, ref) in doc.layout.withIndex()) {
         val pg = doc.peek(ref.id) ?: continue
         val part = StringBuilder()
-        doc.bookmarks[ref.id]?.let { part.append("**Lesezeichen:** ").append(it).append("\n\n") }
+        doc.bookmarks[ref.id]?.let { part.append(L.t("**Lesezeichen:** {0}", it)).append("\n\n") }
         for (h in pg.highlights.sortedBy { it.rects.getOrElse(1) { 0f } }) {
             val t = h.text.replace(Regex("\\s+"), " ").trim()
             if (t.isEmpty()) continue
@@ -89,7 +89,7 @@ internal fun EditorActivity.exportMarkdown() {
             val x = t.text.trim()
             if (x.isEmpty()) continue
             part.append(when (t.kind) {
-                TextKind.NOTE -> "> Notiz: " + x.replace("\n", "\n> ")
+                TextKind.NOTE -> L.t("> Notiz: {0}", x.replace("\n", "\n> "))
                 TextKind.FORMULA -> "\$\$ $x \$\$"
                 TextKind.CODE, TextKind.TABLE -> "```\n$x\n```"
                 TextKind.GRAPH -> "Graph: " + (GraphSpec.of(t.text)?.fns?.joinToString(", ") { it.text } ?: "")
@@ -97,17 +97,17 @@ internal fun EditorActivity.exportMarkdown() {
             }).append("\n\n")
         }
         ink[ref.id]?.takeIf { it.isNotEmpty() }?.let { lines ->
-            part.append("Handschrift:\n\n")
+            part.append(L.t("Handschrift:")).append("\n\n")
             lines.forEach { part.append("- ✎ ").append(it.text).append('\n') }
             part.append('\n')
         }
-        if (part.isNotBlank()) { any = true; md.append("## Seite ").append(p + 1).append("\n\n").append(part) }
+        if (part.isNotBlank()) { any = true; md.append(L.t("## Seite {0}", p + 1)).append("\n\n").append(part) }
     }
-    if (!any) { toast("Nichts zu exportieren: keine Markierungen, Texte oder Notizen"); return }
+    if (!any) { toast(L.t("Nichts zu exportieren: keine Markierungen, Texte oder Notizen")); return }
     val name = s.name.removeSuffix(".pdf") + "-Notizen.md"
-    ui.dialog("Notizen als Markdown", sub = name, width = 380) { c, close ->
+    ui.dialog(L.t("Notizen als Markdown"), sub = name, width = 380) { c, close ->
         fun file(): File = File(cacheDir, "notes-${System.currentTimeMillis()}.md").also { it.writeText(md.toString()) }
-        ui.listRow(c, R.drawable.ic_export, "Speichern unter …") { close(); saveFileAs(name, file(), "text/markdown", "Markdown gespeichert") }
-        ui.listRow(c, R.drawable.ic_c_share, "Teilen") { close(); shareFile(name, file(), "text/markdown") }
+        ui.listRow(c, R.drawable.ic_export, L.t("Speichern unter …")) { close(); saveFileAs(name, file(), "text/markdown", L.t("Markdown gespeichert")) }
+        ui.listRow(c, R.drawable.ic_c_share, L.t("Teilen")) { close(); shareFile(name, file(), "text/markdown") }
     }
 }

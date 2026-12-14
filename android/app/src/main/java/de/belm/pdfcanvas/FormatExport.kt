@@ -100,7 +100,7 @@ internal object FormatExport {
         val sb = StringBuilder()
         sb.append(title).append("\n\n")
         pages.forEachIndexed { i, ps ->
-            if (pages.size > 1) sb.append("— Seite ").append((nums.getOrNull(i) ?: i) + 1).append(" —\n\n")
+            if (pages.size > 1) sb.append(L.t("— Seite {0} —", (nums.getOrNull(i) ?: i) + 1)).append("\n\n")
             for (p in ps) sb.append(p).append("\n\n")
         }
         os.write(sb.toString().toByteArray(Charsets.UTF_8))
@@ -118,7 +118,8 @@ internal object FormatExport {
             // Bilder als eingebettete Daten, damit die Datei allein funktioniert
             os.write(sb.toString().toByteArray(Charsets.UTF_8)); sb.setLength(0)
             images.forEachIndexed { i, im ->
-                os.write("<h2>Seite ${no(i)}</h2>\n<p><img alt=\"Seite ${no(i)}\" src=\"data:image/jpeg;base64,".toByteArray())
+                val pg = L.t("Seite {0}", no(i))
+                os.write("<h2>$pg</h2>\n<p><img alt=\"$pg\" src=\"data:image/jpeg;base64,".toByteArray())
                 val b64 = java.util.Base64.getEncoder().wrap(object : OutputStream() {
                     override fun write(b: Int) = os.write(b)
                     override fun write(b: ByteArray, o: Int, l: Int) = os.write(b, o, l)
@@ -128,7 +129,7 @@ internal object FormatExport {
             }
         } else {
             pages.forEachIndexed { i, ps ->
-                if (pages.size > 1) sb.append("<h2>Seite ").append(no(i)).append("</h2>\n")
+                if (pages.size > 1) sb.append("<h2>").append(L.t("Seite {0}", no(i))).append("</h2>\n")
                 for (p in ps) sb.append("<p>").append(esc(p)).append("</p>\n")
             }
             os.write(sb.toString().toByteArray(Charsets.UTF_8))
@@ -169,7 +170,7 @@ internal object FormatExport {
                 val cx = (wCm * 360000).toLong(); val cy = (hCm * 360000).toLong()
                 val id = i + 1
                 body.append("<w:p><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"$cx\" cy=\"$cy\"/>")
-                    .append("<wp:docPr id=\"$id\" name=\"Seite $id\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">")
+                    .append("<wp:docPr id=\"$id\" name=\"${L.t("Seite {0}", id)}\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">")
                     .append("<a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">")
                     .append("<pic:nvPicPr><pic:cNvPr id=\"$id\" name=\"img$id.jpg\"/><pic:cNvPicPr/></pic:nvPicPr>")
                     .append("<pic:blipFill><a:blip r:embed=\"rId${id + 10}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>")
@@ -225,7 +226,7 @@ internal object FormatExport {
                 val im = images[i]
                 var wCm = 16.0; var hCm = wCm * im.h / im.w
                 if (hCm > 24.0) { hCm = 24.0; wCm = hCm * im.w / im.h }
-                body.append("<text:p text:style-name=\"").append(if (first) "P" else "Pbreak").append("\"><draw:frame draw:style-name=\"fr1\" draw:name=\"Seite ${i + 1}\" text:anchor-type=\"as-char\" ")
+                body.append("<text:p text:style-name=\"").append(if (first) "P" else "Pbreak").append("\"><draw:frame draw:style-name=\"fr1\" draw:name=\"${L.t("Seite {0}", i + 1)}\" text:anchor-type=\"as-char\" ")
                     .append("svg:width=\"${"%.2f".format(java.util.Locale.ROOT, wCm)}cm\" svg:height=\"${"%.2f".format(java.util.Locale.ROOT, hCm)}cm\">")
                     .append("<draw:image xlink:href=\"Pictures/img${i + 1}.jpg\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/></draw:frame></text:p>")
             } else {

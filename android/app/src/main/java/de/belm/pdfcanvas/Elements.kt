@@ -103,15 +103,15 @@ object Elements {
 
 /** Auswahl-Leiste → „Als Element speichern“. */
 internal fun EditorActivity.saveSelectionAsElement() {
-    val c = active.view.copySelection() ?: run { toast("Nichts zum Speichern ausgewählt"); return }
-    ui.dialog("Als Element speichern", sub = "später über „+“ → Elemente einfügen", width = 380) { card, close ->
-        val f = ui.field(card, "Name", "Element ${Elements.list(this).size + 1}")
-        ui.button(card, "Speichern", primary = true) {
-            val name = f.text.toString().trim().ifEmpty { "Element" }
+    val c = active.view.copySelection() ?: run { toast(L.t("Nichts zum Speichern ausgewählt")); return }
+    ui.dialog(L.t("Als Element speichern"), sub = L.t("später über „+“ → Elemente einfügen"), width = 380) { card, close ->
+        val f = ui.field(card, L.t("Name"), L.t("Element {0}", Elements.list(this).size + 1))
+        ui.button(card, L.t("Speichern"), primary = true) {
+            val name = f.text.toString().trim().ifEmpty { L.t("Element") }
             close()
             io.execute {
                 val r = runCatching { Elements.save(this, name, c) }
-                main.post { r.onSuccess { toast("„$name“ gespeichert") }.onFailure { toast("Fehlgeschlagen: ${it.deutsch()}") } }
+                main.post { r.onSuccess { toast(L.t("„{0}“ gespeichert", name)) }.onFailure { toast(L.t("Fehlgeschlagen: {0}", it.deutsch())) } }
             }
         }
     }
@@ -121,8 +121,8 @@ internal fun EditorActivity.saveSelectionAsElement() {
 internal fun EditorActivity.showElements() {
     popup?.dismiss()
     val items = Elements.list(this)
-    ui.dialog("Elemente", sub = if (items.isEmpty()) null else "antippen zum Einfügen, lange drücken zum Ändern", width = 460) { card, close ->
-        if (items.isEmpty()) { ui.hint(card, "Noch keine Elemente. Etwas mit dem Lasso auswählen und in der Auswahl-Leiste „Als Element speichern“ tippen."); return@dialog }
+    ui.dialog(L.t("Elemente"), sub = if (items.isEmpty()) null else L.t("antippen zum Einfügen, lange drücken zum Ändern"), width = 460) { card, close ->
+        if (items.isEmpty()) { ui.hint(card, L.t("Noch keine Elemente. Etwas mit dem Lasso auswählen und in der Auswahl-Leiste „Als Element speichern“ tippen.")); return@dialog }
         val per = 3
         for (row in items.chunked(per)) {
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -144,7 +144,7 @@ internal fun EditorActivity.showElements() {
                 }, LinearLayout.LayoutParams(-1, (96 * ui.d).toInt()))
                 cell.addView(TextView(this).apply { text = it.name; textSize = 12f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER; maxLines = 1; setPadding(0, (4 * ui.d).toInt(), 0, 0) })
                 cell.setOnClickListener { _ ->
-                    val c = Elements.load(it) ?: run { toast("Element unlesbar"); return@setOnClickListener }
+                    val c = Elements.load(it) ?: run { toast(L.t("Element unlesbar")); return@setOnClickListener }
                     close()
                     val v = active.view
                     v.pasteClip(c, v.width / 2f, v.height / 2f)
@@ -152,12 +152,12 @@ internal fun EditorActivity.showElements() {
                 cell.setOnLongClickListener { _ ->
                     close()
                     ui.dialog(it.name, width = 360) { c2, close2 ->
-                        val f = ui.field(c2, "Name", it.name)
-                        ui.button(c2, "Umbenennen", primary = true) { Elements.rename(it, f.text.toString().trim().ifEmpty { it.name }); close2(); showElements() }
+                        val f = ui.field(c2, L.t("Name"), it.name)
+                        ui.button(c2, L.t("Umbenennen"), primary = true) { Elements.rename(it, f.text.toString().trim().ifEmpty { it.name }); close2(); showElements() }
                         ui.divider(c2)
-                        ui.listRow(c2, R.drawable.ic_delete, "Element löschen") {
+                        ui.listRow(c2, R.drawable.ic_delete, L.t("Element löschen")) {
                             close2()
-                            ui.confirm("Element löschen?", "„${it.name}“ wird entfernt. Was schon in Dokumenten steht, bleibt.", "Löschen", danger = true) { Elements.delete(it); showElements() }
+                            ui.confirm(L.t("Element löschen?"), L.t("„{0}“ wird entfernt. Was schon in Dokumenten steht, bleibt.", it.name), L.t("Löschen"), danger = true) { Elements.delete(it); showElements() }
                         }
                     }
                     true

@@ -40,9 +40,9 @@ object Templates {
         val id = "t" + System.currentTimeMillis()
         val f = File(dir(ctx), "$id.pdf")
         try {
-            ctx.contentResolver.openInputStream(uri).use { input -> requireNotNull(input) { "Datei lässt sich nicht öffnen" }; f.outputStream().use { input.copyTo(it) } }
+            ctx.contentResolver.openInputStream(uri).use { input -> requireNotNull(input) { L.t("Datei lässt sich nicht öffnen") }; f.outputStream().use { input.copyTo(it) } }
             // prüfen, dass es eine lesbare PDF ist
-            ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { PdfRenderer(it).use { r -> require(r.pageCount > 0) { "Leere PDF" } } }
+            ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { PdfRenderer(it).use { r -> require(r.pageCount > 0) { L.t("Leere PDF") } } }
         } catch (e: Throwable) {
             f.delete(); throw e
         }

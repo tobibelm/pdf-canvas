@@ -18,7 +18,7 @@ import org.json.JSONArray
 // EditorActivity: Werkzeugleiste, Werkzeugwahl, Finger-Tipp-Befehle und der Leisten-Editor.
 
 internal fun EditorActivity.defaultSlots(): List<String> =
-    (0 until cfg.pens.size.coerceAtMost(3)).map { "pen:$it" } + listOf("marker:0", "hilite:0", "smart", "underline:0", "shape", "text", "table", "note", "eraser", "lasso", "snip", "tape", "ruler", "calc", "quick", "graph", "insert")
+    (0 until cfg.pens.size.coerceAtMost(3)).map { "pen:$it" } + listOf("marker:0", "hilite:0", "smart", "underline:0", "shape", "text", "table", "note", "eraser", "lasso", "snip", "tape", "ruler", "calc", "quick", "translate", "graph", "insert")
 
 internal fun EditorActivity.loadSlots(): List<String> = runCatching {
     JSONArray(prefs.getString("barItems", null) ?: return@runCatching null).let { a -> (0 until a.length()).map { a.getString(it) } }
@@ -74,6 +74,14 @@ internal fun EditorActivity.loadSlots(): List<String> = runCatching {
         out
     }
 }?.let { list ->
+    // einmalig: Übersetzer hinter die Schnelleingabe
+    if (prefs.getBoolean("barMig11", false) || "translate" in list) list else {
+        val at = list.indexOf("quick").takeIf { it >= 0 } ?: list.indexOf("calc")
+        val out = if (at >= 0) list.take(at + 1) + "translate" + list.drop(at + 1) else list + "translate"
+        prefs.edit().putBoolean("barMig11", true).putString("barItems", JSONArray(out).toString()).apply()
+        out
+    }
+}?.let { list ->
     // einmalig: Schnelleingabe hinter den Rechner
     if (prefs.getBoolean("barMig10", false) || "quick" in list) list else {
         val at = list.indexOf("calc")
@@ -106,7 +114,7 @@ internal fun EditorActivity.barKeys(): List<String> = loadSlots().let { keys -> 
 
 // gespeicherte Leiste = vom Nutzer so gewollt: die einmaligen Ergänzungen (Notiz, Abdeckband, Smart-Marker) nicht mehr nachschieben
 internal fun EditorActivity.saveSlots(keys: List<String>) = prefs.edit().putString("barItems", JSONArray(keys).toString())
-    .putBoolean("barMig4", true).putBoolean("barMig5", true).putBoolean("barMig6", true).putBoolean("barMig7", true).putBoolean("barMig9", true).putBoolean("barMig10", true).apply()
+    .putBoolean("barMig4", true).putBoolean("barMig5", true).putBoolean("barMig6", true).putBoolean("barMig7", true).putBoolean("barMig9", true).putBoolean("barMig10", true).putBoolean("barMig11", true).apply()
 
 internal fun EditorActivity.slotIcon(key: String) = when {
     key.startsWith("pen") -> R.drawable.ic_pen
@@ -117,15 +125,15 @@ internal fun EditorActivity.slotIcon(key: String) = when {
 }
 
 internal fun EditorActivity.slotLabel(key: String) = when {
-    key.startsWith("pen:") -> key.substringAfter(':').toIntOrNull()?.let { "Stift ${it + 1}" } ?: "Stift (neu)"
-    key.startsWith("marker:") -> key.substringAfter(':').toIntOrNull()?.let { "Textmarker ${it + 1}" } ?: "Textmarker (neu)"
-    key.startsWith("hilite:") -> key.substringAfter(':').toIntOrNull()?.let { "Text markieren ${it + 1}" } ?: "Text markieren (neu)"
-    key.startsWith("underline:") -> key.substringAfter(':').toIntOrNull()?.let { "Unterstreichen ${it + 1}" } ?: "Unterstreichen (neu)"
-    key == "pen" -> "Stift"
-    key == "marker" -> "Textmarker"
-    key == "hilite" -> "Text markieren"
-    key == "underline" -> "Unterstreichen"
-    else -> CATALOG.firstOrNull { it.first == key }?.third ?: key
+    key.startsWith("pen:") -> key.substringAfter(':').toIntOrNull()?.let { L.t("Stift {0}", it + 1) } ?: L.t("Stift (neu)")
+    key.startsWith("marker:") -> key.substringAfter(':').toIntOrNull()?.let { L.t("Textmarker {0}", it + 1) } ?: L.t("Textmarker (neu)")
+    key.startsWith("hilite:") -> key.substringAfter(':').toIntOrNull()?.let { L.t("Text markieren {0}", it + 1) } ?: L.t("Text markieren (neu)")
+    key.startsWith("underline:") -> key.substringAfter(':').toIntOrNull()?.let { L.t("Unterstreichen {0}", it + 1) } ?: L.t("Unterstreichen (neu)")
+    key == "pen" -> L.t("Stift")
+    key == "marker" -> L.t("Textmarker")
+    key == "hilite" -> L.t("Text markieren")
+    key == "underline" -> L.t("Unterstreichen")
+    else -> CATALOG.firstOrNull { it.first == key }?.third?.let { L.t(it) } ?: key
 }
 
 internal fun EditorActivity.buildToolbar() {
@@ -155,10 +163,10 @@ internal fun EditorActivity.fillBar() {
     }
     // keine eigene Trennlinie davor: passt die Leiste nicht ganz, rutscht dieser Knopf aus dem Bild und es stünden
     // zwei Linien direkt untereinander (die vor Rückgängig/Wiederholen trennt ohnehin)
-    bar.add(ToolButton(this, R.drawable.ic_tune, "Leiste bearbeiten").apply { setOnClickListener { showBarEditor() } })
+    bar.add(ToolButton(this, R.drawable.ic_tune, L.t("Leiste bearbeiten")).apply { setOnClickListener { showBarEditor() } })
     // Rückgängig und Wiederholen: fest am Ende, auch wenn die Leiste scrollt oder eingeklappt ist
-    undoBtn = ToolButton(this, R.drawable.ic_undo, "Rückgängig").apply { pinned = true; setOnClickListener { textEdit?.commit?.invoke(); active.view.undo() }; bar.add(this) }
-    redoBtn = ToolButton(this, R.drawable.ic_redo, "Wiederholen").apply { pinned = true; setOnClickListener { textEdit?.commit?.invoke(); active.view.redo() }; bar.add(this) }
+    undoBtn = ToolButton(this, R.drawable.ic_undo, L.t("Rückgängig")).apply { pinned = true; setOnClickListener { textEdit?.commit?.invoke(); active.view.undo() }; bar.add(this) }
+    redoBtn = ToolButton(this, R.drawable.ic_redo, L.t("Wiederholen")).apply { pinned = true; setOnClickListener { textEdit?.commit?.invoke(); active.view.redo() }; bar.add(this) }
 }
 
 internal fun EditorActivity.slotButton(key: String) = slots.firstOrNull { it.key == key }?.btn
@@ -174,7 +182,7 @@ internal fun EditorActivity.deselectTool() {
     updateToolUi()
     if (!prefs.getBoolean("deselectHint", false)) {
         prefs.edit().putBoolean("deselectHint", true).apply()
-        toast("Kein Werkzeug aktiv – Werkzeug gedrückt halten ändert den Stil", long = true)
+        toast(L.t("Kein Werkzeug aktiv – Werkzeug gedrückt halten ändert den Stil"), long = true)
     }
 }
 
@@ -253,6 +261,7 @@ internal fun EditorActivity.slotTapped(key: String, b: ToolButton) {
         key == "camera" -> takePhoto()
         key == "calc" -> showCalc(b)
         key == "quick" -> showQuickBar()
+        key == "translate" -> showTranslate()
         key == "graph" -> if (graphWin != null) hideGraph() else showGraph()
         key == "page" -> newPageDialog()
         key == "margin" -> showMarginPanel(active.view.currentPage(), b)
@@ -402,6 +411,7 @@ internal fun EditorActivity.updateToolUi() {
             sl.key == "calc" -> b.isSelected = calcWin != null
             sl.key == "graph" -> b.isSelected = graphWin != null
             sl.key == "quick" -> b.isSelected = quickPop != null
+            sl.key == "translate" -> b.isSelected = trWin != null
             sl.key == "ruler" -> {
                 b.isSelected = ruler != Ruler.Kind.NONE
                 b.setIcon(if ((if (ruler != Ruler.Kind.NONE) ruler else chosenRulerKind()) == Ruler.Kind.SET_SQUARE) R.drawable.ic_setsquare else R.drawable.ic_ruler)
@@ -464,10 +474,10 @@ internal fun EditorActivity.showBarEditor() {
         cell.addView(icon, LinearLayout.LayoutParams(px(44f), px(44f)))
         cell.addView(TextView(this).apply {
             text = when {
-                inBar && key == "pen:new" -> "Stift (neu)"
-                inBar && key == "marker:new" -> "Textmarker (neu)"
-                inBar && key == "hilite:new" -> "Text markieren (neu)"
-                inBar && key == "underline:new" -> "Unterstr. (neu)"
+                inBar && key == "pen:new" -> L.t("Stift (neu)")
+                inBar && key == "marker:new" -> L.t("Textmarker (neu)")
+                inBar && key == "hilite:new" -> L.t("Text markieren (neu)")
+                inBar && key == "underline:new" -> L.t("Unterstr. (neu)")
                 else -> slotLabel(key)
             }
             textSize = 12f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER; maxLines = 1
@@ -475,16 +485,16 @@ internal fun EditorActivity.showBarEditor() {
         })
         if (inBar) {
             cell.setOnClickListener { work.removeAt(index); render() }
-            cell.contentDescription = "${slotLabel(key)} – antippen entfernt, halten und ziehen sortiert"
+            cell.contentDescription = L.t("{0} – antippen entfernt, halten und ziehen sortiert", slotLabel(key))
         } else {
             cell.setOnClickListener {
                 val k = newKey(key)
                 val isNew = k in listOf("pen:new", "marker:new", "hilite:new", "underline:new")
-                if (!isNew && k in work) toast("Ist schon in der Leiste")
-                else if (k == "pen:new" && work.count { it.startsWith("pen") } >= ToolConfig.MAX_PENS) toast("Höchstens ${ToolConfig.MAX_PENS} Stifte")
-                else if (k == "marker:new" && work.count { it.startsWith("marker") } >= ToolConfig.MAX_PENS) toast("Höchstens ${ToolConfig.MAX_PENS} Textmarker")
-                else if (k == "hilite:new" && work.count { it.startsWith("hilite") } >= ToolConfig.MAX_PENS) toast("Höchstens ${ToolConfig.MAX_PENS} Markierungen")
-                else if (k == "underline:new" && work.count { it.startsWith("underline") } >= ToolConfig.MAX_PENS) toast("Höchstens ${ToolConfig.MAX_PENS} Unterstreichungen")
+                if (!isNew && k in work) toast(L.t("Ist schon in der Leiste"))
+                else if (k == "pen:new" && work.count { it.startsWith("pen") } >= ToolConfig.MAX_PENS) toast(L.t("Höchstens {0} Stifte", ToolConfig.MAX_PENS))
+                else if (k == "marker:new" && work.count { it.startsWith("marker") } >= ToolConfig.MAX_PENS) toast(L.t("Höchstens {0} Textmarker", ToolConfig.MAX_PENS))
+                else if (k == "hilite:new" && work.count { it.startsWith("hilite") } >= ToolConfig.MAX_PENS) toast(L.t("Höchstens {0} Markierungen", ToolConfig.MAX_PENS))
+                else if (k == "underline:new" && work.count { it.startsWith("underline") } >= ToolConfig.MAX_PENS) toast(L.t("Höchstens {0} Unterstreichungen", ToolConfig.MAX_PENS))
                 else { work.add(k); render() }
             }
         }
@@ -521,9 +531,9 @@ internal fun EditorActivity.showBarEditor() {
         return work.size
     }
 
-    ui.dialog("Leiste bearbeiten", width = 560) { card, close ->
-        ui.hint(card, "Antippen entfernt · halten und ziehen sortiert")
-        if (penGroup) ui.hint(card, "„Ein Knopf“ ist an: Stifte, Textmarker, Markieren und Unterstreichen stehen hier je als eine Kachel. Farben fügst du im Ausklappmenü des Knopfs hinzu, ordnest oder löschst sie dort.")
+    ui.dialog(L.t("Leiste bearbeiten"), width = 560) { card, close ->
+        ui.hint(card, L.t("Antippen entfernt · halten und ziehen sortiert"))
+        if (penGroup) ui.hint(card, L.t("„Ein Knopf“ ist an: Stifte, Textmarker, Markieren und Unterstreichen stehen hier je als eine Kachel. Farben fügst du im Ausklappmenü des Knopfs hinzu, ordnest oder löschst sie dort."))
         barGrid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(4f), px(4f), px(4f), px(4f))
@@ -547,10 +557,10 @@ internal fun EditorActivity.showBarEditor() {
                         } else {
                             val k = newKey(tag.key)
                             val isNew = k in listOf("pen:new", "marker:new", "hilite:new", "underline:new")
-                            if (k == "pen:new" && work.count { it.startsWith("pen") } >= ToolConfig.MAX_PENS) { toast("Höchstens ${ToolConfig.MAX_PENS} Stifte"); render(); return@setOnDragListener true }
-                            if (k == "marker:new" && work.count { it.startsWith("marker") } >= ToolConfig.MAX_PENS) { toast("Höchstens ${ToolConfig.MAX_PENS} Textmarker"); render(); return@setOnDragListener true }
-                            if (k == "hilite:new" && work.count { it.startsWith("hilite") } >= ToolConfig.MAX_PENS) { toast("Höchstens ${ToolConfig.MAX_PENS} Markierungen"); render(); return@setOnDragListener true }
-                            if (k == "underline:new" && work.count { it.startsWith("underline") } >= ToolConfig.MAX_PENS) { toast("Höchstens ${ToolConfig.MAX_PENS} Unterstreichungen"); render(); return@setOnDragListener true }
+                            if (k == "pen:new" && work.count { it.startsWith("pen") } >= ToolConfig.MAX_PENS) { toast(L.t("Höchstens {0} Stifte", ToolConfig.MAX_PENS)); render(); return@setOnDragListener true }
+                            if (k == "marker:new" && work.count { it.startsWith("marker") } >= ToolConfig.MAX_PENS) { toast(L.t("Höchstens {0} Textmarker", ToolConfig.MAX_PENS)); render(); return@setOnDragListener true }
+                            if (k == "hilite:new" && work.count { it.startsWith("hilite") } >= ToolConfig.MAX_PENS) { toast(L.t("Höchstens {0} Markierungen", ToolConfig.MAX_PENS)); render(); return@setOnDragListener true }
+                            if (k == "underline:new" && work.count { it.startsWith("underline") } >= ToolConfig.MAX_PENS) { toast(L.t("Höchstens {0} Unterstreichungen", ToolConfig.MAX_PENS)); render(); return@setOnDragListener true }
                             if (k in work && !isNew) { work.remove(k); if (at > work.size) at = work.size }
                             work.add(at.coerceIn(0, work.size), k)
                         }
@@ -576,7 +586,7 @@ internal fun EditorActivity.showBarEditor() {
             grid(barGrid, work, true)
             catalog.removeAllViews()
             for ((title, keys) in CATALOG_GROUPS) {
-                ui.label(catalog, title)
+                ui.label(catalog, L.t(title))
                 val g = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 catalog.addView(g)
                 grid(g, keys, false)
@@ -589,8 +599,8 @@ internal fun EditorActivity.showBarEditor() {
         val half2 = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         row.addView(half, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(8f) })
         row.addView(half2, LinearLayout.LayoutParams(0, -2, 1f))
-        ui.button(half, "Zurücksetzen") { work.clear(); work.addAll(if (penGroup) groupSlots(defaultSlots()) else defaultSlots()); render() }
-        ui.button(half2, "Fertig", primary = true) { close(); applySlots(if (penGroup) expandSlots(work, orig) else work) }
+        ui.button(half, L.t("Zurücksetzen")) { work.clear(); work.addAll(if (penGroup) groupSlots(defaultSlots()) else defaultSlots()); render() }
+        ui.button(half2, L.t("Fertig"), primary = true) { close(); applySlots(if (penGroup) expandSlots(work, orig) else work) }
     }
 }
 
@@ -654,4 +664,4 @@ private fun lightInk(c: Int) = if (Ui.eink) Ui.einkInk(c or 0xFF000000.toInt(), 
 
 /** Schild beim Hovern: „Stift 2 · Rot · 0,5 mm“ – auf E-Ink sieht man die Farbe sonst nicht. */
 private fun EditorActivity.penTip(key: String, color: Int, mm: Float?) =
-    listOfNotNull(slotLabel(key), Ui.colorName(color), mm?.let { String.format(java.util.Locale.GERMANY, "%.1f mm", it) }).joinToString(" · ")
+    listOfNotNull(slotLabel(key), Ui.colorName(color), mm?.let { String.format(L.locale, "%.1f mm", it) }).joinToString(" · ")

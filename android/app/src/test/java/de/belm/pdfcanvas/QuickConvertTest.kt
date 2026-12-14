@@ -51,6 +51,62 @@ class QuickConvertTest {
         assertEquals(mapOf("USD" to 1.0846, "GBP" to 0.8349), Fx.parseJson("{\"amount\":1.0,\"base\":\"EUR\",\"date\":\"2026-12-08\",\"rates\":{\"USD\":1.0846,\"GBP\":0.8349}}"))
     }
 
+    @Test fun schreibweisen() {
+        // Fläche: qm, m2, m^2, sq m, square meter, quadratmeter …
+        for (s in listOf("qm", "m2", "m^2", "M²", "sq m", "sq. m", "sqm", "square meter", "square metres", "quadratmeter", "Quadrat-Meter", "meter squared"))
+            assertEquals(s, "m²", QuickConvert.unitName(s))
+        // Volumen: cbm, m3, cubic meter, kubikmeter, ccm …
+        for (s in listOf("cbm", "m3", "m^3", "cubic meter", "cubic metres", "kubikmeter", "Kubikmetern", "cu m"))
+            assertEquals(s, "m³", QuickConvert.unitName(s))
+        assertEquals("cm³", QuickConvert.unitName("ccm"))
+        assertEquals("km²", QuickConvert.unitName("qkm"))
+        assertEquals("km/h", QuickConvert.unitName("Kilometer pro Stunde"))
+        assertEquals("km/h", QuickConvert.unitName("km / h"))
+        assertEquals("mph", QuickConvert.unitName("miles per hour"))
+        assertEquals("kg", QuickConvert.unitName("Kilos"))
+        assertEquals("h", QuickConvert.unitName("Stunden"))
+        assertEquals("Fuß", QuickConvert.unitName("feet"))
+        assertEquals("°C", QuickConvert.unitName("Grad Celsius"))
+        assertEquals("1.000 m² = 0,1 ha", done("1000 qm in ha"))
+        assertEquals("1 m³ = 1.000 l", done("1 cubic meter to liters"))
+        assertEquals("2 Woche = 14 d", done("2 wochen in tagen"))
+        assertEquals("1 gal = 3,78541 l", done("1 gallon in liter"))
+    }
+
+    @Test fun vorsaetze() {
+        // jeder SI-Vorsatz, auch ausgeschrieben, auch hoch 2/3
+        assertEquals("1 m = 10¹² pm", done("1m in pm"))
+        assertEquals("1 m = 1.000.000.000 nm", done("1 m in nanometer"))
+        assertEquals("1 Gm = 1.000.000 km", done("1 Gm in km"))
+        assertEquals("1 MW = 1.000 kW", done("1 megawatt in kW"))
+        assertEquals("1 ns = 0,001 µs", done("1 nanosekunde in µs"))
+        assertEquals("1 m² = 1.000.000 mm²", done("1 m2 in mm^2"))
+        assertEquals("1 TB = 1.000 GB", done("1 TB in GB"))
+        assertEquals("1 GiB = 1.024 MiB", done("1 GiB in MiB"))
+        assertEquals("1 sm = 1,852 km", done("1 seemeile in km"))
+        // Klein/groß zählt: Mm (Megameter) ist nicht mm
+        assertEquals("1 Mm = 1.000 km", done("1 Mm in km"))
+        assertEquals("1 mm = 0,1 cm", done("1 mm in cm"))
+    }
+
+    @Test fun saetzeDeutschEnglisch() {
+        assertEquals("5 km = 3,10686 Meile", done("rechne 5 km in meilen um"))
+        assertEquals("5 km = 3,10686 Meile", done("Wie viele Meilen sind 5 km?"))
+        assertEquals("5 km = 3,10686 Meile", done("convert 5 km to miles"))
+        assertEquals("5 km = 3,10686 Meile", done("how many miles is 5 km"))
+        assertEquals("2 h = 120 min", done("was sind 2 Stunden in Minuten"))
+        assertEquals("1 kg = 2,20462 lb", done("1 kilo in pounds"))
+        // keine Umrechnung (z. B. Übersetzen in der Schnelleingabe): null
+        assertNull(QuickConvert.answer("Hand in Englisch", null))
+    }
+
+    @Test fun betragAlsRechnung() {
+        // „:“ heißt geteilt, auch im Betrag
+        assertEquals("2,5 m = 250 cm", done("10:4 m in cm"))
+        assertEquals("6 km = 6.000 m", done("2*3 km in m"))
+        assertEquals(2.5, EtCalc().peek("10:4")!!.re, 1e-12)
+    }
+
     @Test fun vorschlaege() {
         // Kürzel zuerst, Namen und Währungen auch
         assertEquals("km", QuickConvert.suggest("km").first())

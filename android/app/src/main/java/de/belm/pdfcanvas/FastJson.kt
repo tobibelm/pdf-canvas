@@ -18,13 +18,13 @@ class FastJson private constructor(private val s: String) {
             val p = FastJson(text)
             p.ws()
             val v = p.value(null)
-            return v as? JSONObject ?: throw IllegalArgumentException("kein JSON-Objekt")
+            return v as? JSONObject ?: throw IllegalArgumentException(L.t("kein JSON-Objekt"))
         }
     }
 
     private fun ws() { while (i < s.length && s[i] <= ' ') i++ }
 
-    private fun fail(): Nothing = throw IllegalArgumentException("JSON-Fehler bei $i")
+    private fun fail(): Nothing = throw IllegalArgumentException(L.t("JSON-Fehler bei {0}", i))
 
     private fun value(key: String?): Any? {
         ws()
@@ -109,7 +109,7 @@ class FastJson private constructor(private val s: String) {
         val threads = List(extra) { Thread(work, "ink-parse-$it").apply { start() } }
         work.run()
         threads.forEach { it.join() }
-        error.get()?.let { throw IllegalArgumentException("JSON-Fehler in einer Seite", it) }
+        error.get()?.let { throw IllegalArgumentException(L.t("JSON-Fehler in einer Seite"), it) }
         for (k in 0 until n) o.put(keys[k], vals[k])
         return o
     }

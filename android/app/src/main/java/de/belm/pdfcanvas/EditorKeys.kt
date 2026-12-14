@@ -8,7 +8,7 @@ import android.view.View
 
 /** true = Taste verwendet. */
 internal fun EditorActivity.handleKey(code: Int, e: KeyEvent): Boolean {
-    if (textEdit != null || !hasActive) return false
+    if (textEdit != null || !hasActive || previewExit != null) return false
     val v = active.view
     val ctrl = e.isCtrlPressed
     val shift = e.isShiftPressed
@@ -16,7 +16,7 @@ internal fun EditorActivity.handleKey(code: Int, e: KeyEvent): Boolean {
         KeyEvent.KEYCODE_Z -> { if (shift) v.redo() else v.undo(); updateUndo(); true }
         KeyEvent.KEYCODE_Y -> { v.redo(); updateUndo(); true }
         KeyEvent.KEYCODE_F -> { showNav(1); true }
-        KeyEvent.KEYCODE_C -> if (v.tsPage >= 0) { copyTextToSystem(v.textSelText()); v.clearTextSel(); toast("Kopiert"); true } else false
+        KeyEvent.KEYCODE_C -> if (v.tsPage >= 0) { copyTextToSystem(v.textSelText()); v.clearTextSel(); toast(L.t("Kopiert")); true } else false
         KeyEvent.KEYCODE_S -> { saveClicked(false); true }
         KeyEvent.KEYCODE_0 -> { v.fitWidth(); true }
         KeyEvent.KEYCODE_SPACE -> { showQuickBar(); true }

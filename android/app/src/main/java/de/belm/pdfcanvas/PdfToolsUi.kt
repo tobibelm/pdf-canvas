@@ -72,7 +72,7 @@ internal class PdfToolsUi(
                 pd.dismiss()
                 r.onSuccess { name ->
                     if (external) saveAs(name, out)
-                    else { toast("Fertig: „${name.removeSuffix(".pdf")}“ liegt in der Bibliothek"); onDone() }
+                    else { toast(L.t("Fertig: „{0}“ liegt in der Bibliothek", name.removeSuffix(".pdf"))); onDone() }
                 }.onFailure { toast(friendly(it, tool)) }
             }
         }
@@ -83,8 +83,8 @@ internal class PdfToolsUi(
         return when {
             t is IllegalArgumentException && m.isNotBlank() -> m
             (t is com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException || m.contains("password", true) || m.contains("Cannot decrypt", true)) ->
-                if (tool == PdfTool.UNLOCK) "Falsches Passwort" else "Die PDF ist mit einem Passwort geschützt – zuerst „Entsperren“ verwenden"
-            else -> "Fehlgeschlagen: ${m.ifBlank { t.javaClass.simpleName }}"
+                if (tool == PdfTool.UNLOCK) L.t("Falsches Passwort") else L.t("Die PDF ist mit einem Passwort geschützt – zuerst „Entsperren“ verwenden")
+            else -> L.t("Fehlgeschlagen: {0}", m.ifBlank { t.javaClass.simpleName })
         }
     }
 
@@ -97,7 +97,7 @@ internal class PdfToolsUi(
         val withPreview = tool in setOf(PdfTool.CROP, PdfTool.WATERMARK, PdfTool.NUMBERS, PdfTool.NUP, PdfTool.RESIZE)
         val sw = act.resources.displayMetrics.widthPixels / d
         val side = withPreview && sw >= 700f
-        val dlg = ui.dialog(tool.label, sub = name, width = if (side) 700 else 400) { card, close ->
+        val dlg = ui.dialog(L.t(tool.label), sub = name, width = if (side) 700 else 400) { card, close ->
             fun go(suffix: String, busy: String, op: (File) -> Unit) {
                 started = true; close()
                 execute(src, deleteSrc, "$name ($suffix)", busy, tool, op)
@@ -117,21 +117,21 @@ internal class PdfToolsUi(
             }
             when (tool) {
                 PdfTool.PROTECT -> {
-                    val pw = ui.field(c, "Passwort zum Öffnen", "", "mindestens 1 Zeichen")
+                    val pw = ui.field(c, L.t("Passwort zum Öffnen"), "", L.t("mindestens 1 Zeichen"))
                     var print = true; var copy = true
-                    ui.switchRow(c, "Drucken erlauben", null, true) { print = it }
-                    ui.switchRow(c, "Text kopieren erlauben", null, true) { copy = it }
-                    ui.hint(c, "Du wählst gleich, wo die geschützte Kopie gespeichert wird. Ohne das Passwort lässt sie sich nicht öffnen – merke es dir gut, es gibt keine Wiederherstellung. Diese App öffnet geschützte PDFs nicht; zum Bearbeiten erst „Entsperren“.")
-                    ui.button(c, "Schützen", primary = true) {
+                    ui.switchRow(c, L.t("Drucken erlauben"), null, true) { print = it }
+                    ui.switchRow(c, L.t("Text kopieren erlauben"), null, true) { copy = it }
+                    ui.hint(c, L.t("Du wählst gleich, wo die geschützte Kopie gespeichert wird. Ohne das Passwort lässt sie sich nicht öffnen – merke es dir gut, es gibt keine Wiederherstellung. Diese App öffnet geschützte PDFs nicht; zum Bearbeiten erst „Entsperren“."))
+                    ui.button(c, L.t("Schützen"), primary = true) {
                         val p = pw.text.toString()
-                        if (p.isEmpty()) { toast("Bitte ein Passwort eingeben"); return@button }
-                        go("geschützt", "Schütze …") { PdfTools.protect(ctx, src, it, p, print, copy) }
+                        if (p.isEmpty()) { toast(L.t("Bitte ein Passwort eingeben")); return@button }
+                        go(L.t("geschützt"), L.t("Schütze …")) { PdfTools.protect(ctx, src, it, p, print, copy) }
                     }
                 }
                 PdfTool.UNLOCK -> {
-                    val pw = ui.field(c, "Passwort (falls zum Öffnen nötig)", "", "leer lassen, wenn keins")
-                    ui.hint(c, "Entfernt Schreib-, Druck- und Kopiersperren. Ein vergessenes Öffnen-Passwort lässt sich damit nicht umgehen.")
-                    ui.button(c, "Entsperren", primary = true) { go("entsperrt", "Entsperre …") { PdfTools.unlock(ctx, src, it, pw.text.toString()) } }
+                    val pw = ui.field(c, L.t("Passwort (falls zum Öffnen nötig)"), "", L.t("leer lassen, wenn keins"))
+                    ui.hint(c, L.t("Entfernt Schreib-, Druck- und Kopiersperren. Ein vergessenes Öffnen-Passwort lässt sich damit nicht umgehen."))
+                    ui.button(c, L.t("Entsperren"), primary = true) { go(L.t("entsperrt"), L.t("Entsperre …")) { PdfTools.unlock(ctx, src, it, pw.text.toString()) } }
                 }
                 PdfTool.CROP -> {
                     val type = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
@@ -145,11 +145,11 @@ internal class PdfToolsUi(
                         c.addView(row); return a to b
                     }
                     val (c1, c2) = pair()
-                    val l = ui.field(c1, "Links (mm)", "10", type = type)
-                    val r = ui.field(c2, "Rechts (mm)", "10", type = type)
+                    val l = ui.field(c1, L.t("Links (mm)"), "10", type = type)
+                    val r = ui.field(c2, L.t("Rechts (mm)"), "10", type = type)
                     val (c3, c4) = pair()
-                    val t = ui.field(c3, "Oben (mm)", "10", type = type)
-                    val b = ui.field(c4, "Unten (mm)", "10", type = type)
+                    val t = ui.field(c3, L.t("Oben (mm)"), "10", type = type)
+                    val b = ui.field(c4, L.t("Unten (mm)"), "10", type = type)
                     val fields = listOf(l, t, r, b)
                     var syncing = false
                     fun fromFields() = FloatArray(4) { num(fields[it].text.toString(), 0f).coerceAtLeast(0f) }
@@ -165,16 +165,16 @@ internal class PdfToolsUi(
                         override fun beforeTextChanged(a: CharSequence?, b0: Int, b1: Int, b2: Int) {}
                         override fun onTextChanged(a: CharSequence?, b0: Int, b1: Int, b2: Int) {}
                     })
-                    val range = ui.field(c, "Seiten (leer = alle)", "", "z. B. 1-3, 5", type = InputType.TYPE_CLASS_PHONE)
-                    ui.hint(c, "Rahmen in der Vorschau an Kanten und Ecken ziehen – oder die Ränder eintippen. Der Inhalt bleibt erhalten, nur der sichtbare Ausschnitt wird kleiner.")
-                    ui.button(c, "Beschneiden", primary = true) {
+                    val range = ui.field(c, L.t("Seiten (leer = alle)"), "", L.t("z. B. 1-3, 5"), type = InputType.TYPE_CLASS_PHONE)
+                    ui.hint(c, L.t("Rahmen in der Vorschau an Kanten und Ecken ziehen – oder die Ränder eintippen. Der Inhalt bleibt erhalten, nur der sichtbare Ausschnitt wird kleiner."))
+                    ui.button(c, L.t("Beschneiden"), primary = true) {
                         val v = fromFields()
                         val rt = range.text.toString()
-                        go("beschnitten", "Beschneide …") { PdfTools.crop(ctx, src, it, v[0], v[1], v[2], v[3], pages(rt)) }
+                        go(L.t("beschnitten"), L.t("Beschneide …")) { PdfTools.crop(ctx, src, it, v[0], v[1], v[2], v[3], pages(rt)) }
                     }
                 }
                 PdfTool.WATERMARK -> {
-                    val text = ui.field(c, "Text", "ENTWURF")
+                    val text = ui.field(c, L.t("Text"), L.t("ENTWURF"))
                     var size = 64f; var opacity = 0.25f; var angle = 45f
                     fun upd() { pv?.apply { watermark = text.text.toString(); wmSize = size; wmOpacity = opacity; wmAngle = angle; invalidate() } }
                     text.addTextChangedListener(object : android.text.TextWatcher {
@@ -182,21 +182,21 @@ internal class PdfToolsUi(
                         override fun beforeTextChanged(a: CharSequence?, b0: Int, b1: Int, b2: Int) {}
                         override fun onTextChanged(a: CharSequence?, b0: Int, b1: Int, b2: Int) {}
                     })
-                    ui.slider(c, "Größe", 20f, 140f, size, false, { "${it.toInt()} pt" }) { size = it; upd() }
-                    ui.slider(c, "Deckkraft", 0.1f, 0.8f, opacity, false, { "${(it * 100).toInt()} %" }) { opacity = it; upd() }
-                    ui.label(c, "Ausrichtung")
-                    ui.segmented(c, listOf("Diagonal", "Waagerecht"), 0) { angle = if (it == 0) 45f else 0f; upd() }
-                    val range = ui.field(c, "Seiten (leer = alle)", "", "z. B. 1-3, 5", type = InputType.TYPE_CLASS_PHONE)
+                    ui.slider(c, L.t("Größe"), 20f, 140f, size, false, { "${it.toInt()} pt" }) { size = it; upd() }
+                    ui.slider(c, L.t("Deckkraft"), 0.1f, 0.8f, opacity, false, { "${(it * 100).toInt()} %" }) { opacity = it; upd() }
+                    ui.label(c, L.t("Ausrichtung"))
+                    ui.segmented(c, listOf(L.t("Diagonal"), L.t("Waagerecht")), 0) { angle = if (it == 0) 45f else 0f; upd() }
+                    val range = ui.field(c, L.t("Seiten (leer = alle)"), "", L.t("z. B. 1-3, 5"), type = InputType.TYPE_CLASS_PHONE)
                     upd()
-                    ui.button(c, "Einfügen", primary = true) {
+                    ui.button(c, L.t("Einfügen"), primary = true) {
                         val tx = text.text.toString().ifBlank { return@button }
                         val rt = range.text.toString()
-                        go("Wasserzeichen", "Füge ein …") { PdfTools.watermark(ctx, src, it, tx, size, opacity, angle, pages(rt)) }
+                        go(L.t("Wasserzeichen"), L.t("Füge ein …")) { PdfTools.watermark(ctx, src, it, tx, size, opacity, angle, pages(rt)) }
                     }
                 }
                 PdfTool.NUMBERS -> {
-                    val fmt = ui.field(c, "Format", "{n} / {N}", "{n} = Seite, {N} = Gesamt")
-                    val start = ui.field(c, "Erste Zahl", "1", type = InputType.TYPE_CLASS_NUMBER)
+                    val fmt = ui.field(c, L.t("Format"), "{n} / {N}", L.t("{n} = Seite, {N} = Gesamt"))
+                    val start = ui.field(c, L.t("Erste Zahl"), "1", type = InputType.TYPE_CLASS_NUMBER)
                     var nsize = 10f
                     var align = 1; var top = false; var skip = false
                     fun upd() {
@@ -213,84 +213,84 @@ internal class PdfToolsUi(
                         override fun onTextChanged(a: CharSequence?, b0: Int, b1: Int, b2: Int) {}
                     }
                     fmt.addTextChangedListener(watcher); start.addTextChangedListener(watcher)
-                    ui.slider(c, "Schriftgröße", 6f, 36f, nsize, false, { "${it.toInt()} pt" }) { nsize = it; upd() }
-                    ui.label(c, "Ausrichtung")
-                    ui.segmented(c, listOf("Links", "Mitte", "Rechts"), align) { align = it; upd() }
-                    ui.label(c, "Ort")
-                    ui.segmented(c, listOf("Unten", "Oben"), 0) { top = it == 1; upd() }
-                    ui.switchRow(c, "Erste Seite überspringen", "Für ein Deckblatt", false) { skip = it; upd() }
-                    val range = ui.field(c, "Seiten (leer = alle)", "", "z. B. 2-10", type = InputType.TYPE_CLASS_PHONE)
+                    ui.slider(c, L.t("Schriftgröße"), 6f, 36f, nsize, false, { "${it.toInt()} pt" }) { nsize = it; upd() }
+                    ui.label(c, L.t("Ausrichtung"))
+                    ui.segmented(c, listOf(L.t("Links"), L.t("Mitte"), L.t("Rechts")), align) { align = it; upd() }
+                    ui.label(c, L.t("Ort"))
+                    ui.segmented(c, listOf(L.t("Unten"), L.t("Oben")), 0) { top = it == 1; upd() }
+                    ui.switchRow(c, L.t("Erste Seite überspringen"), L.t("Für ein Deckblatt"), false) { skip = it; upd() }
+                    val range = ui.field(c, L.t("Seiten (leer = alle)"), "", L.t("z. B. 2-10"), type = InputType.TYPE_CLASS_PHONE)
                     upd(); pv?.postDelayed({ upd() }, 600) // Seitenzahl {N} erst nach dem Lesen der PDF bekannt
-                    ui.button(c, "Einfügen", primary = true) {
+                    ui.button(c, L.t("Einfügen"), primary = true) {
                         val f = fmt.text.toString().ifBlank { "{n}" }
                         val rt = range.text.toString()
-                        go("nummeriert", "Nummeriere …") { PdfTools.pageNumbers(ctx, src, it, f, align, top, start.text.toString().toIntOrNull() ?: 1, size = nsize, only = pages(rt), skipFirst = skip) }
+                        go(L.t("nummeriert"), L.t("Nummeriere …")) { PdfTools.pageNumbers(ctx, src, it, f, align, top, start.text.toString().toIntOrNull() ?: 1, size = nsize, only = pages(rt), skipFirst = skip) }
                     }
                 }
                 PdfTool.NUP -> {
                     var per = 2
                     pv?.nUp = 2
-                    ui.label(c, "Seiten pro Blatt")
-                    ui.segmented(c, listOf("2 (quer)", "4"), 0) { per = if (it == 0) 2 else 4; pv?.apply { nUp = per; invalidate() } }
-                    ui.button(c, "Anordnen", primary = true) { go("$per pro Blatt", "Ordne an …") { PdfTools.nUp(ctx, src, it, per) } }
+                    ui.label(c, L.t("Seiten pro Blatt"))
+                    ui.segmented(c, listOf(L.t("2 (quer)"), "4"), 0) { per = if (it == 0) 2 else 4; pv?.apply { nUp = per; invalidate() } }
+                    ui.button(c, L.t("Anordnen"), primary = true) { go(L.t("{0} pro Blatt", per), L.t("Ordne an …")) { PdfTools.nUp(ctx, src, it, per) } }
                 }
                 PdfTool.RESIZE -> {
                     var pick: () -> Pair<String?, Boolean> = { "A4" to false }
                     fun upd() { val (fn, _) = pick(); val sz = PdfMaker.sizeOf(fn ?: "A4", false); pv?.apply { target = android.util.SizeF(sz.width, sz.height); invalidate() } }
-                    ui.label(c, "Zielformat")
+                    ui.label(c, L.t("Zielformat"))
                     pick = ui.sizePicker(c, "A4", false, withSame = false)
                     upd()
                     // Auswahl antippen: Vorschau folgt (Formate sind Kacheln im Picker)
                     c.viewTreeObserver.addOnGlobalLayoutListener { upd() }
-                    ui.hint(c, "Querformat-Seiten bleiben quer. Der Inhalt wird eingepasst und zentriert.")
-                    ui.button(c, "Anpassen", primary = true) {
+                    ui.hint(c, L.t("Querformat-Seiten bleiben quer. Der Inhalt wird eingepasst und zentriert."))
+                    ui.button(c, L.t("Anpassen"), primary = true) {
                         val (fmtName, _) = pick()
                         val sz = PdfMaker.sizeOf(fmtName ?: "A4", false)
-                        go(fmtName ?: "A4", "Passe an …") { PdfTools.resize(ctx, src, it, android.util.SizeF(sz.width, sz.height), true) }
+                        go(fmtName ?: "A4", L.t("Passe an …")) { PdfTools.resize(ctx, src, it, android.util.SizeF(sz.width, sz.height), true) }
                     }
                 }
                 PdfTool.META_CLEAR -> {
                     // aktuelle Angaben lesen (im Hintergrund) und zum Ändern vorbelegen
-                    val title = ui.field(c, "Titel", "")
-                    val author = ui.field(c, "Autor", "")
-                    val subject = ui.field(c, "Thema", "")
-                    val keywords = ui.field(c, "Stichwörter", "", "durch Komma trennen")
-                    val facts = ui.hint(c, "Lese die Angaben …")
+                    val title = ui.field(c, L.t("Titel"), "")
+                    val author = ui.field(c, L.t("Autor"), "")
+                    val subject = ui.field(c, L.t("Thema"), "")
+                    val keywords = ui.field(c, L.t("Stichwörter"), "", L.t("durch Komma trennen"))
+                    val facts = ui.hint(c, L.t("Lese die Angaben …"))
                     bg.execute {
                         val m = runCatching { PdfTools.readMetadata(ctx, src) }.getOrDefault(emptyMap())
                         main.post {
                             title.setText(m["title"].orEmpty()); author.setText(m["author"].orEmpty())
                             subject.setText(m["subject"].orEmpty()); keywords.setText(m["keywords"].orEmpty())
-                            facts.text = listOfNotNull(m["creator"]?.takeIf { it.isNotBlank() }?.let { "Erstellt mit $it" },
-                                m["producer"]?.takeIf { it.isNotBlank() }?.let { "PDF von $it" }).joinToString("  ·  ").ifEmpty { "Keine weiteren Angaben" }
+                            facts.text = listOfNotNull(m["creator"]?.takeIf { it.isNotBlank() }?.let { L.t("Erstellt mit {0}", it) },
+                                m["producer"]?.takeIf { it.isNotBlank() }?.let { L.t("PDF von {0}", it) }).joinToString("  ·  ").ifEmpty { L.t("Keine weiteren Angaben") }
                         }
                     }
-                    ui.button(c, "Speichern", primary = true) {
+                    ui.button(c, L.t("Speichern"), primary = true) {
                         val now = mapOf("title" to title.text.toString().trim(), "author" to author.text.toString().trim(),
                             "subject" to subject.text.toString().trim(), "keywords" to keywords.text.toString().trim())
-                        go("Metadaten geändert", "Schreibe …") { PdfTools.setMetadata(ctx, src, it, now) }
+                        go(L.t("Metadaten geändert"), L.t("Schreibe …")) { PdfTools.setMetadata(ctx, src, it, now) }
                     }
-                    ui.button(c, "Alle löschen") { go("ohne Metadaten", "Entferne …") { PdfTools.clearMetadata(ctx, src, it) } }
+                    ui.button(c, L.t("Alle löschen")) { go(L.t("ohne Metadaten"), L.t("Entferne …")) { PdfTools.clearMetadata(ctx, src, it) } }
                 }
                 PdfTool.REPAIR -> {
-                    ui.hint(c, "Schreibt die PDF neu und baut dabei eine beschädigte Struktur wieder auf. Hilft, wenn sie sich schlecht öffnen lässt.")
-                    ui.button(c, "Reparieren", primary = true) { go("repariert", "Repariere …") { PdfTools.repair(ctx, src, it) } }
+                    ui.hint(c, L.t("Schreibt die PDF neu und baut dabei eine beschädigte Struktur wieder auf. Hilft, wenn sie sich schlecht öffnen lässt."))
+                    ui.button(c, L.t("Reparieren"), primary = true) { go(L.t("repariert"), L.t("Repariere …")) { PdfTools.repair(ctx, src, it) } }
                 }
                 PdfTool.FLATTEN -> {
-                    ui.hint(c, "Brennt Anmerkungen (Markierungen, Notizen, Stempel) und ausgefüllte Formularfelder fest in die Seiten ein. Danach lassen sie sich nicht mehr ändern – gut zum Abgeben oder Drucken.")
+                    ui.hint(c, L.t("Brennt Anmerkungen (Markierungen, Notizen, Stempel) und ausgefüllte Formularfelder fest in die Seiten ein. Danach lassen sie sich nicht mehr ändern – gut zum Abgeben oder Drucken."))
                     var forms = true; var annots = true
-                    ui.switchRow(c, "Formularfelder", null, true) { forms = it }
-                    ui.switchRow(c, "Anmerkungen", null, true) { annots = it }
-                    ui.button(c, "Flatten", primary = true) { go("flatten", "Brenne ein …") { PdfTools.flatten(ctx, src, it, forms, annots) } }
+                    ui.switchRow(c, L.t("Formularfelder"), null, true) { forms = it }
+                    ui.switchRow(c, L.t("Anmerkungen"), null, true) { annots = it }
+                    ui.button(c, L.t("Flatten"), primary = true) { go(L.t("flatten"), L.t("Brenne ein …")) { PdfTools.flatten(ctx, src, it, forms, annots) } }
                 }
                 PdfTool.FORMS -> {
                     val fields = runCatching { PdfTools.formFields(ctx, src) }.getOrDefault(emptyList())
                     if (fields.isEmpty()) {
-                        ui.hint(c, "Diese PDF hat keine ausfüllbaren Formularfelder. Zum Ausfüllen von Hand: PDF öffnen und mit dem Text-Werkzeug hineinschreiben.")
-                        ui.button(c, "Schließen") { close() }
+                        ui.hint(c, L.t("Diese PDF hat keine ausfüllbaren Formularfelder. Zum Ausfüllen von Hand: PDF öffnen und mit dem Text-Werkzeug hineinschreiben."))
+                        ui.button(c, L.t("Schließen")) { close() }
                     } else {
                         val values = LinkedHashMap<String, String>()
-                        ui.hint(c, "${fields.size} Felder. Leere Felder bleiben, wie sie sind.")
+                        ui.hint(c, if (fields.size == 1) L.t("1 Feld. Leere Felder bleiben, wie sie sind.") else L.t("{0} Felder. Leere Felder bleiben, wie sie sind.", fields.size))
                         for (f in fields) {
                             values[f.name] = f.value
                             when {
@@ -310,10 +310,10 @@ internal class PdfToolsUi(
                             }
                         }
                         var flat = false
-                        ui.switchRow(c, "Danach fest einbrennen (flatten)", "Felder sind dann nicht mehr änderbar", false) { flat = it }
-                        ui.button(c, "Ausgefüllt speichern", primary = true) {
+                        ui.switchRow(c, L.t("Danach fest einbrennen (flatten)"), L.t("Felder sind dann nicht mehr änderbar"), false) { flat = it }
+                        ui.button(c, L.t("Ausgefüllt speichern"), primary = true) {
                             val v = HashMap(values)
-                            go("ausgefüllt", "Fülle aus …") { PdfTools.fillForm(ctx, src, it, v, flat) }
+                            go(L.t("ausgefüllt"), L.t("Fülle aus …")) { PdfTools.fillForm(ctx, src, it, v, flat) }
                         }
                     }
                 }

@@ -75,11 +75,11 @@ internal fun DocumentView.editHighlightAt(sx: Float, sy: Float, kinds: Set<Int>?
     val prev = tsEdit ?: tsLastEdit.takeIf { android.os.SystemClock.uptimeMillis() - tsLastEditT < 4000 }
     val pi = hits.indexOfFirst { it === prev }
     val h = if (pi >= 0) hits[(pi + 1) % hits.size] else hits.last()
-    if (hits.size > 1 && pi < 0) listener?.onMessage("Hier liegen ${hits.size} Markierungen – nochmal antippen wechselt")
+    if (hits.size > 1 && pi < 0) listener?.onMessage(L.t("Hier liegen {0} Markierungen – nochmal antippen wechselt", hits.size))
     // PDF-Text noch nicht gelesen: erst lesen lassen (sonst stimmen die Zeichen nicht)
     if (!refs[p].blank && !charCache.containsKey(refs[p].src)) {
         pageChars(p, quiet = true)
-        listener?.onMessage("Seitentext wird gelesen – gleich noch einmal antippen")
+        listener?.onMessage(L.t("Seitentext wird gelesen – gleich noch einmal antippen"))
         return true
     }
     val (chars, groups) = pageChars(p, quiet = true) ?: return false

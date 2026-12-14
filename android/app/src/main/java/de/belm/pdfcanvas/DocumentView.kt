@@ -129,6 +129,9 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     /** Zählt Dokumentwechsel: späte Rückrufe fürs alte Dokument verwerfen. */
     internal var docGen = 0
 
+    /** Nur ansehen (Vorschau einer früheren Fassung): schieben, zoomen, blättern – nichts schreiben, nichts antippen. */
+    var previewOnly = false
+
     /** Eingabe gesperrt (z. B. solange ein Dokument lädt): alle Berührungen werden verschluckt. */
     var inputLocked = false
         set(v) {
@@ -407,6 +410,11 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     internal var selDy = 0f
 
     internal var panning = false
+    /** Blättern: fortlaufend, seitenweise senkrecht oder waagerecht (siehe PageTurn.kt); [turnPage] = Seite beim Wischbeginn. */
+    internal var pageTurn = TURN_SCROLL
+    internal var turnPage = -1
+    internal var turnTy0 = 0f
+    internal var turnDx = 0f
     internal var lastFx = 0f
     internal var lastFy = 0f
     internal var lastSpan = 0f
@@ -536,6 +544,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         clamp()
         lastReportedPage = -1
         reportPage()
+        // seitenweise blättern: gleich die ganze Startseite
+        if (pageTurn != TURN_SCROLL && doc?.canvas != true && listener?.endless() != true) showWholePage(startPage)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -679,6 +689,30 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         return RectF(-tx / scale - lefts[i], -ty / scale - tops[i], (width - tx) / scale - lefts[i], (height - ty) / scale - tops[i])
     }
 
+    /** Leinwand: ist das Geschriebene ganz aus dem Bild? (Leere Leinwand: nein.) */
+    fun canvasContentOffscreen(): Boolean {
+        val d = doc ?: return false
+        val c = d.layout.firstOrNull()?.let { d.peek(it.id)?.contentBounds() } ?: return false
+        val vis = visiblePageRect(0) ?: return false
+        return !RectF.intersects(vis, c)
+    }
+
+    /** Leinwand: alles Geschriebene ins Bild holen (passend gezoomt, mittig). */
+    fun showCanvasContent() {
+        val d = doc ?: return
+        val c = d.layout.firstOrNull()?.let { d.peek(it.id)?.contentBounds() } ?: return
+        if (!initialized || width == 0 || sizes.isEmpty()) return
+        scroller.forceFinished(true)
+        val pad = 24f
+        val s = minOf(width / (c.width() + 2 * pad), height / (c.height() + 2 * pad)).coerceIn(minScale, maxScale)
+        scale = minOf(s, maxOf(fitScale(), minScale))   // nicht stärker vergrößern als beim Öffnen
+        tx = width / 2f - (lefts[0] + c.centerX()) * scale
+        ty = height / 2f - (tops[0] + c.centerY()) * scale
+        zoomT = android.os.SystemClock.uptimeMillis()
+        scheduleSettle(); invalidate()
+        listener?.onScrolled()
+    }
+
     /** Um die Bildmitte zoomen (wie ein Pinch-Schritt). */
     fun zoomBy(f: Float) {
         if (!initialized) return
@@ -724,6 +758,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     fun goToPage(p: Int) {
         if (sizes.isEmpty()) return
         val idx = p.coerceIn(0, sizes.size - 1)
+        if (pageTurn != TURN_SCROLL && doc?.canvas != true && listener?.endless() != true && width > 0) { showWholePage(idx); return }
         val pageH = sizes[idx].height + mT(idx) + mB(idx)
         ty = if (pageH * scale < height - 2 * GAP_PT * scale) {
             height / 2f - (starts[idx] + pageH / 2f) * scale
@@ -1190,6 +1225,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         }
         if (!initialized) return false
         trackPen(e)
+        if (previewOnly) return previewTouch(e)
         if (chipDown >= 0 && e.actionMasked != MotionEvent.ACTION_DOWN) {
             if (e.actionMasked == MotionEvent.ACTION_UP) {
                 val p = chipDown; chipDown = -1; invalidate()
@@ -1350,8 +1386,9 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
                         v.computeCurrentVelocity(1000)
                         // Schwung nach unten/oben bleibt gerade
                         val vx = if (!panFreeX || abs(v.yVelocity) > 3 * abs(v.xVelocity)) 0f else v.xVelocity
-                        if (!more) fling(vx, v.yVelocity)
-                    }
+                        // seitenweise blättern: statt Schwung zur nächsten/vorigen Seite springen
+                        if (!more && !turnEnd(v.xVelocity, v.yVelocity)) fling(vx, v.yVelocity)
+                    } ?: turnEnd(0f, 0f)
                     panning = false
                     if (pull > 0f) { pull = 0f; invalidate() }
                     if (more) appendPage()

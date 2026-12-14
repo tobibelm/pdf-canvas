@@ -32,7 +32,7 @@ data class Cx(val re: Double, val im: Double = 0.0) {
     operator fun times(o: Cx) = Cx(re * o.re - im * o.im, re * o.im + im * o.re)
     operator fun div(o: Cx): Cx {
         val d = o.re * o.re + o.im * o.im
-        if (d == 0.0) throw CalcError("Division durch 0")
+        if (d == 0.0) throw CalcError(L.t("Division durch 0"))
         return Cx((re * o.re + im * o.im) / d, (im * o.re - re * o.im) / d)
     }
     // + 0.0: keine „negative Null“ (sonst kippt arg(−4) auf −180° und √(−4) wird −2j)
@@ -45,7 +45,7 @@ data class Cx(val re: Double, val im: Double = 0.0) {
     fun pow(o: Cx): Cx {
         if (o.isReal && isReal) {
             if (re >= 0 || o.re == floor(o.re)) {
-                if (re == 0.0 && o.re < 0) throw CalcError("Division durch 0")
+                if (re == 0.0 && o.re < 0) throw CalcError(L.t("Division durch 0"))
                 return Cx(re.pow(o.re))
             }
             realRoot(re, o.re)?.let { return Cx(it) }
@@ -114,16 +114,16 @@ class EtCalc {
     }
 
     fun eval(input: String): Pair<String?, Cx> {
-        var src = normalize(input.trim()).replace("·", "*").replace("×", "*").replace("÷", "/").replace("−", "-").replace("‖", "||")
+        var src = normalize(input.trim()).replace("·", "*").replace("×", "*").replace("÷", "/").replace(":", "/").replace("−", "-").replace("‖", "||")
         var assign: String? = null
         Regex("^([\\p{L}_][\\p{L}0-9_]*)\\s*=(?!=)(.*)$").find(src)?.let { m ->
             assign = m.groupValues[1]; src = m.groupValues[2]
         }
-        if (src.isBlank()) throw CalcError("Leerer Ausdruck")
+        if (src.isBlank()) throw CalcError(L.t("Leerer Ausdruck"))
         val p = P(src)
         val v = fin(clean(p.sum()))
         p.ws()
-        if (!p.end()) throw CalcError("Unerwartet: „${src.substring(p.i)}“")
+        if (!p.end()) throw CalcError(L.t("Unerwartet: „{0}“", src.substring(p.i)))
         assign?.let { vars[it] = v }
         ans = v
         return assign to v
@@ -131,15 +131,15 @@ class EtCalc {
 
     /** Ausdruck einmal vorbereiten (für viele Auswertungen, z. B. Graph): Schreibweisen vereinheitlichen. */
     fun prepare(input: String): String =
-        normalize(input.trim()).replace("·", "*").replace("×", "*").replace("÷", "/").replace("−", "-").replace("‖", "||")
+        normalize(input.trim()).replace("·", "*").replace("×", "*").replace("÷", "/").replace(":", "/").replace("−", "-").replace("‖", "||")
 
     /** Vorbereiteten Ausdruck auswerten – ohne Zuweisung, ohne ans zu ändern. */
     fun evalPrepared(src: String): Cx {
-        if (src.isBlank()) throw CalcError("Leerer Ausdruck")
+        if (src.isBlank()) throw CalcError(L.t("Leerer Ausdruck"))
         val p = P(src)
         val v = fin(clean(p.sum()))
         p.ws()
-        if (!p.end()) throw CalcError("Unerwartet: „${src.substring(p.i)}“")
+        if (!p.end()) throw CalcError(L.t("Unerwartet: „{0}“", src.substring(p.i)))
         return v
     }
 
@@ -236,7 +236,7 @@ class EtCalc {
         private var depth = 0
         /** Schutz vor StackOverflowError bei absurd langen Klammer-/Minusketten. */
         private inline fun <T> nested(f: () -> T): T {
-            if (++depth > 400) throw CalcError("Ausdruck zu verschachtelt")
+            if (++depth > 400) throw CalcError(L.t("Ausdruck zu verschachtelt"))
             try { return f() } finally { depth-- }
         }
 
@@ -289,9 +289,9 @@ class EtCalc {
 
         private fun atom0(): Cx {
             ws()
-            if (end()) throw CalcError("Ausdruck unvollständig")
+            if (end()) throw CalcError(L.t("Ausdruck unvollständig"))
             val c = s[i]
-            if (c == '(') { i++; val v = sum(); if (!eat(")")) throw CalcError("„)“ fehlt"); return v }
+            if (c == '(') { i++; val v = sum(); if (!eat(")")) throw CalcError(L.t("„)“ fehlt")); return v }
             if (c == '√') { i++; return fn("sqrt", atom()) }
             if (c == '∛') { i++; return fn("cbrt", atom()) }
             if (c.isDigit() || c == '.' || c == ',') return number()
@@ -305,20 +305,20 @@ class EtCalc {
                 if (peek() == '(' && (name in FN_NAMES || !(vars.containsKey(name) || name in setOf("j", "i", "pi", "π", "e", "ans") || constant(name) != null))) {
                     i++
                     val arg = sum()
-                    if (!eat(")")) throw CalcError("„)“ fehlt")
+                    if (!eat(")")) throw CalcError(L.t("„)“ fehlt"))
                     return fn(name, arg)
                 }
                 return when (name) {
                     "j", "i" -> Cx.J
                     "pi", "π" -> Cx(PI)
                     "e" -> Cx(Math.E)
-                    "ans" -> ans ?: throw CalcError("Noch kein Ergebnis")
+                    "ans" -> ans ?: throw CalcError(L.t("Noch kein Ergebnis"))
                     else -> vars[name] ?: constant(name)?.let { Cx(it.value) }
-                        ?: throw CalcError("Unbekannt: „$name“" + (suggest(name)?.let { " – meintest du „$it“?" } ?: ""))
+                        ?: throw CalcError(L.t("Unbekannt: „{0}“", name) + (suggest(name)?.let { L.t(" – meintest du „{0}“?", it) } ?: ""))
                 }
             }
             if (c == 'π') { i++; return Cx(PI) }
-            throw CalcError("Unerwartet: „$c“")
+            throw CalcError(L.t("Unerwartet: „{0}“", c))
         }
 
         fun number(): Cx {
@@ -329,7 +329,7 @@ class EtCalc {
                 if (s[i] == '-' || s[i] == '+') i++
                 while (!end() && s[i].isDigit()) i++
             }
-            var v = s.substring(st, i).replace(',', '.').toDoubleOrNull() ?: throw CalcError("Zahl?")
+            var v = s.substring(st, i).replace(',', '.').toDoubleOrNull() ?: throw CalcError(L.t("Zahl?"))
             // Präfix + Einheit direkt dahinter: 4,7kΩ  100nF  2mA  50Hz – auch mit einem Leerzeichen („5 V“, „4,7 k“)
             val sp0 = i
             if (!end() && s[i] == ' ') i++
@@ -353,8 +353,8 @@ class EtCalc {
 
         /** [n]-te Wurzel aus [x]; ungerade ganze [n] mit negativem [x] reell (∛(−8) = −2 wie am Casio). */
         fun nthRoot(n: Cx, x: Cx): Cx {
-            if (!n.isReal) throw CalcError("Math ERROR: Wurzel-Index komplex")
-            if (n.re == 0.0) throw CalcError("Math ERROR: 0-te Wurzel")
+            if (!n.isReal) throw CalcError(L.t("Math ERROR: Wurzel-Index komplex"))
+            if (n.re == 0.0) throw CalcError(L.t("Math ERROR: 0-te Wurzel"))
             val k = n.re
             val odd = k == Math.rint(k) && Math.rint(k).toLong() % 2 != 0L
             if (x.isReal && x.re < 0 && odd) return Cx(-Math.pow(-x.re, 1 / k))
@@ -365,7 +365,7 @@ class EtCalc {
         fun fn(name: String, a: Cx): Cx {
             // diese rechnen nur mit dem Realteil: bei komplexem Argument still falsch (sin(j) = 0) – lieber melden
             // (winziger Imaginärteil aus Rundung, z. B. e^(jπ)+1, zählt als reell)
-            if (name in REAL_ONLY && !a.isReal && abs(a.im) >= 1e-12 * maxOf(1.0, abs(a.re))) throw CalcError("Math ERROR: $name nur für reelle Zahlen")
+            if (name in REAL_ONLY && !a.isReal && abs(a.im) >= 1e-12 * maxOf(1.0, abs(a.re))) throw CalcError(L.t("Math ERROR: {0} nur für reelle Zahlen", name))
             return fin(fn0(name, a))
         }
         private val REAL_ONLY = setOf("sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
@@ -389,7 +389,7 @@ class EtCalc {
             "tan" -> {
                 // tan(90°), tan(270°) … gibt es nicht (Casio: Math ERROR)
                 val q = if (angleDeg) a.re / 90 else a.re / (PI / 2)
-                if (abs(q - Math.rint(q)) < 1e-12 && Math.rint(q).toLong() % 2 != 0L) throw CalcError("Math ERROR: tan nicht definiert")
+                if (abs(q - Math.rint(q)) < 1e-12 && Math.rint(q).toLong() % 2 != 0L) throw CalcError(L.t("Math ERROR: tan nicht definiert"))
                 Cx(snap(kotlin.math.tan(toRad(a.re))))
             }
             "asin" -> Cx(fromRad(kotlin.math.asin(a.re))); "acos" -> Cx(fromRad(kotlin.math.acos(a.re))); "atan" -> Cx(fromRad(kotlin.math.atan(a.re)))
@@ -406,8 +406,8 @@ class EtCalc {
             "inv" -> Cx(1.0) / a
             "fact" -> {
                 val n = a.re
-                if (!a.isReal || n < 0 || n != floor(n)) throw CalcError("Fakultät nur für ganze Zahlen ≥ 0")
-                if (n > 170) throw CalcError("Fakultät zu groß")
+                if (!a.isReal || n < 0 || n != floor(n)) throw CalcError(L.t("Fakultät nur für ganze Zahlen ≥ 0"))
+                if (n > 170) throw CalcError(L.t("Fakultät zu groß"))
                 var f = 1.0; for (k in 2..n.toInt()) f *= k; Cx(f)
             }
             // in Grad, egal was eingestellt ist: dieselbe Rundung und derselbe tan-Fehler wie sin/cos/tan
@@ -416,7 +416,7 @@ class EtCalc {
             "dbp" -> Cx(10 * log10(a.abs))
             "deg" -> Cx(a.re * 180 / PI)
             "rad" -> Cx(a.re * PI / 180)
-            else -> throw CalcError("Funktion „$name“ gibt es nicht" + (suggest(name)?.let { " – meintest du „$it“?" } ?: ""))
+            else -> throw CalcError(L.t("Funktion „{0}“ gibt es nicht", name) + (suggest(name)?.let { L.t(" – meintest du „{0}“?", it) } ?: ""))
         }
     }
 
@@ -506,7 +506,7 @@ class EtCalc {
         fun sci(x: Double): String {
             if (x == 0.0 || !x.isFinite()) return fmt(x)
             val e = floor(log10(abs(x))).toInt()
-            return trimZeros(String.format(java.util.Locale.GERMANY, "%.${digits - 1}f", x / 10.0.pow(e))) + " × 10" + sup(e)
+            return trimZeros(String.format(L.locale, "%.${digits - 1}f", x / 10.0.pow(e))) + " × 10" + sup(e)
         }
 
         /** Grad-Minuten-Sekunden: 81°24'29,69". */
@@ -515,7 +515,7 @@ class EtCalc {
             // erst auf Hundertstel-Sekunden runden, dann zerlegen: 1,99999999 = 2°0'0,00", nicht 1°59'60,00"
             val t = rnd(abs(x) * 360000).toLong()
             val cs = t % 100; val sec = t / 100 % 60; val m = t / 6000 % 60; val dg = t / 360000
-            return (if (x < 0 && t > 0) "−" else "") + "$dg°$m'" + String.format(java.util.Locale.GERMANY, "%d,%02d", sec, cs) + "\""
+            return (if (x < 0 && t > 0) "−" else "") + "$dg°$m'" + String.format(L.locale, "%d${L.dec}%02d", sec, cs) + "\""
         }
 
         /** Signifikante Stellen der Anzeige (Knopf „Runden“ im Rechner). */
@@ -527,14 +527,14 @@ class EtCalc {
         /** Hochgestellte Zahl, z. B. für 10⁻³⁵. */
         fun sup(n: Int) = n.toString().map { SUP[it] ?: it }.joinToString("")
 
-        private fun trimZeros(s: String) = if (!s.contains(',')) s else s.trimEnd('0').trimEnd(',').ifEmpty { "0" }
+        private fun trimZeros(s: String) = if (!s.contains(L.dec)) s else s.trimEnd('0').trimEnd(L.dec).ifEmpty { "0" }
 
         /**
          * Zahl wie auf einem Taschenrechner: [digits] signifikante Stellen, deutsches Komma;
          * sehr groß/klein als „1,23457 × 10³⁵“ (statt 1,23e35).
          */
         fun fmt(x: Double): String {
-            if (x.isNaN()) return "nicht definiert"
+            if (x.isNaN()) return L.t("nicht definiert")
             if (x.isInfinite()) return if (x > 0) "∞" else "−∞"
             if (x == 0.0) return "0"
             val a = abs(x)
@@ -543,13 +543,13 @@ class EtCalc {
                 var m = x / 10.0.pow(e)
                 var ex = e
                 // Rundung kann 9,99… zu 10 machen
-                val ms = String.format(java.util.Locale.GERMANY, "%.${digits - 1}f", m)
+                val ms = String.format(L.locale, "%.${digits - 1}f", m)
                 if (ms.replace("-", "").startsWith("10")) { m /= 10; ex += 1 }
-                val mant = trimZeros(String.format(java.util.Locale.GERMANY, "%.${digits - 1}f", m))
+                val mant = trimZeros(String.format(L.locale, "%.${digits - 1}f", m))
                 return "$mant × 10${sup(ex)}"
             }
             val dec = (digits - 1 - e).coerceIn(0, 15)
-            val s = String.format(java.util.Locale.GERMANY, "%.${dec}f", x)
+            val s = String.format(L.locale, "%.${dec}f", x)
             return trimZeros(s)
         }
 
@@ -620,14 +620,16 @@ private fun lin(name: String, f: Double) = Triple<String, (Double) -> Double, (D
 val CONVERSIONS = listOf(
     // Alltag zuerst (Basis jeweils in Klammern im Faktor: mm, mm², mm³/ml, g, s, m/s, Pa)
     Umrechnung("Länge", listOf(lin("mm", 1.0), lin("cm", 10.0), lin("dm", 100.0), lin("m", 1000.0), lin("km", 1e6),
-        lin("µm", 1e-3), lin("nm", 1e-6), lin("Zoll", 25.4), lin("Fuß", 304.8), lin("Meile", 1_609_344.0), lin("mil", 0.0254))),
+        lin("µm", 1e-3), lin("nm", 1e-6), lin("Zoll", 25.4), lin("Fuß", 304.8), lin("Meile", 1_609_344.0), lin("mil", 0.0254), lin("yd", 914.4), lin("pm", 1e-9), lin("Å", 1e-7), lin("sm", 1_852_000.0),
+        lin("Lj", 9.4607304725808e18), lin("AE", 1.495978707e14))),
     Umrechnung("Fläche", listOf(lin("mm²", 1.0), lin("cm²", 100.0), lin("dm²", 1e4), lin("m²", 1e6), lin("a", 1e8),
-        lin("ha", 1e10), lin("km²", 1e12), lin("µm²", 1e-6), lin("Zoll²", 645.16))),
+        lin("ha", 1e10), lin("km²", 1e12), lin("µm²", 1e-6), lin("Zoll²", 645.16), lin("Fuß²", 92_903.04), lin("acre", 4.0468564224e9))),
     Umrechnung("Volumen", listOf(lin("ml", 1.0), lin("cl", 10.0), lin("dl", 100.0), lin("l", 1000.0), lin("cm³", 1.0),
-        lin("mm³", 1e-3), lin("dm³", 1000.0), lin("m³", 1e6), lin("hl", 1e5))),
-    Umrechnung("Masse", listOf(lin("g", 1.0), lin("mg", 1e-3), lin("µg", 1e-6), lin("kg", 1e3), lin("t", 1e6), lin("lb", 453.59237))),
+        lin("mm³", 1e-3), lin("dm³", 1000.0), lin("m³", 1e6), lin("hl", 1e5), lin("gal", 3785.411784), lin("fl oz", 29.5735295625),
+        lin("Fuß³", 28_316.846592))),
+    Umrechnung("Masse", listOf(lin("g", 1.0), lin("mg", 1e-3), lin("µg", 1e-6), lin("kg", 1e3), lin("t", 1e6), lin("lb", 453.59237), lin("oz", 28.349523125))),
     Umrechnung("Zeit", listOf(lin("s", 1.0), lin("ms", 1e-3), lin("µs", 1e-6), lin("ns", 1e-9), lin("min", 60.0), lin("h", 3600.0),
-        lin("d", 86400.0))),
+        lin("d", 86400.0), lin("Woche", 604_800.0), lin("Monat", 2_629_800.0), lin("Jahr", 31_557_600.0))),
     Umrechnung("Geschwindigkeit", listOf(lin("m/s", 1.0), lin("km/h", 1 / 3.6), lin("mm/s", 1e-3), lin("mph", 0.44704), lin("Knoten", 1852.0 / 3600))),
     Umrechnung("Druck", listOf(lin("Pa", 1.0), lin("hPa", 100.0), lin("kPa", 1e3), lin("MPa", 1e6), lin("bar", 1e5), lin("mbar", 100.0),
         lin("N/mm²", 1e6), lin("psi", 6894.757), lin("atm", 101325.0))),
@@ -649,6 +651,10 @@ val CONVERSIONS = listOf(
     Umrechnung("Fläche (Leiter)", listOf(lin("mm²", 1.0),
         Triple("AWG", { n -> PI / 4 * (0.127 * 92.0.pow((36 - n) / 39)).pow(2) }, { a -> 36 - 39 * ln(kotlin.math.sqrt(4 * a / PI) / 0.127) / ln(92.0) }),
         Triple("Durchmesser (mm)", { dd -> PI / 4 * dd * dd }, { a -> kotlin.math.sqrt(4 * a / PI) }))),
-    Umrechnung("Energie", listOf(lin("J", 1.0), lin("Wh", 3600.0), lin("kWh", 3.6e6), lin("eV", 1.602176634e-19), lin("cal", 4.184))),
+    Umrechnung("Daten", listOf(lin("B", 8.0), lin("bit", 1.0), lin("kB", 8e3), lin("MB", 8e6), lin("GB", 8e9), lin("TB", 8e12),
+        lin("KiB", 8.0 * 1024), lin("MiB", 8.0 * 1024 * 1024), lin("GiB", 8.0 * 1024 * 1024 * 1024), lin("TiB", 8.0 * 1024 * 1024 * 1024 * 1024),
+        lin("kbit", 1e3), lin("Mbit", 1e6), lin("Gbit", 1e9))),
+    Umrechnung("Kraft", listOf(lin("N", 1.0), lin("kN", 1e3), lin("kp", 9.80665), lin("lbf", 4.4482216152605))),
+    Umrechnung("Energie", listOf(lin("J", 1.0), lin("Wh", 3600.0), lin("kWh", 3.6e6), lin("eV", 1.602176634e-19), lin("cal", 4.184), lin("kcal", 4184.0))),
 )
 

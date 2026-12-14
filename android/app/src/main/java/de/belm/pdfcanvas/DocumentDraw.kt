@@ -93,7 +93,7 @@ private fun DocumentView.drawRulerLength(c: Canvas, acc: Int) {
     val x1 = lefts[inkPage] + st.x(st.n - 1); val y1 = tops[inkPage] + st.y(st.n - 1)
     val mm = hypot(x1 - x0, y1 - y0) / MM
     if (mm < 1f) return
-    val txt = if (mm >= 100f) String.format(java.util.Locale.GERMANY, "%.1f cm", mm / 10f) else String.format(java.util.Locale.GERMANY, "%.0f mm", mm)
+    val txt = if (mm >= 100f) String.format(L.locale, "%.1f cm", mm / 10f) else String.format(L.locale, "%.0f mm", mm)
     rulerText.textSize = 14f * density / scale
     val tw = rulerText.measureText(txt); val pad = 6f * density / scale
     // neben das Strichende, weg von der Hand

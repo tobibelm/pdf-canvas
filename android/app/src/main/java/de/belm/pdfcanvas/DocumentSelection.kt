@@ -740,7 +740,7 @@ internal fun DocumentView.pageChars(p: Int, quiet: Boolean = false, then: (() ->
     // getippte Textfelder lassen sich wie PDF-Text markieren – auch auf eingefügten Seiten
     val typed = typedChars(p)
     if (ref.blank) {
-        if (typed.first.isEmpty()) { if (!quiet) listener?.onMessage("Auf eingefügten Seiten gibt es keinen PDF-Text – nimm den Textmarker"); return null }
+        if (typed.first.isEmpty()) { if (!quiet) listener?.onMessage(L.t("Auf eingefügten Seiten gibt es keinen PDF-Text – nimm den Textmarker")); return null }
         return typed
     }
     var boxes = charCache[ref.src]
@@ -751,14 +751,14 @@ internal fun DocumentView.pageChars(p: Int, quiet: Boolean = false, then: (() ->
             if (gen != docGen) return@invoke
             charLoading.remove(ref.src)
             // nicht lesbar (z. B. Speicher knapp): nicht merken, beim nächsten Markieren neu versuchen
-            if (b != null) { charCache[ref.src] = b; then?.invoke() } else if (!quiet) listener?.onMessage("Seitentext ließ sich nicht lesen – bitte noch einmal")
+            if (b != null) { charCache[ref.src] = b; then?.invoke() } else if (!quiet) listener?.onMessage(L.t("Seitentext ließ sich nicht lesen – bitte noch einmal"))
         }
         boxes = charCache[ref.src]
-        if (boxes == null && !quiet) listener?.onMessage("Seitentext wird gelesen …")
+        if (boxes == null && !quiet) listener?.onMessage(L.t("Seitentext wird gelesen …"))
     }
     // getippte Textfelder gehen schon, während der PDF-Text noch gelesen wird
     if (boxes == null) return typed.takeIf { it.first.isNotEmpty() }
-    if (boxes.isEmpty() && typed.first.isEmpty()) { if (!quiet) listener?.onMessage("Kein Text auf dieser Seite (eingescannt?) – nimm den Textmarker"); return null }
+    if (boxes.isEmpty() && typed.first.isEmpty()) { if (!quiet) listener?.onMessage(L.t("Kein Text auf dieser Seite (eingescannt?) – nimm den Textmarker")); return null }
     // in Anzeige-Koordinaten (zusätzliche Drehung) umrechnen
     val pdf = if (ref.rot == 0) boxes else boxes.map { b ->
         val (ax, ay) = toDisp(ref, b.x0, b.y0); val (bx, by) = toDisp(ref, b.x1, b.y1)

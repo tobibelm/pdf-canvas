@@ -98,7 +98,7 @@ class ToolPreview(ctx: Context, src: File) : View(ctx) {
         val b = bmp
         if (b == null) {
             text.color = Ui.MUTED; text.textSize = 13 * d; text.textAlign = Paint.Align.CENTER; text.typeface = Typeface.DEFAULT
-            c.drawText(if (failed) "Keine Vorschau möglich" else "Vorschau lädt …", width / 2f, height / 2f, text)
+            c.drawText(if (failed) L.t("Keine Vorschau möglich") else L.t("Vorschau lädt …"), width / 2f, height / 2f, text)
             return
         }
         val tgt = target

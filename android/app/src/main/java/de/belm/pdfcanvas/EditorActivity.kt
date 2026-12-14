@@ -80,7 +80,7 @@ class EditorActivity : Activity() {
         val view = DocumentView(this@EditorActivity, null)
         val overlay = InkOverlay(this@EditorActivity)
         /** Runder Menü-Knopf oben links (Zurück, Dokument, Speichern …); Punkt = Speicherstand. */
-        val label = ToolButton(this@EditorActivity, R.drawable.ic_menu, "Menü")
+        val label = ToolButton(this@EditorActivity, R.drawable.ic_menu, L.t("Menü"))
         private val loading = ProgressBar(this@EditorActivity)
         /** Langes Öffnen (erster Import eines großen Skripts): was gerade läuft, wenn möglich mit Balken. */
         private val loadText = TextView(this@EditorActivity).apply { textSize = 13f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER; visibility = View.GONE }
@@ -105,6 +105,20 @@ class EditorActivity : Activity() {
             visibility = View.GONE
             setOnClickListener { goToPageDialog(this@Pane) }
         }
+        /** Unendliche Leinwand: weit weg vom Geschriebenen → Knopf, der zurückbringt. */
+        val homeBtn = TextView(this@EditorActivity).apply {
+            text = L.t("↩  Zurück zum Inhalt"); textSize = 14f; setTextColor(Ui.TEXT)
+            setPadding((16 * ui.d).toInt(), (9 * ui.d).toInt(), (16 * ui.d).toInt(), (9 * ui.d).toInt())
+            background = GradientDrawable().apply { cornerRadius = 100 * ui.d; setColor(Ui.DEEP); setStroke(ui.d.toInt().coerceAtLeast(1), Ui.LINE_STRONG) }
+            foreground = getDrawable(R.drawable.bar_button)
+            elevation = 4 * ui.d
+            visibility = View.GONE
+            setOnClickListener { view.showCanvasContent(); visibility = View.GONE }
+        }
+        fun updateHome() {
+            val show = s?.doc?.canvas == true && view.canvasContentOffscreen()
+            homeBtn.visibility = if (show) View.VISIBLE else View.GONE
+        }
         private val hidePageInfo = Runnable { pageInfo.animate().alpha(0f).setDuration(200).withEndAction { pageInfo.visibility = View.GONE } }
         /** Läuft, sobald das nächste Dokument in diesem Fenster geladen ist (z. B. Foto nach Neustart der App). */
         val onLoaded = ArrayList<() -> Unit>()
@@ -124,6 +138,7 @@ class EditorActivity : Activity() {
             val sz = (44 * ui.d).toInt()
             frame.addView(label, FrameLayout.LayoutParams(sz, sz, Gravity.TOP or Gravity.START).apply { setMargins((12 * ui.d).toInt(), (12 * ui.d).toInt(), (12 * ui.d).toInt(), (12 * ui.d).toInt()) })
             frame.addView(pageInfo, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins((16 * ui.d).toInt(), (16 * ui.d).toInt(), (16 * ui.d).toInt(), (16 * ui.d).toInt()) })
+            frame.addView(homeBtn, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = (20 * ui.d).toInt() })
             loading.visibility = View.GONE
             frame.addView(loading, FrameLayout.LayoutParams((48 * ui.d).toInt(), (48 * ui.d).toInt(), Gravity.CENTER))
             frame.addView(loadText, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { topMargin = (96 * ui.d).toInt() })
@@ -135,6 +150,7 @@ class EditorActivity : Activity() {
             // Stift schon einmal erkannt: eine bewusst gewählte Einstellung „Finger schreibt“ nicht wieder abschalten
             view.stylusSeen = prefs.getBoolean("stylusSeen", false)
             view.setPageLayout(prefs.getInt("pageCols", 1), prefs.getBoolean("pageCover", false))
+            view.setPageTurn(prefs.getInt("pageTurn", TURN_SCROLL))
             view.night = paperNightNow()
             view.lowLatency = prefs.getBoolean("lowLatency2", false)
             view.predict = prefs.getBoolean("predict2", false)
@@ -206,7 +222,7 @@ class EditorActivity : Activity() {
         override fun onInkChanged() { s?.let { inkChanged(it) }; if (selBar.visibility == View.VISIBLE) selBar.post { placeSelBar() } }
         override fun onHistoryChanged() { if (this === active) updateUndo() }
         override fun onPageChanged(page: Int, count: Int) { updateLabel(this); showPageInfo() }
-        override fun onScrolled() { showPageInfo(); if (selBar.visibility == View.VISIBLE) placeSelBar(); MathAssist.chip?.let { it.dismiss(); MathAssist.chip = null } }
+        override fun onScrolled() { showPageInfo(); updateHome(); if (selBar.visibility == View.VISIBLE) placeSelBar(); MathAssist.chip?.let { it.dismiss(); MathAssist.chip = null } }
         override fun onStrokeAdded(page: Int) { mathOnStroke(this, page) }
         override fun onFingerTap(count: Int) { activate(this); runTap(tapCmd(count)) }
         override fun onBlankTap() { activate(this); hideChrome(!chromeHidden) }
@@ -228,7 +244,7 @@ class EditorActivity : Activity() {
                     if (png) bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) else bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it)
                 }
                 if (!tmp.renameTo(File(imgDir, name))) { tmp.delete(); throw java.io.IOException("Umbenennen fehlgeschlagen") }
-            }.onFailure { main.post { toast("Ausschnitt ließ sich nicht ablegen (Speicher voll?) – er fehlt nach dem Schließen", long = true) } } }
+            }.onFailure { main.post { toast(L.t("Ausschnitt ließ sich nicht ablegen (Speicher voll?) – er fehlt nach dem Schließen"), long = true) } } }
             io.execute { runCatching { write.get() } }
             // auch in die Zwischenablage des Geräts (in andere Apps einfügen)
             inkIo.execute { runCatching { write.get(); copyImageToSystem(File(imgDir, name)) } }
@@ -237,7 +253,7 @@ class EditorActivity : Activity() {
             prefs.edit().putBoolean("stylusSeen", true).apply()
             panes.forEach { it.view.fingerDraws = false; it.view.stylusSeen = true }
             updateToolUi()
-            toast("Stift erkannt. Finger schiebt und zoomt jetzt", long = true)
+            toast(L.t("Stift erkannt. Finger schiebt und zoomt jetzt"), long = true)
         }
         override fun onSelectionChanged(count: Int) {
             if (count > 0 && searchBar.visibility == View.VISIBLE) closeSearchNav()
@@ -247,7 +263,7 @@ class EditorActivity : Activity() {
             // Zuschneiden nur bei einem einzelnen Bild
             cropBtn.visibility = if (view.singleImageSelected()) View.VISIBLE else View.GONE
             cropBtn.isSelected = view.cropping
-            selCount.text = if (count == 1) "1 Element" else "$count Elemente"
+            selCount.text = if (count == 1) L.t("1 Element") else L.t("{0} Elemente", count)
             selBar.post { placeSelBar() }
         }
         override fun onTextRequest(page: Int, x: Float, y: Float, existing: TextBox?) {
@@ -324,7 +340,7 @@ class EditorActivity : Activity() {
         popup?.dismiss()
         if (hide && !prefs.getBoolean("chromeHintShown", false)) {
             prefs.edit().putBoolean("chromeHintShown", true).apply()
-            toast("Werkzeuge ausgeblendet – zum Einblenden aufs Blatt tippen", long = true)
+            toast(L.t("Werkzeuge ausgeblendet – zum Einblenden aufs Blatt tippen"), long = true)
         }
         // auch das Menü oben links (Dropdown): unsichtbar und nicht antippbar
         panes.forEach { it.label.alpha = if (hide) 0f else 1f; it.label.isClickable = !hide }
@@ -383,6 +399,10 @@ class EditorActivity : Activity() {
     /** Schwebendes Rechner-Fenster (verschieb- und skalierbar), solange es offen ist. */
     internal var calcWin: View? = null
     internal var quickPop: PopupWindow? = null
+    /** Übersetzer (schwebendes Fenster), null = zu. */
+    internal var trWin: View? = null
+    /** Vorschau einer früheren Fassung läuft: beendet sie (wie „Zurück“). */
+    internal var previewExit: (() -> Unit)? = null
     /** Graph-Werkzeug (schwebendes Fenster), null = zu. */
     internal var graphWin: View? = null
     internal var currentTool = Tool.PEN
@@ -452,6 +472,8 @@ class EditorActivity : Activity() {
     internal val sessions get() = panes.mapNotNull { it.s }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Sprache vor allen Texten festlegen
+        L.init(this)
         super.onCreate(savedInstanceState)
         applyOrientation(this)
         noFullscreenIme(this)
@@ -574,7 +596,7 @@ class EditorActivity : Activity() {
             return
         }
 
-        if (!openFrom(intent)) { toast("Keine Datei übergeben", long = true); finish() }
+        if (!openFrom(intent)) { toast(L.t("Keine Datei übergeben"), long = true); finish() }
     }
 
     /** Das im Aufruf genannte Dokument im aktiven Fenster öffnen; false, wenn keins genannt ist. */
@@ -832,8 +854,8 @@ class EditorActivity : Activity() {
                 pendingFontImport = false
                 if (resultCode == RESULT_OK) data?.data?.let { u ->
                     runCatching { FontLib.import(this, u, store.displayName(u)) }
-                        .onSuccess { key -> prefs.edit().putString("textFont", key).apply(); toast("Schrift hinzugefügt – beim nächsten Text ist sie gewählt", long = true) }
-                        .onFailure { toast(it.message ?: "Schrift lässt sich nicht lesen", long = true) }
+                        .onSuccess { key -> prefs.edit().putString("textFont", key).apply(); toast(L.t("Schrift hinzugefügt – beim nächsten Text ist sie gewählt"), long = true) }
+                        .onFailure { toast(it.message ?: L.t("Schrift lässt sich nicht lesen"), long = true) }
                 }
             }
             REQ_TEMPLATE -> {
@@ -850,7 +872,7 @@ class EditorActivity : Activity() {
                                     if (active.s != null) { if (after == NOTEBOOK_PAPER) notebookPaperDialog(id) else newPageDialog(after, id) }
                                 }
                             }
-                                .onFailure { toast("Vorlage lässt sich nicht lesen: ${it.deutsch()}", long = true) }
+                                .onFailure { toast(L.t("Vorlage lässt sich nicht lesen: {0}", it.deutsch()), long = true) }
                         }
                     }.start()
                 }
@@ -945,6 +967,7 @@ class EditorActivity : Activity() {
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Deprecated("Activity-API ohne AndroidX")
     override fun onBackPressed() {
+        previewExit?.let { it(); return }
         handleBack()
     }
 
@@ -1036,7 +1059,7 @@ class EditorActivity : Activity() {
             setOnClickListener { f() }
             searchBar.addView(this)
         }
-        iconBtn(R.drawable.ic_prev, "Vorheriger Treffer") { stepSearchNav(-1) }
+        iconBtn(R.drawable.ic_prev, L.t("Vorheriger Treffer")) { stepSearchNav(-1) }
         searchCountTv = TextView(this).apply {
             textSize = 13f; setTextColor(Ui.TEXT); fontFeatureSettings = "tnum"
             setPadding((10 * ui.d).toInt(), (8 * ui.d).toInt(), (10 * ui.d).toInt(), (8 * ui.d).toInt())
@@ -1044,8 +1067,8 @@ class EditorActivity : Activity() {
             setOnClickListener { showNav(1) }
         }
         searchBar.addView(searchCountTv)
-        iconBtn(R.drawable.ic_next, "Nächster Treffer") { stepSearchNav(1) }
-        iconBtn(R.drawable.ic_close, "Suche schließen") { closeSearchNav() }
+        iconBtn(R.drawable.ic_next, L.t("Nächster Treffer")) { stepSearchNav(1) }
+        iconBtn(R.drawable.ic_close, L.t("Suche schließen")) { closeSearchNav() }
     }
 
     internal fun startSearchNav(query: String, hits: List<NavPanel.SearchHit>, index: Int) {
@@ -1065,7 +1088,7 @@ class EditorActivity : Activity() {
     private fun goToSearchHit(idx: Int) {
         searchIdx = idx
         val h = searchHits[idx]
-        searchCountTv.text = "${idx + 1} / ${searchHits.size} · S. ${h.disp + 1}"
+        searchCountTv.text = L.t("{0} / {1} · S. {2}", idx + 1, searchHits.size, h.disp + 1)
         active.view.goToPage(h.disp)
         val ink = h.inkRect
         if (ink != null) {
@@ -1150,7 +1173,7 @@ class EditorActivity : Activity() {
         if (!prefs.getBoolean("pillHintShown", false)) {
             prefs.edit().putBoolean("pillHintShown", true).apply()
             main.postDelayed({
-                if (!isDestroyed) toast("Menü-Knopf oben links: Zahl = offene Tabs, Punkt = noch nicht gespeichert", long = true)
+                if (!isDestroyed) toast(L.t("Menü-Knopf oben links: Zahl = offene Tabs, Punkt = noch nicht gespeichert"), long = true)
             }, 3000)
         }
         refreshUiTheme()
@@ -1287,11 +1310,11 @@ class EditorActivity : Activity() {
             Triple("ruler", R.drawable.ic_ruler, "Lineal / Geodreieck"),
             Triple("insert", R.drawable.ic_add, "Einfügen"), Triple("image", R.drawable.ic_image, "Bild"),
             Triple("camera", R.drawable.ic_camera, "Foto"), Triple("page", R.drawable.ic_grid, "Neue Seite"),
-            Triple("calc", R.drawable.ic_calc, "Rechner"), Triple("quick", R.drawable.ic_quick, "Schnelleingabe"), Triple("graph", R.drawable.ic_graph, "Graph"), Triple("margin", R.drawable.ic_margin, "Rand & Papier"),
+            Triple("calc", R.drawable.ic_calc, "Rechner"), Triple("quick", R.drawable.ic_quick, "Schnelleingabe"), Triple("translate", R.drawable.ic_translate, "Übersetzer"), Triple("graph", R.drawable.ic_graph, "Graph"), Triple("margin", R.drawable.ic_margin, "Rand & Papier"),
         )
         internal val CATALOG_GROUPS = listOf(
             "Schreiben" to listOf("pen", "marker", "hilite", "smart", "underline", "text", "table", "note", "eraser", "lasso", "snip", "tape"),
-            "Zeichnen" to listOf("shape", "ruler", "calc", "quick", "graph"),
+            "Zeichnen" to listOf("shape", "ruler", "calc", "quick", "translate", "graph"),
             "Einfügen" to listOf("insert", "image", "camera", "page", "margin"),
         )
 
@@ -1321,9 +1344,9 @@ class EditorActivity : Activity() {
     }
 }
 
-internal class TargetLost : Exception("Zieldatei nicht mehr vorhanden")
-internal class TargetChanged : Exception("Zieldatei woanders geändert")
-internal class ForeignKept : Exception("Zieldatei enthält fremde Kommentare/Stempel")
+internal class TargetLost : Exception(L.t("Zieldatei nicht mehr vorhanden"))
+internal class TargetChanged : Exception(L.t("Zieldatei woanders geändert"))
+internal class ForeignKept : Exception(L.t("Zieldatei enthält fremde Kommentare/Stempel"))
 
 /** Live-Vorschau für Text/Formel/Code im Einfüge-Dialog (gleiches Layout wie auf der Seite). */
 class TextPreview(context: android.content.Context) : View(context) {

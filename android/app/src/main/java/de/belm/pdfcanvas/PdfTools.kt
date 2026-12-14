@@ -55,7 +55,7 @@ object PdfTools {
     /** „1-3, 5“ -> Seitenindizes; leer = alle (null). Ungültig: Ausnahme. */
     fun pageSet(text: String, pages: Int): Set<Int>? {
         if (text.isBlank()) return null
-        val parts = parseRanges(text, pages) ?: throw IllegalArgumentException("Seitenbereich bitte wie „1-3, 5“ angeben (1 bis $pages)")
+        val parts = parseRanges(text, pages) ?: throw IllegalArgumentException(L.t("Seitenbereich bitte wie „1-3, 5“ angeben (1 bis {0})", pages))
         return parts.flatten().toSet()
     }
 
@@ -196,7 +196,7 @@ object PdfTools {
                 }
                 val x0 = box.lowerLeftX + l * MM; val y0 = box.lowerLeftY + b * MM
                 val w = box.width - (l + r) * MM; val h = box.height - (t + b) * MM
-                require(w > 20f && h > 20f) { "Die Ränder sind zu groß für die Seite" }
+                require(w > 20f && h > 20f) { L.t("Die Ränder sind zu groß für die Seite") }
                 val nb = PDRectangle(x0, y0, w, h)
                 page.cropBox = nb; page.mediaBox = nb
             }
@@ -309,7 +309,7 @@ object PdfTools {
     /** Werte eintragen ([values]: Feldname → Wert, leer = unverändert); [flat]: danach fest einbrennen. */
     fun fillForm(ctx: Context, src: File, out: File, values: Map<String, String>, flat: Boolean) {
         open(ctx, src).use { doc ->
-            val form = doc.documentCatalog.acroForm ?: throw IllegalArgumentException("Keine Formularfelder")
+            val form = doc.documentCatalog.acroForm ?: throw IllegalArgumentException(L.t("Keine Formularfelder"))
             form.needAppearances = false
             for ((name, v) in values) {
                 val f = form.getField(name) ?: continue
@@ -332,7 +332,7 @@ object PdfTools {
 
     /** Formulare und/oder Anmerkungen fest in die Seiten einbrennen. */
     fun flatten(ctx: Context, src: File, out: File, forms: Boolean, annots: Boolean) {
-        if (!forms && !annots) throw IllegalArgumentException("Nichts ausgewählt")
+        if (!forms && !annots) throw IllegalArgumentException(L.t("Nichts ausgewählt"))
         open(ctx, src).use { doc ->
             if (forms) doc.documentCatalog.acroForm?.let { f -> runCatching { f.refreshAppearances() }; f.flatten() }
             if (annots) AnnotImport.flatten(doc, all = true)

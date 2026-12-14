@@ -124,7 +124,7 @@ private fun EditorActivity.showMathChip(pane: Pane, doc: DocState, page: Int, eq
         textSize = (size * v.scale / resources.displayMetrics.scaledDensity).coerceIn(12f, 48f)
         typeface = Fonts.sans; gravity = Gravity.CENTER_VERTICAL
         val p = (4 * ui.d).toInt(); setPadding(p, 0, p, 0)
-        contentDescription = "Ergebnis $value übernehmen"
+        contentDescription = L.t("Ergebnis {0} übernehmen", value)
     }
     val pw = PopupWindow(tv, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, false)
     pw.isOutsideTouchable = false; pw.isTouchable = true
@@ -138,7 +138,7 @@ private fun EditorActivity.showMathChip(pane: Pane, doc: DocState, page: Int, eq
     // lange drücken: Vorschau ganz ausschalten
     tv.setOnLongClickListener {
         pw.dismiss(); MathAssist.chip = null
-        ui.confirm("Ergebnis-Vorschau ausschalten?", "Wieder einschalten: Einstellungen → Schreiben → Rechnen mit „=“.", "Ausschalten") {
+        ui.confirm(L.t("Ergebnis-Vorschau ausschalten?"), L.t("Wieder einschalten: Einstellungen → Schreiben → Rechnen mit „=“."), L.t("Ausschalten")) {
             prefs.edit().putBoolean("mathAssist", false).apply()
         }
         true

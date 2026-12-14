@@ -377,7 +377,7 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
         items.add(View(ctx).apply { tag = SEP; setBackgroundColor(Ui.LINE_STRONG) })
     }
 
-    fun grip(): ToolButton = ToolButton(ctx, R.drawable.ic_grip, "Leiste verschieben · antippen klappt ein").also { g ->
+    fun grip(): ToolButton = ToolButton(ctx, R.drawable.ic_grip, L.t("Leiste verschieben · antippen klappt ein")).also { g ->
         g.tag = GRIP
         var sx = 0f; var sy = 0f; var t0x = 0f; var t0y = 0f
         g.setOnTouchListener { _, e ->

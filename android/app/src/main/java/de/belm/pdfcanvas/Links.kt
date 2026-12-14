@@ -107,8 +107,8 @@ internal fun DocumentView.putLink(page: Int, old: PageLink?, nu: PageLink?) {
 
 /** Kurzbeschreibung des Ziels („Seite 4“, „Skript.pdf · S. 2“, „example.com“). */
 internal fun EditorActivity.linkTitle(pane: Pane, l: PageLink): String = when (l.kind) {
-    "page" -> pane.view.doc?.indexOf(l.pageId ?: -1)?.takeIf { it >= 0 }?.let { "Seite ${it + 1}" } ?: "Seite (gelöscht)"
-    "pdf" -> (store.recent(l.pdfSha ?: "")?.name?.removeSuffix(".pdf") ?: "PDF (nicht mehr in der Bibliothek)") + " · S. ${l.pdfPage + 1}"
+    "page" -> pane.view.doc?.indexOf(l.pageId ?: -1)?.takeIf { it >= 0 }?.let { L.t("Seite {0}", it + 1) } ?: L.t("Seite (gelöscht)")
+    "pdf" -> (store.recent(l.pdfSha ?: "")?.name?.removeSuffix(".pdf") ?: L.t("PDF (nicht mehr in der Bibliothek)")) + L.t(" · S. {0}", l.pdfPage + 1)
     else -> l.url?.removePrefix("https://")?.removePrefix("http://")?.trimEnd('/') ?: "?"
 }
 
@@ -116,12 +116,12 @@ internal fun EditorActivity.followLink(pane: Pane, l: PageLink) {
     when (l.kind) {
         "page" -> {
             val idx = pane.view.doc?.indexOf(l.pageId ?: -1) ?: -1
-            if (idx < 0) { toast("Die verlinkte Seite gibt es nicht mehr"); return }
+            if (idx < 0) { toast(L.t("Die verlinkte Seite gibt es nicht mehr")); return }
             pane.view.goToPage(idx)
         }
         "pdf" -> {
             val sha = l.pdfSha ?: return
-            if (store.recent(sha) == null) { toast("Diese PDF ist nicht mehr in der Bibliothek"); return }
+            if (store.recent(sha) == null) { toast(L.t("Diese PDF ist nicht mehr in der Bibliothek")); return }
             if (pane.s?.sha == sha) { pane.view.goToPage(l.pdfPage); return }
             // beim Öffnen springt die Ansicht auf die gemerkte Seite
             prefs.edit().putInt("page_$sha", l.pdfPage).apply()
@@ -130,17 +130,17 @@ internal fun EditorActivity.followLink(pane: Pane, l: PageLink) {
         else -> {
             val u = l.url ?: return
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if (u.contains("://")) u else "https://$u"))) }
-                .onFailure { toast("Kein Browser gefunden") }
+                .onFailure { toast(L.t("Kein Browser gefunden")) }
         }
     }
 }
 
 /** Lange gedrückt: Link öffnen, ändern oder entfernen. */
 internal fun EditorActivity.linkMenu(pane: Pane, page: Int, l: PageLink) {
-    ui.dialog("Link", sub = linkTitle(pane, l)) { c, close ->
-        ui.listRow(c, R.drawable.ic_link, "Öffnen") { close(); followLink(pane, l) }
-        ui.listRow(c, R.drawable.ic_pen, "Ziel ändern") { close(); linkDialog(pane, page, l.rect, l) }
-        ui.listRow(c, R.drawable.ic_delete, "Link entfernen") { close(); pane.view.putLink(page, l, null); toast("Link entfernt") }
+    ui.dialog(L.t("Link"), sub = linkTitle(pane, l)) { c, close ->
+        ui.listRow(c, R.drawable.ic_link, L.t("Öffnen")) { close(); followLink(pane, l) }
+        ui.listRow(c, R.drawable.ic_pen, L.t("Ziel ändern")) { close(); linkDialog(pane, page, l.rect, l) }
+        ui.listRow(c, R.drawable.ic_delete, L.t("Link entfernen")) { close(); pane.view.putLink(page, l, null); toast(L.t("Link entfernt")) }
     }
 }
 
@@ -154,9 +154,9 @@ internal fun EditorActivity.linkDialog(pane: Pane, page: Int, area: RectF, old: 
     fun save(target: String, label: String) {
         v.putLink(page, old, (old?.with(target, label)) ?: PageLink(r.left, r.top, r.right, r.bottom, target, label))
         v.clearSelection()
-        toast(if (old == null) "Link angelegt – antippen springt, lange drücken ändert" else "Link geändert")
+        toast(if (old == null) L.t("Link angelegt – antippen springt, lange drücken ändert") else L.t("Link geändert"))
     }
-    ui.dialog(if (old == null) "Link anlegen" else "Link ändern", sub = "Wohin soll das Antippen führen?") { c, close ->
+    ui.dialog(if (old == null) L.t("Link anlegen") else L.t("Link ändern"), sub = L.t("Wohin soll das Antippen führen?")) { c, close ->
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         var mode = when (old?.kind) { "pdf" -> 1; "url" -> 2; else -> 0 }
         fun build() {
@@ -165,19 +165,19 @@ internal fun EditorActivity.linkDialog(pane: Pane, page: Int, area: RectF, old: 
                 0 -> {
                     val n = v.pageCount
                     val cur = old?.pageId?.let { d.indexOf(it) }?.takeIf { it >= 0 } ?: (page + 1).coerceAtMost(n - 1)
-                    val f = ui.field(box, "Seite (1–$n)", (cur + 1).toString(), type = InputType.TYPE_CLASS_NUMBER)
-                    ui.hint(box, "Der Link folgt der Seite, auch wenn du Seiten verschiebst.")
-                    ui.button(box, "Verlinken", primary = true) {
+                    val f = ui.field(box, L.t("Seite (1–{0})", n), (cur + 1).toString(), type = InputType.TYPE_CLASS_NUMBER)
+                    ui.hint(box, L.t("Der Link folgt der Seite, auch wenn du Seiten verschiebst."))
+                    ui.button(box, L.t("Verlinken"), primary = true) {
                         val p = (f.text.toString().toIntOrNull() ?: return@button) - 1
-                        if (p !in 0 until n) { toast("Seite 1 bis $n"); return@button }
+                        if (p !in 0 until n) { toast(L.t("Seite 1 bis {0}", n)); return@button }
                         close(); save("page:${d.layout[p].id}", "")
                     }
                 }
                 1 -> {
                     val others = store.recents().filter { it.sha != pane.s?.sha }.take(40)
-                    if (others.isEmpty()) { ui.hint(box, "In der Bibliothek ist noch keine andere PDF."); return }
+                    if (others.isEmpty()) { ui.hint(box, L.t("In der Bibliothek ist noch keine andere PDF.")); return }
                     var pick = others.indexOfFirst { it.sha == old?.pdfSha }.coerceAtLeast(0)
-                    val pf = ui.field(box, "Seite", ((old?.pdfPage ?: 0) + 1).toString(), type = InputType.TYPE_CLASS_NUMBER)
+                    val pf = ui.field(box, L.t("Seite"), ((old?.pdfPage ?: 0) + 1).toString(), type = InputType.TYPE_CLASS_NUMBER)
                     ui.label(box, "PDF")
                     val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                     fun rows() {
@@ -188,22 +188,22 @@ internal fun EditorActivity.linkDialog(pane: Pane, page: Int, area: RectF, old: 
                     }
                     rows()
                     box.addView(list)
-                    ui.button(box, "Verlinken", primary = true) {
+                    ui.button(box, L.t("Verlinken"), primary = true) {
                         val p = ((pf.text.toString().toIntOrNull() ?: 1) - 1).coerceAtLeast(0)
                         close(); save("pdf:${others[pick].sha}#$p", others[pick].name)
                     }
                 }
                 else -> {
-                    val f = ui.field(box, "Adresse", old?.url ?: "", "z. B. wikipedia.org/wiki/Ohmsches_Gesetz", type = InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_CLASS_TEXT)
-                    ui.button(box, "Verlinken", primary = true) {
+                    val f = ui.field(box, L.t("Adresse"), old?.url ?: "", L.t("z. B. wikipedia.org/wiki/Ohmsches_Gesetz"), type = InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_CLASS_TEXT)
+                    ui.button(box, L.t("Verlinken"), primary = true) {
                         val u = f.text.toString().trim()
-                        if (u.isEmpty() || u.contains(' ')) { toast("Bitte eine Adresse eingeben"); return@button }
+                        if (u.isEmpty() || u.contains(' ')) { toast(L.t("Bitte eine Adresse eingeben")); return@button }
                         close(); save("url:$u", "")
                     }
                 }
             }
         }
-        ui.segmented(c, listOf("Seite", "Andere PDF", "Webseite"), mode) { mode = it; build() }
+        ui.segmented(c, listOf(L.t("Seite"), L.t("Andere PDF"), L.t("Webseite")), mode) { mode = it; build() }
         c.addView(box)
         build()
     }

@@ -136,16 +136,16 @@ internal fun EditorActivity.recognizeSelection() {
     val s = v.sel ?: return
     // Handschrift = Stift-Striche; gerade gezogene Striche („1“, „+“, „−“) wurden evtl. zur Linie begradigt – gehören dazu
     val strokes = s.strokes.filter { it.tool == Tool.PEN && (it.shape == null || it.shape == Shape.LINE) }
-    if (strokes.isEmpty()) { toast("In der Auswahl ist keine Handschrift"); return }
-    val mgr = runCatching { RemoteModelManager.getInstance() }.getOrElse { toast("Handschrift-Erkennung startet nicht: ${it.message}"); return }
-    val busy = ui.busy("Erkenne …")
+    if (strokes.isEmpty()) { toast(L.t("In der Auswahl ist keine Handschrift")); return }
+    val mgr = runCatching { RemoteModelManager.getInstance() }.getOrElse { toast(L.t("Handschrift-Erkennung startet nicht: {0}", it.message)); return }
+    val busy = ui.busy(L.t("Erkenne …"))
     fun fail(msg: String) { busy.dismiss(); toast(msg) }
     fun run() {
         val ink = InkRecog.ink(strokes)
         val ctx = RecognitionContext.builder().setPreContext("")
             .setWritingArea(WritingArea(s.bounds.width().coerceAtLeast(1f), s.bounds.height().coerceAtLeast(1f))).build()
         val rec = runCatching { DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(InkRecog.model).build()) }
-            .getOrElse { fail("Erkenner startet nicht: ${it.message}"); return }
+            .getOrElse { fail(L.t("Erkenner startet nicht: {0}", it.message)); return }
         rec.recognize(ink, ctx)
             .addOnCompleteListener { rec.close() }
             .addOnSuccessListener { r ->
@@ -159,13 +159,13 @@ internal fun EditorActivity.recognizeSelection() {
                 // gewählte Art (oben im Ergebnis umstellbar): Text = nur Schrift, Formel = als Rechnung/Formel lesen
                 val mode = prefs.getInt("recogMode", RECOG_AUTO)
                 val asText = mode == RECOG_TEXT || mode == RECOG_AUTO && (MathLayout.isPlain(plan) || MathLayout.onlyScripts(plan) && InkRecog.wordy(c.firstOrNull().orEmpty()))
-                if (c.isEmpty() && (asText || MathLayout.isPlain(plan))) toast("Nichts erkannt")
+                if (c.isEmpty() && (asText || MathLayout.isPlain(plan))) toast(L.t("Nichts erkannt"))
                 else if (asText) recognizedDialog(s.page, RectF(s.bounds), strokes, c, null)
                 else if (MathLayout.isPlain(plan)) {
                     // Formel ohne Bruch/Wurzel: Vorschläge, die sich ausrechnen lassen, nach vorn
                     recognizedDialog(s.page, RectF(s.bounds), strokes, c.sortedByDescending { t -> InkRecog.calcExpr(t)?.let { e -> calc.peek(e) != null } == true }, null)
                 } else {
-                    val busy2 = ui.busy("Erkenne Formel …")
+                    val busy2 = ui.busy(L.t("Erkenne Formel …"))
                     MathLayout.eval(plan, InkRecog::leaf) { out ->
                         if (isDestroyed) return@eval
                         busy2.dismiss()
@@ -173,19 +173,19 @@ internal fun EditorActivity.recognizeSelection() {
                     }
                 }
             }
-            .addOnFailureListener { fail("Erkennen fehlgeschlagen: ${it.message}") }
+            .addOnFailureListener { fail(L.t("Erkennen fehlgeschlagen: {0}", it.message)) }
     }
     mgr.isModelDownloaded(InkRecog.model).addOnSuccessListener { have ->
         if (have) run() else {
             busy.dismiss()
-            ui.confirm("Handschrift-Erkennung", "Dafür wird einmal das Sprachmodell geladen (~20 MB). Danach geht es ohne Netz.", "Laden") {
-                val b2 = ui.busy("Lade Modell …")
+            ui.confirm(L.t("Handschrift-Erkennung"), L.t("Dafür wird einmal das Sprachmodell geladen (~20 MB). Danach geht es ohne Netz."), L.t("Laden")) {
+                val b2 = ui.busy(L.t("Lade Modell …"))
                 mgr.download(InkRecog.model, DownloadConditions.Builder().build())
                     .addOnSuccessListener { b2.dismiss(); recognizeSelection() }
-                    .addOnFailureListener { b2.dismiss(); toast("Laden fehlgeschlagen: ${it.message}") }
+                    .addOnFailureListener { b2.dismiss(); toast(L.t("Laden fehlgeschlagen: {0}", it.message)) }
             }
         }
-    }.addOnFailureListener { fail("Prüfen fehlgeschlagen: ${it.message}") }
+    }.addOnFailureListener { fail(L.t("Prüfen fehlgeschlagen: {0}", it.message)) }
 }
 
 /** Erkannter Text (änderbar) + was man damit machen kann. */
@@ -198,19 +198,23 @@ private fun EditorActivity.recognizedDialog(page: Int, area: RectF, strokes: Lis
     val mode = prefs.getInt("recogMode", RECOG_AUTO)
     // Größe und Farbe wie die Handschrift: Schrifthöhe ≈ 60 % der Zeilenhöhe der Auswahl (mehrzeilig: grob geteilt)
     val color = strokes.groupingBy { it.color }.eachCount().maxByOrNull { it.value }?.key ?: cfg.text.color
-    ui.dialog("Erkannt", width = 440) { c, close ->
+    ui.dialog(L.t("Erkannt"), width = 440) { c, close ->
         // Art umstellen: noch einmal erkennen (die Auswahl ist noch da)
-        ui.segmented(c, listOf("Automatisch", "Text", "Formel"), mode) { m ->
+        ui.segmented(c, listOf("Automatisch", "Text", "Formel").map { L.t(it) }, mode) { m ->
             if (m == mode) return@segmented
             prefs.edit().putInt("recogMode", m).apply(); close(); recognizeSelection()
         }
+        // aus früheren Korrekturen gelernt (vorsichtig, siehe RecogLearn) – nicht bei zusammengesetzten Formeln (Bruch/Wurzel)
+        val (better, list) = if (tex == null) RecogLearn.improve(this, cands) else null to cands
         // sieht es nach Rechnung aus, den Vorschlag nehmen, der sich auch ausrechnen lässt (z. B. „sin(30)“ statt „Sin 30“) – nicht bei „Text“
-        val first = if (mode == RECOG_TEXT) cands[0] else cands.firstOrNull { t -> InkRecog.calcExpr(t)?.let { e -> calc.peek(e) != null } == true }
+        val first = better ?: if (mode == RECOG_TEXT) cands[0] else cands.firstOrNull { t -> InkRecog.calcExpr(t)?.let { e -> calc.peek(e) != null } == true }
             ?.takeIf { mode == RECOG_FORMULA || cands[0].any { it.isDigit() } } ?: cands[0]
-        val field = ui.field(c, "Text (zum Korrigieren antippen)", first)
-        if (cands.size > 1) {
+        val field = ui.field(c, L.t("Text (zum Korrigieren antippen)"), first)
+        if (better != null) ui.hint(c, L.t("Angepasst nach deinen früheren Korrekturen (erkannt: „{0}“)", cands[0]))
+        val alts = list.filter { it != first }
+        if (alts.isNotEmpty()) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (alt in cands.drop(1).take(4)) row.addView(TextView(this).apply {
+            for (alt in alts.take(4)) row.addView(TextView(this).apply {
                 text = alt; textSize = 13f; setTextColor(Ui.TEXT2); maxLines = 1
                 val p = (6 * ui.d).toInt(); setPadding(p * 2, p, p * 2, p)
                 background = android.graphics.drawable.GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 14 * ui.d; setStroke((1 * ui.d).toInt(), Ui.LINE) }
@@ -219,6 +223,8 @@ private fun EditorActivity.recognizedDialog(page: Int, area: RectF, strokes: Lis
             c.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
         }
         fun text() = field.text.toString().trim()
+        /** Ergebnis benutzt: daraus lernen (was ML Kit erkannt hat → was man genommen hat). */
+        fun used() = RecogLearn.learn(this, cands[0], text())
         val lines = text().count { it == '\n' } + 1
         val size = (area.height() / lines * 0.62f).coerceIn(8f, 36f)
         /** Textfeld an [x]/[y] (oben links) setzen. */
@@ -230,33 +236,33 @@ private fun EditorActivity.recognizedDialog(page: Int, area: RectF, strokes: Lis
         fun fill() {
             acts.removeAllViews()
             // Bruch/Wurzel erkannt und Text nicht verändert: als gesetzte Formel einsetzen
-            if (tex != null && text() == cands[0]) ui.listRow(acts, R.drawable.ic_text, "Als Formel einsetzen", tex) {
+            if (tex != null && text() == cands[0]) ui.listRow(acts, R.drawable.ic_text, L.t("Als Formel einsetzen"), tex) {
                 close()
                 val fs = (area.height() * (if (tex.contains("\\frac")) 0.3f else 0.55f)).coerceIn(8f, 36f)
                 val b = TextBox(0f, 0f, fs, color, tex, TextKind.FORMULA); val r = b.bounds()
                 v.replaceSelectionWithText(page, strokes, b.at(area.left - r.left, area.top - r.top))
-                toast("Eingesetzt – Rückgängig holt die Handschrift zurück")
+                toast(L.t("Eingesetzt – Rückgängig holt die Handschrift zurück"))
             }
-            ui.listRow(acts, R.drawable.ic_text, "Als Text einsetzen", "ersetzt die Handschrift") {
+            ui.listRow(acts, R.drawable.ic_text, L.t("Als Text einsetzen"), L.t("ersetzt die Handschrift")) {
                 val t = text(); if (t.isEmpty()) return@listRow
-                close()
+                used(); close()
                 val (b, r) = box(t)
                 v.replaceSelectionWithText(page, strokes, b.at(area.left - r.left, area.top - r.top))
-                toast("Eingesetzt – Rückgängig holt die Handschrift zurück")
+                toast(L.t("Eingesetzt – Rückgängig holt die Handschrift zurück"))
             }
             val expr = InkRecog.calcExpr(text())
             val value = expr?.let { e -> calc.peek(e)?.let { z -> if (z.isReal) CasioFmt.show(z.re) else EtCalc.show(z).replace("\n", "  ·  ") } }
                 ?: Units.evalText(text())
-            if (value != null) ui.listRow(acts, R.drawable.ic_calc, if (expr == null) "Ausrechnen (mit Einheiten)" else "Ausrechnen", value) {
-                close()
+            if (value != null) ui.listRow(acts, R.drawable.ic_calc, L.t(if (expr == null) "Ausrechnen (mit Einheiten)" else "Ausrechnen"), value) {
+                used(); close()
                 val (b, r) = box(value)
                 v.clearSelection()
                 v.addTextBox(page, b.at(area.right + size * 0.4f - r.left, area.centerY() - r.height() / 2 - r.top))
             }
             // Formel mit Größen („U = R·I“): Werte eintragen, die leere Größe wird berechnet
             Units.parseEq(text())?.let { eq ->
-                ui.listRow(acts, R.drawable.ic_calc, "Mit Werten rechnen", eq.vars.joinToString(", ")) {
-                    close()
+                ui.listRow(acts, R.drawable.ic_calc, L.t("Mit Werten rechnen"), eq.vars.joinToString(", ")) {
+                    used(); close()
                     solveDialog(eq, text()) { t ->
                         val (b, r) = box(t)
                         v.clearSelection()
@@ -266,9 +272,9 @@ private fun EditorActivity.recognizedDialog(page: Int, area: RectF, strokes: Lis
             }
             // immer anbieten – auch wenn es nach Text aussieht: im Rechner lässt es sich korrigieren
             val forCalc = expr ?: InkRecog.toMath(text())
-            ui.listRow(acts, R.drawable.ic_calc, "Im Rechner öffnen", forCalc) { close(); v.clearSelection(); showCalcWith(InkRecog.toMath(text())) }
+            ui.listRow(acts, R.drawable.ic_calc, L.t("Im Rechner öffnen"), forCalc) { used(); close(); v.clearSelection(); showCalcWith(InkRecog.toMath(text())) }
             InkRecog.plotExpr(text())?.let { f ->
-                ui.listRow(acts, R.drawable.ic_graph, "Plotten", "f(x) = $f") { close(); v.clearSelection(); showGraphWith(f) }
+                ui.listRow(acts, R.drawable.ic_graph, L.t("Plotten"), "f(x) = $f") { used(); close(); v.clearSelection(); showGraphWith(f) }
             }
         }
         fill()
@@ -282,30 +288,30 @@ private fun EditorActivity.recognizedDialog(page: Int, area: RectF, strokes: Lis
 
 /** Formel mit Größen: für jede Größe einen Wert eintragen (mit Einheit, z. B. „4,7 kΩ“); die leere wird berechnet. */
 private fun EditorActivity.solveDialog(eq: Units.Eq, shown: String, write: (String) -> Unit) {
-    ui.dialog("Mit Werten rechnen", sub = shown, width = 420) { c, close ->
-        ui.hint(c, "Eine Größe leer lassen – die wird berechnet. Einheiten und Vorsilben (k, m, µ …) gehen.")
-        val fields = eq.vars.map { it to ui.field(c, it, "", "z. B. 4,7 kΩ") }
+    ui.dialog(L.t("Mit Werten rechnen"), sub = shown, width = 420) { c, close ->
+        ui.hint(c, L.t("Eine Größe leer lassen – die wird berechnet. Einheiten und Vorsilben (k, m, µ …) gehen."))
+        val fields = eq.vars.map { it to ui.field(c, it, "", L.t("z. B. 4,7 kΩ")) }
         val res = ui.hint(c, "")
         var last: String? = null
-        ui.button(c, "Berechnen", primary = true) {
+        ui.button(c, L.t("Berechnen"), primary = true) {
             val known = LinkedHashMap<String, Units.Q>()
             var unknown: String? = null
             var err: String? = null
             for ((n, f) in fields) {
                 val t = f.text.toString().trim()
-                if (t.isEmpty()) { if (unknown != null) err = "Nur eine Größe darf leer sein."; unknown = n; continue }
+                if (t.isEmpty()) { if (unknown != null) err = L.t("Nur eine Größe darf leer sein."); unknown = n; continue }
                 val q = Units.value(t)
-                if (q == null) err = "„$t“ verstehe ich nicht (bei $n)." else known[n] = q
+                if (q == null) err = L.t("„{0}“ verstehe ich nicht (bei {1}).", t, n) else known[n] = q
             }
-            if (unknown == null && err == null) err = "Eine Größe leer lassen – die wird berechnet."
+            if (unknown == null && err == null) err = L.t("Eine Größe leer lassen – die wird berechnet.")
             val sol = if (err == null) Units.solve(eq, known, unknown!!) else null
             last = null
             res.text = when {
                 err != null -> err
-                sol == null -> "Das geht so nicht auf (Einheiten oder Werte passen nicht)."
-                else -> { last = "$unknown = ${Units.show(sol.q)}"; last + if (sol.unitKnown) "" else "   (Einheit prüfen)" }
+                sol == null -> L.t("Das geht so nicht auf (Einheiten oder Werte passen nicht).")
+                else -> { last = "$unknown = ${Units.show(sol.q)}"; last + if (sol.unitKnown) "" else L.t("   (Einheit prüfen)") }
             }
         }
-        ui.button(c, "Auf die Seite schreiben") { last?.let { close(); write(it) } ?: toast("Erst berechnen") }
+        ui.button(c, L.t("Auf die Seite schreiben")) { last?.let { close(); write(it) } ?: toast(L.t("Erst berechnen")) }
     }
 }

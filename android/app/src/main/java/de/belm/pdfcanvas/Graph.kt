@@ -44,7 +44,7 @@ class GraphMath(val baseVars: Map<String, Cx>, val deg: Boolean) {
     }
 
     fun valid(fn: String): String? = runCatching { calc.vars["x"] = Cx(1.0); calc.evalPrepared(calc.prepare(fn.substringAfter('=', fn))); null }
-        .getOrElse { e -> if (e is CalcError && e.message?.startsWith("Math ERROR") != true) e.message else if (e is CalcError) null else "Fehler" }   // Math ERROR bei x = 1 (z. B. asin(x+1)) heißt nur: dort nicht definiert
+        .getOrElse { e -> if (e is CalcError && e.message?.startsWith("Math ERROR") != true) e.message else if (e is CalcError) null else L.t("Fehler") }   // Math ERROR bei x = 1 (z. B. asin(x+1)) heißt nur: dort nicht definiert
 
     private fun bisect(g: (Double) -> Double?, a0: Double, b0: Double): Double? {
         var a = a0; var b = b0
@@ -142,7 +142,7 @@ class GraphMath(val baseVars: Map<String, Cx>, val deg: Boolean) {
             val dec = (3 - e).coerceIn(0, 8)
             var s = String.format(Locale.ROOT, "%.${dec}f", v)
             if (s.contains('.')) s = s.trimEnd('0').trimEnd('.')
-            return s.replace('.', ',').replace("-", "−")
+            return s.replace('.', L.dec).replace("-", "−")
         }
 
         /** Wertebereich [lo, hi] fast flach (eine Konstante)? Dann ±Betrag bzw. ±1 darum herum, sonst null. */
@@ -263,7 +263,7 @@ class GraphView(ctx: Context) : View(ctx) {
         dot.color = Ui.RAISED; c.drawCircle(px, py, (if (big) 7f else 5f) * d, dot)
         dot.color = if (Ui.eink) Ui.einkInk(p.color) else p.color; c.drawCircle(px, py, (if (big) 5f else 3.6f) * d, dot)
         if (!withLabel) return
-        val label = (if (p.kind == TRACE) "" else p.label + " ") + "(${GraphMath.short(p.x, x1 - x0)} | ${GraphMath.short(p.y, y1 - y0)})"
+        val label = (if (p.kind == TRACE) "" else L.t(p.label) + " ") + "(${GraphMath.short(p.x, x1 - x0)} | ${GraphMath.short(p.y, y1 - y0)})"
         text.color = Ui.TEXT
         val tw = text.measureText(label)
         val lx = if (px + 8 * d + tw > width) px - 8 * d - tw else px + 8 * d
@@ -394,7 +394,7 @@ object GraphRender {
     private const val NAMES = "fghkp"
 
     fun build(spec: GraphSpec?): Geo {
-        if (spec == null) return Geo(emptyList(), listOf(TextBox(0f, 0f, 9f, 0xFFA32D2D.toInt(), "Graph nicht lesbar")), RectF(0f, 0f, 120f, 14f))
+        if (spec == null) return Geo(emptyList(), listOf(TextBox(0f, 0f, 9f, 0xFFA32D2D.toInt(), L.t("Graph nicht lesbar"))), RectF(0f, 0f, 120f, 14f))
         val wPt = spec.w; val hPt = spec.h
         val x0 = spec.x0; val x1 = spec.x1; val y0 = spec.y0; val y1 = spec.y1
         val m = GraphMath(spec.vars, spec.deg)
@@ -443,7 +443,7 @@ object GraphRender {
         for (p in pts) {
             val x = px(p.x); val y = py(p.y)
             strokes.add(Stroke(Tool.PEN, p.color).apply { add(x, y, 3.6f) })
-            if (pts.size <= 8) texts.add(TextBox(x + 3f, y - 11f, 6.5f, 0xFF2C2C2A.toInt(), "${p.label} (${GraphMath.short(p.x, x1 - x0)} | ${GraphMath.short(p.y, y1 - y0)})"))
+            if (pts.size <= 8) texts.add(TextBox(x + 3f, y - 11f, 6.5f, 0xFF2C2C2A.toInt(), "${L.t(p.label)} (${GraphMath.short(p.x, x1 - x0)} | ${GraphMath.short(p.y, y1 - y0)})"))
         }
         val b = RectF(0f, -14f, wPt, hPt)
         texts.forEach { b.union(it.bounds()) }
