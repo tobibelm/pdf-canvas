@@ -380,27 +380,20 @@ internal fun EditorActivity.textSelBar(pane: Pane, r: android.graphics.RectF?) {
     val edit = v.tsEdit
     // welche Arten an der angetippten Stelle schon liegen (hervorgehoben = nochmal tippen nimmt sie weg)
     val has = v.editedStack().map { it.kind }.toSet()
-    // Kopieren wie bei Objekten als Symbol: vorn, bei einer angetippten Markierung links neben dem Löschen
-    fun addCopy() = row.addView(android.widget.ImageView(this).apply {
-        setImageResource(R.drawable.ic_copy)
+    // Kopieren, Vorlesen, Übersetzen als Symbole (wie bei Objekten); bei einer angetippten Markierung nur Kopieren, links neben dem Löschen
+    fun icon(res: Int, desc: String, f: () -> Unit) = row.addView(android.widget.ImageView(this).apply {
+        setImageResource(res)
         imageTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT)
-        contentDescription = L.t("Kopieren"); tooltipText = L.t("Kopieren")
+        contentDescription = desc; tooltipText = desc
         setPadding(px(9f), px(9f), px(9f), px(9f))
-        setOnClickListener { copyTextToSystem(v.textSelText()); v.clearTextSel(); toast(L.t("Kopiert")) }
+        setOnClickListener { f() }
     }, LinearLayout.LayoutParams(px(40f), px(40f)))
-    if (edit == null) addCopy()
-    if (edit == null) btn(if (speaking()) L.t("Stopp") else L.t("Vorlesen"), false) { speak(v.textSelText()); v.clearTextSel() }
-    // Übersetzen: öffnet den eigenen Übersetzer mit dem markierten Text (andere Apps von dort aus)
-    if (edit == null) row.addView(android.widget.ImageView(this).apply {
-        setImageResource(R.drawable.ic_translate)
-        imageTintList = android.content.res.ColorStateList.valueOf(Ui.TEXT)
-        contentDescription = L.t("Übersetzen"); tooltipText = L.t("Übersetzen")
-        setPadding(px(9f), px(9f), px(9f), px(9f))
-        setOnClickListener { val t = v.textSelText(); v.clearTextSel(); textBar?.dismiss(); textBar = null; showTranslate(t) }
-    }, LinearLayout.LayoutParams(px(40f), px(40f)))
-    if (edit == null) btn(L.t("Nachschlagen"), false) {
-        val i = Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, v.textSelText())
-        runCatching { startActivity(i); v.clearTextSel() }.onFailure { toast(L.t("Keine App für die Websuche gefunden"), long = true) }
+    fun addCopy() = icon(R.drawable.ic_copy, L.t("Kopieren")) { copyTextToSystem(v.textSelText()); v.clearTextSel(); toast(L.t("Kopiert")) }
+    if (edit == null) {
+        addCopy()
+        // nochmal antippen, während vorgelesen wird, hält an
+        icon(R.drawable.ic_speaker, if (speaking()) L.t("Stopp") else L.t("Vorlesen")) { speak(v.textSelText()); v.clearTextSel() }
+        icon(R.drawable.ic_translate, L.t("Übersetzen")) { val t = v.textSelText(); v.clearTextSel(); textBar?.dismiss(); textBar = null; showTranslate(t) }
     }
     run {
         btn(styled("U", android.text.style.UnderlineSpan()), Highlight.HL_UNDER in has) { v.hiliteTextSel(Highlight.HL_UNDER) }

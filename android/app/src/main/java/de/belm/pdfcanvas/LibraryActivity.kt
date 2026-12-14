@@ -83,6 +83,7 @@ class LibraryActivity : Activity() {
             relink = b.getString("relink")?.let(Uri::parse)
         }
         setContentView(R.layout.activity_library)
+        L.tree(findViewById(android.R.id.content))
         fitSystemBars()
         store = Store(this)
         ui = PopupUi(this)
@@ -1189,7 +1190,7 @@ class LibraryActivity : Activity() {
             ui.label(c, L.t("Papier"))
             val preview = PaperPreview(this, paper)
             c.addView(preview, LinearLayout.LayoutParams(-1, (64 * ui.d).toInt()).apply { bottomMargin = (6 * ui.d).toInt() })
-            ui.segmented(c, Pattern.entries.map { it.label }, paper.pattern.ordinal) { paper = paper.copy(pattern = Pattern.entries[it]); preview.paper = paper }
+            ui.segmented(c, Pattern.entries.map { L.t(it.label) }, paper.pattern.ordinal) { paper = paper.copy(pattern = Pattern.entries[it]); preview.paper = paper }
             ui.button(c, L.t("Erstellen"), primary = true) {
                 close()
                 val size = PdfMaker.sizeOf("A4", true)

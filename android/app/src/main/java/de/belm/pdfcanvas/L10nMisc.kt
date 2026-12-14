@@ -56,7 +56,7 @@ internal val EN_MISC: Map<String, String> = mapOf(
     "Diode" to "Diode",
     "U-Quelle" to "Voltage source",
     "I-Quelle" to "Current source",
-    "Masse" to "Ground",
+    "Masse" to "Mass",
     "Knoten" to "Node",
     // Model.kt: TextKind.label
     "Text" to "Text",
@@ -67,7 +67,7 @@ internal val EN_MISC: Map<String, String> = mapOf(
     "Graph" to "Graph",
     // Model.kt: Pattern.label
     "Karo" to "Grid",
-    "Linien" to "Lined",
+    "Linien" to "Lines",
     "Punkte" to "Dots",
     "Millimeter" to "Millimeter",
     "Leer" to "Blank",
@@ -83,12 +83,12 @@ internal val EN_MISC: Map<String, String> = mapOf(
     "Indie Flower (Handschrift)" to "Indie Flower (handwriting)",
     "Pacifico (Schreibschrift)" to "Pacifico (script)",
     "Bitte eine .ttf- oder .otf-Datei wählen" to "Please choose a .ttf or .otf file",
-    "Datei nicht lesbar" to "File is unreadable",
+    "Datei nicht lesbar" to "File not readable",
     "Diese Schrift (OpenType mit CFF-Umrissen) lässt sich nicht in PDFs einbetten. Bitte die .ttf-Fassung wählen." to "This font (OpenType with CFF outlines) can't be embedded in PDFs. Please choose the .ttf version.",
     "Diese Schrift lässt sich nicht lesen" to "This font can't be read",
     // Templates / Media / FastJson (Fehlermeldungen; bewusst ohne „failed/error/invalid“, sonst macht deutsch() „Technischer Fehler“ daraus)
-    "Datei lässt sich nicht öffnen" to "File can't be opened",
-    "Leere PDF" to "Empty PDF",
+    "Datei lässt sich nicht öffnen" to "Can't open file",
+    "Leere PDF" to "Blank PDF",
     "Bild ließ sich nicht schreiben" to "Couldn't write the image",
     "Bild ließ sich nicht ablegen" to "Couldn't store the image",
     "Kein Bild" to "Not an image",

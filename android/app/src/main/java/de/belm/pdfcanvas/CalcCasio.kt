@@ -774,7 +774,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             fun pickCat(i: Int) { cat = i; lastConv = i; from = 0; to = 1; convFrom = 0; convTo = 1; show() }
             // Größe
             val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            head.addView(TextView(ctx).apply { text = L.t("Größe"); textSize = 13f; setTextColor(Ui.TEXT2); setPadding(px(2f), 0, px(10f), 0) })
+            head.addView(TextView(ctx).apply { text = L.tc("Größe", "conv"); textSize = 13f; setTextColor(Ui.TEXT2); setPadding(px(2f), 0, px(10f), 0) })
             head.addView(ui.dropdown(labels[cat], labels) { pickCat(it) }, LinearLayout.LayoutParams(0, -2, 1f))
             box.addView(head, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8f) })
             if (cat == curIdx && rates == null) {

@@ -38,6 +38,15 @@ class L10nTest {
         assertTrue("Platzhalter verschieden:\n" + wrong.entries.joinToString("\n") { "${it.key} -> ${it.value}" }, wrong.isEmpty())
     }
 
+    @Test fun keineWiderspruechlichenDoppel() {
+        // derselbe deutsche Text in zwei Wörterbüchern mit verschiedener Übersetzung: das spätere gewänne still
+        val maps = listOf(EN_CORE, EN_LIB, EN_MENUS, EN_SAVE, EN_CALC, EN_EDITOR, EN_MISC)
+        val seen = HashMap<String, String>()
+        val bad = ArrayList<String>()
+        for (m in maps) for ((k, v) in m) { val old = seen.put(k, v); if (old != null && old != v) bad.add("$k: $old / $v") }
+        assertTrue("Verschiedene Übersetzungen:\n" + bad.joinToString("\n"), bad.isEmpty())
+    }
+
     @Test fun deutschBleibtDeutsch() {
         // ohne englischen Modus kommt der deutsche Text unverändert zurück (Tests und Oberfläche bleiben gleich)
         assertEquals("Seite 3 von 5", L.t("Seite {0} von {1}", 3, 5))

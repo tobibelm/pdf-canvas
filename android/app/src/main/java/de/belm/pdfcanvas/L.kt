@@ -38,10 +38,20 @@ object L {
 
     fun t(de: String): String = if (!en) de else EN[de] ?: de
 
+    /** Mehrdeutiger Text ([de] heißt im Englischen hier anders, z. B. „Masse“ → Ground): Wörterbuch-Schlüssel „de#ctx“. */
+    fun tc(de: String, ctx: String): String = if (!en) de else EN["$de#$ctx"] ?: t(de)
+
     fun t(de: String, vararg args: Any?): String {
         var s = t(de)
         args.forEachIndexed { i, a -> s = s.replace("{$i}", a.toString()) }
         return s
+    }
+
+    /** Texte aus XML-Layouts übersetzen (einmal nach setContentView). */
+    fun tree(v: android.view.View) {
+        if (!en) return
+        if (v is android.widget.TextView) v.text?.toString()?.let { s -> EN[s]?.let { v.text = it } }
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) tree(v.getChildAt(i))
     }
 
     /** Alle Wörterbücher (je Bereich eine Datei). */
@@ -54,6 +64,13 @@ object L {
 
 /** Grundbegriffe, die überall vorkommen. */
 internal val EN_CORE = mapOf(
+    // mehrdeutig (L.tc)
+    "Masse#shape" to "Ground",
+    "Größe#conv" to "Quantity",
+    "Stärke#line" to "Width",
+    "Ausrichtung#align" to "Alignment",
+    "Leere PDF#error" to "Empty PDF",
+    "Wird kopiert" to "Copying",
     "Sprache" to "Language",
     "Wie System" to "System",
     "Sprache der App" to "App language",

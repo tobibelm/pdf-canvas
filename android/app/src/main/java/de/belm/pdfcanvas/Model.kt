@@ -470,6 +470,16 @@ class PageInk {
         return if (r.left > r.right) null else r
     }
 
+    /** Inhalt in räumlich getrennten Gruppen (Leinwand: Pfeile springen von Gruppe zu Gruppe). */
+    fun contentGroups(gap: Float = 200f): List<RectF> {
+        val rs = ArrayList<RectF>()
+        strokes.forEach { if (it.n > 0) rs.add(RectF(it.minX, it.minY, it.maxX, it.maxY)) }
+        texts.forEach { rs.add(it.bounds()) }
+        images.forEach { rs.add(it.bounds()) }
+        highlights.forEach { h -> var i = 0; while (i + 3 < h.rects.size) { rs.add(RectF(h.rects[i], h.rects[i + 1], h.rects[i + 2], h.rects[i + 3])); i += 4 } }
+        return groupRects(rs, gap)
+    }
+
     /** Rechteste Stelle mit Inhalt — der Rand darf nicht darunter schrumpfen. */
     fun inkRight(): Float = contentBounds()?.right ?: 0f
 
@@ -835,3 +845,35 @@ internal fun PageInk.cacheKey(): Array<Any?> {
     return a
 }
 internal val fastPts = ThreadLocal<PtsSink?>()
+
+/**
+ * Rechtecke zu Gruppen zusammenfassen: alles, was näher als etwa [gap] beieinander liegt, gehört zusammen.
+ * Über ein Raster (Zellen der Kantenlänge [gap], Nachbarzellen auch schräg) – linear statt jeder mit jedem.
+ * Reihenfolge: von oben nach unten, dann von links nach rechts.
+ */
+internal fun groupRects(rs: List<RectF>, gap: Float): List<RectF> {
+    fun key(x: Int, y: Int) = (x.toLong() shl 32) or (y.toLong() and 0xFFFFFFFFL)
+    fun cell(v: Float) = kotlin.math.floor(v / gap).toInt()
+    val cells = HashMap<Long, RectF>()
+    for (r in rs) {
+        // sehr große Objekte: höchstens 64 Zellen je Richtung (Ränder reichen, um Nachbarn zu verbinden)
+        val x0 = cell(r.left); val x1 = min(cell(r.right), x0 + 63); val y0 = cell(r.top); val y1 = min(cell(r.bottom), y0 + 63)
+        for (x in x0..x1) for (y in y0..y1) cells.getOrPut(key(x, y)) { RectF(r) }.union(r)
+    }
+    val seen = HashSet<Long>()
+    val out = ArrayList<RectF>()
+    for (k in cells.keys) {
+        if (!seen.add(k)) continue
+        val g = RectF(cells[k]!!)
+        val q = ArrayDeque<Long>().apply { add(k) }
+        while (q.isNotEmpty()) {
+            val c = q.removeFirst(); val cx = (c shr 32).toInt(); val cy = c.toInt()
+            for (dx in -1..1) for (dy in -1..1) {
+                val n = key(cx + dx, cy + dy)
+                if (n in cells && seen.add(n)) { g.union(cells[n]!!); q.add(n) }
+            }
+        }
+        out.add(g)
+    }
+    return out.sortedWith(compareBy({ it.top }, { it.left }))
+}

@@ -105,19 +105,53 @@ class EditorActivity : Activity() {
             visibility = View.GONE
             setOnClickListener { goToPageDialog(this@Pane) }
         }
-        /** Unendliche Leinwand: weit weg vom Geschriebenen → Knopf, der zurückbringt. */
-        val homeBtn = TextView(this@EditorActivity).apply {
-            text = L.t("↩  Zurück zum Inhalt"); textSize = 14f; setTextColor(Ui.TEXT)
-            setPadding((16 * ui.d).toInt(), (9 * ui.d).toInt(), (16 * ui.d).toInt(), (9 * ui.d).toInt())
-            background = GradientDrawable().apply { cornerRadius = 100 * ui.d; setColor(Ui.DEEP); setStroke(ui.d.toInt().coerceAtLeast(1), Ui.LINE_STRONG) }
+        /**
+         * Unendliche Leinwand: weit weg vom Geschriebenen → „Zurück zum Inhalt“; gibt es mehrere Stellen mit Inhalt,
+         * springen ‹ › von Stelle zu Stelle. Unten links, sonst in einer Ecke ohne Werkzeugleiste.
+         */
+        private fun homePart(label: String, desc: String, f: () -> Unit) = TextView(this@EditorActivity).apply {
+            text = label; textSize = if (label.length == 1) 20f else 14f; setTextColor(Ui.TEXT); gravity = Gravity.CENTER
+            minWidth = (44 * ui.d).toInt(); minHeight = (40 * ui.d).toInt()
+            setPadding((12 * ui.d).toInt(), 0, (12 * ui.d).toInt(), 0)
             foreground = getDrawable(R.drawable.bar_button)
+            contentDescription = desc
+            setOnClickListener { f() }
+        }
+        val homeText = homePart(L.t("↩  Zurück zum Inhalt"), L.t("Zurück zum Inhalt")) { view.showCanvasContent() }
+        val homePrev = homePart("‹", L.t("Vorige Stelle mit Inhalt")) { view.canvasStep(-1) }
+        val homeNext = homePart("›", L.t("Nächste Stelle mit Inhalt")) { view.canvasStep(1) }
+        val homeBar = LinearLayout(this@EditorActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply { cornerRadius = 100 * ui.d; setColor(Ui.DEEP); setStroke(ui.d.toInt().coerceAtLeast(1), Ui.LINE_STRONG) }
             elevation = 4 * ui.d
+            clipToOutline = true
             visibility = View.GONE
-            setOnClickListener { view.showCanvasContent(); visibility = View.GONE }
+            addView(homePrev); addView(homeText); addView(homeNext)
         }
         fun updateHome() {
-            val show = s?.doc?.canvas == true && view.canvasContentOffscreen()
-            homeBtn.visibility = if (show) View.VISIBLE else View.GONE
+            val canvas = s?.doc?.canvas == true
+            val off = canvas && view.canvasContentOffscreen()
+            val many = canvas && view.canvasGroups().size > 1
+            homeText.visibility = if (off) View.VISIBLE else View.GONE
+            homePrev.visibility = if (many) View.VISIBLE else View.GONE
+            homeNext.visibility = homePrev.visibility
+            homeBar.visibility = if (off || many) View.VISIBLE else View.GONE
+            if (homeBar.visibility == View.VISIBLE) placeHome()
+        }
+        /** Erste freie Ecke: unten links, unten rechts, oben rechts (die Werkzeugleiste kann überall liegen). */
+        private fun placeHome() {
+            val lp = homeBar.layoutParams as? FrameLayout.LayoutParams ?: return
+            val tb = if (!chromeHidden && barReady()) bar.screenBounds() else null
+            val m = (16 * ui.d).toInt()
+            val w = homeBar.width.takeIf { it > 0 } ?: (300 * ui.d).toInt(); val h = homeBar.height.takeIf { it > 0 } ?: (40 * ui.d).toInt()
+            val a = IntArray(2); frame.getLocationOnScreen(a)
+            val l = a[0] + m; val r = a[0] + frame.width - m; val t = a[1] + m; val b = a[1] + frame.height - m
+            val corners = listOf(
+                Gravity.BOTTOM or Gravity.START to android.graphics.Rect(l, b - h, l + w, b),
+                Gravity.BOTTOM or Gravity.END to android.graphics.Rect(r - w, b - h, r, b),
+                Gravity.TOP or Gravity.END to android.graphics.Rect(r - w, t, r, t + h))
+            val g = corners.firstOrNull { tb == null || !android.graphics.Rect.intersects(it.second, tb) }?.first ?: corners[0].first
+            if (lp.gravity != g) { lp.gravity = g; homeBar.layoutParams = lp }
         }
         private val hidePageInfo = Runnable { pageInfo.animate().alpha(0f).setDuration(200).withEndAction { pageInfo.visibility = View.GONE } }
         /** Läuft, sobald das nächste Dokument in diesem Fenster geladen ist (z. B. Foto nach Neustart der App). */
@@ -138,7 +172,7 @@ class EditorActivity : Activity() {
             val sz = (44 * ui.d).toInt()
             frame.addView(label, FrameLayout.LayoutParams(sz, sz, Gravity.TOP or Gravity.START).apply { setMargins((12 * ui.d).toInt(), (12 * ui.d).toInt(), (12 * ui.d).toInt(), (12 * ui.d).toInt()) })
             frame.addView(pageInfo, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins((16 * ui.d).toInt(), (16 * ui.d).toInt(), (16 * ui.d).toInt(), (16 * ui.d).toInt()) })
-            frame.addView(homeBtn, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = (20 * ui.d).toInt() })
+            frame.addView(homeBar, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { val m = (16 * ui.d).toInt(); setMargins(m, m, m, m) })
             loading.visibility = View.GONE
             frame.addView(loading, FrameLayout.LayoutParams((48 * ui.d).toInt(), (48 * ui.d).toInt(), Gravity.CENTER))
             frame.addView(loadText, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { topMargin = (96 * ui.d).toInt() })
@@ -219,7 +253,7 @@ class EditorActivity : Activity() {
         fun showActive(b: Boolean) { activeBar.visibility = if (b && panes.size > 1) View.VISIBLE else View.GONE }
 
         // ---- DocumentView.Listener ----
-        override fun onInkChanged() { s?.let { inkChanged(it) }; if (selBar.visibility == View.VISIBLE) selBar.post { placeSelBar() } }
+        override fun onInkChanged() { s?.let { inkChanged(it) }; updateHome(); if (selBar.visibility == View.VISIBLE) selBar.post { placeSelBar() } }
         override fun onHistoryChanged() { if (this === active) updateUndo() }
         override fun onPageChanged(page: Int, count: Int) { updateLabel(this); showPageInfo() }
         override fun onScrolled() { showPageInfo(); updateHome(); if (selBar.visibility == View.VISIBLE) placeSelBar(); MathAssist.chip?.let { it.dismiss(); MathAssist.chip = null } }
@@ -1178,6 +1212,8 @@ class EditorActivity : Activity() {
         }
         refreshUiTheme()
         main.removeCallbacks(nightTick); nightTick.run()
+        // in einem anderen Programm (Xodo …) geändert, während die App im Hintergrund war: gleich übernehmen
+        adoptTargetChanges()
         // wieder Netz: offline geschriebene Notizen der WebDAV-Skripte hochladen (offene Dokumente über ihre eigene Warteschlange)
         netWatch = OfflineSync.watch(this) {
             main.post {

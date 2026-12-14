@@ -475,7 +475,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
             pRow.addView(btn, LinearLayout.LayoutParams(-2, px(34f)).apply { marginEnd = px(4f) })
         }
         card.addView(pRow)
-        ui.slider(card, L.t("Stärke"), 0.2f, 4.0f, if (curLw > 0f) curLw else kotlin.math.max(size * 0.05f, 0.4f), false, { String.format(L.locale, "%.1f pt", it) }) { setLw(it) }
+        ui.slider(card, L.tc("Stärke", "line"), 0.2f, 4.0f, if (curLw > 0f) curLw else kotlin.math.max(size * 0.05f, 0.4f), false, { String.format(L.locale, "%.1f pt", it) }) { setLw(it) }
         card.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         val pw = minOf(card.measuredWidth, root.width - px(24f))
         pop = android.widget.PopupWindow(card, pw, -2, false).apply {

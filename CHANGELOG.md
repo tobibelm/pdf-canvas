@@ -121,6 +121,14 @@ R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über 
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
 
+### Neu in 0.41.0
+- Änderungen aus anderen Apps (z. B. Xodo) kommen sofort an: Beim Zurückwechseln übernimmt PDF Canvas sie automatisch, das Neue leuchtet kurz auf, unten „Rückgängig“.
+- Unendliche Leinwand: „Zurück zum Inhalt“ jetzt unten links (weicht der Werkzeugleiste aus); Pfeile ‹ › springen zwischen getrennten Stellen mit Inhalt.
+- Schnelleingabe: schlägt beim Tippen Befehle vor („umr“ → Umrechnen) und ergänzt Einheiten („5 km in mei“ → Meilen). Neuer Befehl Graph: „plot sin(x)“, „f(x) = x^2“ oder „2x+1“ setzt einen Graphen auf die Seite.
+- Textauswahl: Vorlesen als Lautsprecher-Symbol, „Nachschlagen“ entfernt.
+- Übersetzer: „Mit anderer App übersetzen“ entfernt.
+- Englischer Modus: falsche Übersetzungen korrigiert (z. B. „Open PDF“), restliche deutsche Texte übersetzt.
+
 ### Neu in 0.40.0
 - App auf Englisch: Einstellungen → Aussehen (oder Bibliothek) → „Sprache · Language“: Wie System, Deutsch, English. Zahlen und Datum passen sich an (1.5 statt 1,5).
 - Übersetzer: eigenes Werkzeug wie eine Übersetzer-App (Sprache ▾ ⇄ Sprache ▾), übersetzt offline; Sprachpakete (Deutsch, Englisch, Französisch, Spanisch, Italienisch und rund 50 weitere) einmal laden. Markierten PDF-Text übersetzen: Übersetzen-Symbol in der Textauswahl.

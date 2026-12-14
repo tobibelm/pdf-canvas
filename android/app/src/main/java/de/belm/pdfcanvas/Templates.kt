@@ -42,7 +42,7 @@ object Templates {
         try {
             ctx.contentResolver.openInputStream(uri).use { input -> requireNotNull(input) { L.t("Datei lässt sich nicht öffnen") }; f.outputStream().use { input.copyTo(it) } }
             // prüfen, dass es eine lesbare PDF ist
-            ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { PdfRenderer(it).use { r -> require(r.pageCount > 0) { L.t("Leere PDF") } } }
+            ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { PdfRenderer(it).use { r -> require(r.pageCount > 0) { L.tc("Leere PDF", "error") } } }
         } catch (e: Throwable) {
             f.delete(); throw e
         }

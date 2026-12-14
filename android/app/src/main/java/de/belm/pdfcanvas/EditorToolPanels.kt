@@ -527,7 +527,7 @@ internal fun EditorActivity.shapePanel(outer: LinearLayout, perRow: Int = 5, wid
                 }
             }
             cell.addView(ShapeIcon(this, s).apply { fill = if (s.closed) cfg.shapeFill else 0; dash = cfg.shapeDash }, LinearLayout.LayoutParams((44 * ui.d).toInt(), (34 * ui.d).toInt()))
-            cell.addView(TextView(this).apply { text = L.t(s.label); textSize = 12f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            cell.addView(TextView(this).apply { text = L.tc(s.label, "shape"); textSize = 12f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
             icons.add(s to cell)
             styleCell(cell, s == cfg.shapeKind)
             row!!.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {

@@ -343,8 +343,16 @@ internal fun EditorActivity.showGraph(edit: TextBox? = null, page: Int = -1, pre
 }
 
 /** Graph mit der Funktion [f] öffnen (erkannte Handschrift); „Auf Seite“ setzt ihn wie gewohnt ein. */
-internal fun EditorActivity.showGraphWith(f: String) {
-    showGraph(preset = GraphSpec(listOf(GraphFn(f, 0xFF1E88E5.toInt())), -10.0, 10.0, -6.0, 6.0, BooleanArray(4) { it != 2 }, calc.angleDeg))
+internal fun EditorActivity.showGraphWith(f: String) = showGraph(preset = graphSpecOf(f))
+
+/**
+ * Graph einer Funktion mit Standard-Ansicht (−10…10, Punkte außer Wendepunkten). Winkelfunktionen im Grad-Modus:
+ * −360°…360° (über −10…10 wäre sin(x) nur ein flacher Strich).
+ */
+internal fun EditorActivity.graphSpecOf(f: String): GraphSpec {
+    val trig = calc.angleDeg && Regex("""(sin|cos|tan)""").containsMatchIn(f)
+    return if (trig) GraphSpec(listOf(GraphFn(f, 0xFF1E88E5.toInt())), -360.0, 360.0, -2.0, 2.0, BooleanArray(4) { it != 2 }, true)
+    else GraphSpec(listOf(GraphFn(f, 0xFF1E88E5.toInt())), -10.0, 10.0, -6.0, 6.0, BooleanArray(4) { it != 2 }, calc.angleDeg)
 }
 
 /** Dokument-Menü hinter der Pille: Navigation, Fenster, Speichern & Export, Einstellungen. */
