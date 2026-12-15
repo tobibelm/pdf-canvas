@@ -35,11 +35,13 @@ object Elements {
         }
 
     fun save(ctx: Context, name: String, c: DocumentView.Clip): Item {
-        val id = System.currentTimeMillis().toString(36)
+        // Zufallsanteil: zwei Speicherungen in derselben Millisekunde dürfen sich nicht überschreiben
+        val id = System.currentTimeMillis().toString(36) + "_" + (System.nanoTime() and 0xFFF).toString(36)
         val o = JSONObject().put("name", name)
             .put("strokes", JSONArray().apply { c.strokes.forEach { put(it.toJson()) } })
             .put("texts", JSONArray().apply { c.texts.forEach { put(it.toJson()) } })
             .put("images", JSONArray().apply { c.images.forEach { put(it.toJson()) } })
+            .put("hl", JSONArray().apply { c.highlights.forEach { put(it.toJson()) } })
             .put("b", JSONArray().put(c.bounds.left.toDouble()).put(c.bounds.top.toDouble()).put(c.bounds.right.toDouble()).put(c.bounds.bottom.toDouble()))
         val json = File(dir(ctx), "$id.json"); val tmp = File(json.path + ".tmp")
         tmp.writeText(o.toString()); if (!tmp.renameTo(json)) { json.delete(); tmp.renameTo(json) }
@@ -53,7 +55,8 @@ object Elements {
         fun <T> arr(k: String, f: (JSONObject) -> T) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { f(a.getJSONObject(it)) } }.orEmpty()
         val b = o.getJSONArray("b")
         DocumentView.Clip(arr("strokes") { Stroke.fromJson(it) }, arr("texts") { TextBox.fromJson(it) }, arr("images") { ImageItem.fromJson(it) },
-            RectF(b.getDouble(0).toFloat(), b.getDouble(1).toFloat(), b.getDouble(2).toFloat(), b.getDouble(3).toFloat()))
+            RectF(b.getDouble(0).toFloat(), b.getDouble(1).toFloat(), b.getDouble(2).toFloat(), b.getDouble(3).toFloat()),
+            arr("hl") { Highlight.fromJson(it) })
     }.getOrNull()
 
     fun rename(it: Item, name: String) {
@@ -81,13 +84,26 @@ object Elements {
         for (s in c.strokes) {
             p.color = if (s.tool == Tool.MARKER) (s.color and 0xFFFFFF) or 0x66000000 else s.color or 0xFF000000.toInt()
             for (i in 1 until s.n) {
-                if (s.w(i) <= 0f) continue
+                // nur echte Teilstriche: hinter einem Trenner (w = 0) beginnt ein neuer Teilpfad, keine Verbindungslinie
+                if (!s.seg(i - 1)) continue
                 p.strokeWidth = max(s.w(i), 1.2f / k)
                 cv.drawLine(s.x(i - 1), s.y(i - 1), s.x(i), s.y(i), p)
             }
             if (s.n == 1) { p.strokeWidth = max(s.w(0), 1.2f / k); cv.drawPoint(s.x(0), s.y(0), p) }
         }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Markierungen in den ausgewählten Textfeldern mit zeigen
+        for (h in c.highlights) {
+            fill.color = (h.color and 0xFFFFFF) or 0x66000000
+            var i = 0
+            while (i + 3 < h.rects.size) {
+                if (h.kind == Highlight.HL_UNDER || h.kind == Highlight.HL_STRIKE) {
+                    val y = if (h.kind == Highlight.HL_UNDER) h.rects[i + 3] - (h.rects[i + 3] - h.rects[i + 1]) * 0.12f else (h.rects[i + 1] + h.rects[i + 3]) / 2
+                    cv.drawRect(h.rects[i], y - (h.rects[i + 3] - h.rects[i + 1]) * 0.05f, h.rects[i + 2], y + (h.rects[i + 3] - h.rects[i + 1]) * 0.05f, fill)
+                } else cv.drawRect(h.rects[i], h.rects[i + 1], h.rects[i + 2], h.rects[i + 3], fill)
+                i += 4
+            }
+        }
         for (t in c.texts) runCatching {
             val l = TextLayout.layout(t)
             cv.save(); cv.translate(t.x, t.y)

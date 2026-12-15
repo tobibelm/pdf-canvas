@@ -51,6 +51,7 @@ internal val EN_MENUS: Map<String, String> = mapOf(
     "Seite vorlesen" to "Read page aloud",
     "Seite {0}" to "Page {0}",
     "Der Text dieser Seite wird noch gelesen – gleich nochmal" to "Still reading this page's text – try again in a moment",
+    "Die Angaben werden noch gelesen – gleich nochmal" to "Still reading the details – try again in a moment",
     "Exportieren …" to "Export …",
     "Frühere Fassungen …" to "Earlier versions …",
     "{0} Sicherungen" to "{0} backups",
@@ -326,6 +327,8 @@ internal val EN_MENUS: Map<String, String> = mapOf(
     "Rechner" to "Calculator",
     "Schnelleingabe" to "Quick input",
     "Zeichnen" to "Drawing",
+    "Werkzeuge" to "Tools",
+    "1 Sicherung" to "1 backup",
     // Finger-Tipp-Befehle (Einstellungen → Gesten)
     "Nichts" to "Nothing",
     "Letztes Werkzeug" to "Last tool",

@@ -157,7 +157,6 @@ internal fun buildPagePicker(
     fun render(p: Int, base: Bitmap?, final: Boolean) {
         runCatching { work.execute {
             val out = compose(p, base)
-            android.util.Log.d("PdfCanvas", "Vorschau $p: ${out?.width}x${out?.height} base=${base != null}")
             handler.post {
                 if (final) pending.remove(p)
                 if (out != null) { composed.put(p, out); (grid.adapter as BaseAdapter).notifyDataSetChanged() }

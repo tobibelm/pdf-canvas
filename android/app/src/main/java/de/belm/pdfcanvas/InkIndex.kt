@@ -91,22 +91,29 @@ object InkIndex {
     private fun bounds(list: List<Stroke>) = RectF(list.minOf { it.minX }, list.minOf { it.minY }, list.maxOf { it.maxX }, list.maxOf { it.maxY })
 
     private val running: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+    /** Während eines Laufs noch einmal geändert: danach gleich noch einen Durchgang. */
+    private val again: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
     /**
      * Geänderte Seiten von [doc] erkennen (läuft nebenher, Ergebnisse kommen über ML Kit asynchron); [done] am Ende auf dem
      * Haupt-Thread. Je Durchgang höchstens [maxLines] Zeilen, damit es das Schreiben nicht bremst – der Rest beim nächsten Mal.
      */
     fun update(ctx: Context, sha: String, doc: DocState, io: java.util.concurrent.Executor, maxLines: Int = 40, done: () -> Unit = {}) {
-        if (!running.add(sha)) return
+        if (!running.add(sha)) { again.add(sha); return }
         // Striche jetzt (Haupt-Thread) kopieren: das Dokument ändert sich weiter
         val now = doc.layout.mapNotNull { ref -> doc.peek(ref.id)?.let { ref.id to handwriting(it.strokes) } }
+        // Lauf beenden; kam währenddessen noch eine Änderung, gleich noch einen Durchgang (auf dem Haupt-Thread)
+        fun end() {
+            running.remove(sha)
+            if (again.remove(sha)) android.os.Handler(android.os.Looper.getMainLooper()).post { update(ctx, sha, doc, io, maxLines, done) }
+        }
         io.execute {
             val old = read(ctx, sha)
             val todo = now.filter { (id, st) -> old[id]?.hash != hash(st) }
-            if (todo.isEmpty()) { running.remove(sha); return@execute }
-            val mgr = runCatching { RemoteModelManager.getInstance() }.getOrNull() ?: run { running.remove(sha); return@execute }
+            if (todo.isEmpty()) { end(); return@execute }
+            val mgr = runCatching { RemoteModelManager.getInstance() }.getOrNull() ?: run { end(); return@execute }
             mgr.isModelDownloaded(InkRecog.model).addOnCompleteListener { t ->
-                if (!t.isSuccessful || t.result != true) { running.remove(sha); return@addOnCompleteListener }
+                if (!t.isSuccessful || t.result != true) { end(); return@addOnCompleteListener }
                 val rec = DigitalInkRecognition.getClient(DigitalInkRecognizerOptions.builder(InkRecog.model).build())
                 val result = HashMap(old)
                 // Seiten, die es nicht mehr gibt, fallen weg
@@ -120,7 +127,7 @@ object InkIndex {
                 var budget = maxLines
                 fun finish() {
                     runCatching { rec.close() }
-                    io.execute { runCatching { write(ctx, sha, result) }; running.remove(sha); android.os.Handler(android.os.Looper.getMainLooper()).post(done) }
+                    io.execute { runCatching { write(ctx, sha, result) }; end(); android.os.Handler(android.os.Looper.getMainLooper()).post(done) }
                 }
                 fun page(j: Int) {
                     if (j >= jobs.size || budget <= 0) { finish(); return }

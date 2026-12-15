@@ -91,4 +91,13 @@ class CalcTest {
             assertEquals("3 183,098862 × 10⁰", CasioFmt.eng(3183.098862, -1))
         } finally { CasioFmt.mode = m0; CasioFmt.n = n0 }
     }
+
+    @Test fun wissenschaftUndPraefixRundenWeiter() {
+        // 999 999,9: die Mantisse rundet auf 10 bzw. 1000 – muss eine Stufe weiterrutschen, nicht „10 × 10⁵“ / „1000 k“
+        val s = EtCalc.sci(999999.9)
+        assertTrue(s, s.startsWith("1"))
+        assertTrue(s, s.endsWith("10⁶"))
+        val e = EtCalc.eng(999999.9)
+        assertTrue(e, e.endsWith(" M"))
+    }
 }

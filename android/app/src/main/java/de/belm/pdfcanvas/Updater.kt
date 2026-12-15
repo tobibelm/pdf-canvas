@@ -112,8 +112,11 @@ object Updater {
         val p = ctx.getSharedPreferences("library", Context.MODE_PRIVATE)
         if (!p.getBoolean("updAuto", true)) return false
         val now = System.currentTimeMillis()
-        if (now - p.getLong("updChecked", 0) < 24 * 3600 * 1000L) return false
-        p.edit().putLong("updChecked", now).apply()
-        return true
+        return now - p.getLong("updChecked", 0) >= 24 * 3600 * 1000L
+    }
+
+    /** Nach einem erfolgreichen Abruf: 24 h Ruhe (ein fehlgeschlagener Versuch, z. B. ohne Netz, zählt nicht). */
+    fun markChecked(ctx: Context) {
+        ctx.getSharedPreferences("library", Context.MODE_PRIVATE).edit().putLong("updChecked", System.currentTimeMillis()).apply()
     }
 }

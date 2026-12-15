@@ -46,18 +46,22 @@ object HandwritingTest {
                 .onFailure { status.text = L.t("ML Kit startet nicht: {0}", it.message ?: it.javaClass.simpleName) }
             val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
             c.addView(row)
-            fun half(label: String, primary: Boolean, f: () -> Unit) {
+            fun half(label: String, primary: Boolean, f: () -> Unit): TextView {
                 val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
                 row.addView(box, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = (4 * ui.d).toInt() })
-                ui.button(box, label, primary) { f() }
+                return ui.button(box, label, primary) { f() }
             }
-            half(L.t("Modell laden"), false) {
+            lateinit var loadBtn: TextView
+            loadBtn = half(L.t("Modell laden"), false) {
+                // während des Ladens nicht noch einmal antippen (sonst zwei Downloads)
+                loadBtn.isEnabled = false; loadBtn.alpha = 0.5f
+                fun done(msg: String) { loadBtn.isEnabled = true; loadBtn.alpha = 1f; status.text = msg }
                 status.text = L.t("Lade Modell …")
                 val t0 = System.currentTimeMillis()
                 runCatching { mgr.download(model, DownloadConditions.Builder().build()) }
-                    .getOrElse { status.text = L.t("Laden fehlgeschlagen: {0}", it.message); return@half }
-                    .addOnSuccessListener { status.text = L.t("Modell geladen ({0} s) – jetzt schreiben und „Erkennen“.", (System.currentTimeMillis() - t0) / 1000) }
-                    .addOnFailureListener { status.text = L.t("Laden fehlgeschlagen: {0}", it.message ?: it.javaClass.simpleName) }
+                    .getOrElse { done(L.t("Laden fehlgeschlagen: {0}", it.message)); return@half }
+                    .addOnSuccessListener { done(L.t("Modell geladen ({0} s) – jetzt schreiben und „Erkennen“.", (System.currentTimeMillis() - t0) / 1000)) }
+                    .addOnFailureListener { done(L.t("Laden fehlgeschlagen: {0}", it.message ?: it.javaClass.simpleName)) }
             }
             half(L.t("Leeren"), false) { pad.clear(); out.text = "" }
             half(L.t("Erkennen"), true) {
@@ -81,6 +85,7 @@ object HandwritingTest {
                         }
                     }
                     .addOnFailureListener { out.text = L.t("Erkennen fehlgeschlagen: {0}", it.message) }
+                    .addOnCompleteListener { client.close() }
             }
         }
     }
@@ -93,11 +98,11 @@ object HandwritingTest {
         private val path = Path()
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = 3f * ctx.resources.displayMetrics.density
-            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = 0xFF1A1A1A.toInt()
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = Ui.TEXT
         }
-        private val bg = Paint().apply { color = 0xFFFCFCFA.toInt() }
+        private val bg = Paint().apply { color = Ui.TILE }
 
-        fun clear() { strokes.clear(); path.rewind(); invalidate() }
+        fun clear() { strokes.clear(); path.rewind(); cur = null; invalidate() }
         fun ink(): Ink? = if (strokes.isEmpty()) null else Ink.builder().apply { strokes.forEach { addStroke(it.build()) } }.build()
 
         override fun onTouchEvent(e: MotionEvent): Boolean {

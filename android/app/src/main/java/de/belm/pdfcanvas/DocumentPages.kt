@@ -35,6 +35,7 @@ fun DocumentView.margins(p: Int): FloatArray = doc?.peek(pid(p))?.let { floatArr
 
 fun DocumentView.marginPaperOf(p: Int): Paper = marginPaper(p)
 
+/** Angezeigte Seitengröße in pt (nach Drehung) – Grundlage für Ränder, die sich auf die Anzeige beziehen. */
 fun DocumentView.originalSize(p: Int): SizeF = sizes[p]
 
 /**

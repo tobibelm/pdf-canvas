@@ -23,6 +23,9 @@ import kotlin.math.pow
  * Rnd rundet den Wert wirklich auf das, was angezeigt wird.
  */
 object CasioFmt {
+    /** Zahltext vergleichbar machen: Minus und Leerzeichen (auch schmales geschütztes) vereinheitlichen. */
+    fun plain(s: String) = s.replace('−', '-').filterNot { it.isWhitespace() || it == '\u202F' }
+
     /** 0 Norm 1, 1 Norm 2, 2 Fix, 3 Sci. */
     var mode = 0
     /** Stellen für Fix (0–9) bzw. Sci (1–10). */
@@ -98,7 +101,11 @@ object CasioFmt {
     /** ENG: Exponent als Vielfaches von 3, um [shift] Dreierschritte verschoben (ENG = −1 … wie am Casio). */
     fun eng(x: Double, shift: Int): String {
         if (x == 0.0 || !x.isFinite()) return show(x)
-        val e = floor(log10(abs(x)) / 3).toInt() * 3 + shift * 3
+        val base = floor(log10(abs(x)) / 3).toInt() * 3
+        // nicht über die Zahl hinaus schieben: die Mantisse bliebe sonst unter 1 und würde zu 0 gerundet
+        val maxShift = (floor(log10(abs(x))).toInt() - base) / 3
+        val e = base + (if (shift > maxShift) maxShift else shift) * 3
+        if (e < -308 || e > 308) return show(x)   // weiter gedreht, als eine Zahl tragen kann
         val m = x / 10.0.pow(e)
         return trim(g(String.format(Locale.ROOT, "%.9f", m))).replace("-", "−") + " × 10" + EtCalc.sup(e)
     }
@@ -126,6 +133,9 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         // nach einem Neustart: „Ans“ (und die Variablen) aus dem Gespeicherten, genau und nicht aus dem Anzeigetext
         runCatching {
             val sp = ctx.getSharedPreferences("calc", Context.MODE_PRIVATE)
+            calc.angleDeg = sp.getBoolean("angleDeg", calc.angleDeg)
+            CasioFmt.mode = sp.getInt("fmtMode", CasioFmt.mode).coerceIn(0, 3)
+            CasioFmt.n = sp.getInt("fmtN", CasioFmt.n).coerceIn(0, 10)
             if (calc.ans == null) sp.getString("ans", null)?.let { EtCalc.ansFromText(it) }?.let { calc.ans = it }
             if (calc.vars.isEmpty()) sp.getString("vars", null)?.let { org.json.JSONObject(it) }?.let { o ->
                 for (k in o.keys()) EtCalc.ansFromText(o.getString(k))?.let { calc.vars[k] = it }
@@ -145,6 +155,8 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
     /** Ans und Variablen genau (als Zahl, nicht als Anzeigetext) merken – überleben den Neustart. */
     private fun saveState() {
         val e = ctx.getSharedPreferences("calc", Context.MODE_PRIVATE).edit()
+        e.putBoolean("angleDeg", calc.angleDeg)
+        e.putInt("fmtMode", CasioFmt.mode); e.putInt("fmtN", CasioFmt.n)
         calc.ans?.let { e.putString("ans", EtCalc.ansToText(it)) } ?: e.remove("ans")
         e.putString("vars", org.json.JSONObject().apply { for ((k, v) in calc.vars) put(k, EtCalc.ansToText(v)) }.toString())
         e.apply()
@@ -315,7 +327,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         }
         resLine.setOnClickListener { showFormats() }
         subLine.setOnClickListener { showFormats() }
-        lcd.addView(statusRow); lcd.addView(histBox, LinearLayout.LayoutParams(-1, px(48f))); // alle Zeilen feste Höhe: wächst eine mit dem Inhalt (Bruch, langes Ergebnis, Meldung), rutschen sonst die Tasten
+        lcd.addView(statusRow); lcd.addView(histBox, LinearLayout.LayoutParams(-1, px(64f))); // alle Zeilen feste Höhe: wächst eine mit dem Inhalt (Bruch, langes Ergebnis, Meldung), rutschen sonst die Tasten
         lcd.addView(math, LinearLayout.LayoutParams(-1, px(36f))); lcd.addView(resLine, LinearLayout.LayoutParams(-1, px(28f))); lcd.addView(subLine, LinearLayout.LayoutParams(-1, px(18f)))
         root.addView(lcd, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(4f) })
         pad = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -434,7 +446,12 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             text = k.main.label
             textSize = when { k.kind == 0 -> 19f; k.main.label.length > 3 -> 13f; else -> 16f }
             gravity = Gravity.CENTER; typeface = Fonts.sans; maxLines = 1
-            setTextColor(when (k.kind) { 2 -> Ui.PRIMARY_TEXT; 3 -> 0xFFFFFFFF.toInt(); else -> Ui.TEXT })
+            // orange Taste: dunkle Schrift, wenn das Orange hell ist (dunkles Design), sonst weiß
+            setTextColor(when (k.kind) {
+                2 -> Ui.PRIMARY_TEXT
+                3 -> if (android.graphics.Color.luminance(orange or 0xFF000000.toInt()) < 0.18f) 0xFFFFFFFF.toInt() else 0xFF141415.toInt()
+                else -> Ui.TEXT
+            })
             background = GradientDrawable().apply {
                 setColor(when (k.kind) { 0 -> Ui.RAISED; 2 -> Ui.TEXT; 3 -> orange; else -> Ui.TILE }); cornerRadius = 9 * d
                 if (k.kind < 2) setStroke(px(1f), Ui.LINE)
@@ -503,10 +520,10 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                     calc.ans = null; last = null; lastExpr = ""; saveState()
                 }
             }
-            "#DEL" -> if (done) { done = false; cur = expr.length } else if (cur > 0) { val n = tokenBefore(); expr = expr.removeRange(cur - n, cur); cur -= n }
+            "#DEL" -> { error = ""; if (done) { done = false; cur = expr.length } else if (cur > 0) { val n = tokenBefore(); expr = expr.removeRange(cur - n, cur); cur -= n } }
             // ▶/◀ springen über „)ˣ√(“ am Stück: vom Index direkt unter die Wurzel (wie die Kästchen bei CalcES)
-            "#L" -> { if (done) { done = false; cur = expr.length } else cur = (cur - if (cur >= 4 && expr.startsWith(ROOT_GAP, cur - 4)) 4 else 1).coerceAtLeast(0) }
-            "#R" -> { if (done) { done = false; cur = 0 } else cur = (cur + if (expr.startsWith(ROOT_GAP, cur)) 4 else 1).coerceAtMost(expr.length) }
+            "#L" -> { error = ""; if (done) { done = false; cur = expr.length } else cur = (cur - if (cur >= 4 && expr.startsWith(ROOT_GAP, cur - 4)) 4 else 1).coerceAtLeast(0) }
+            "#R" -> { error = ""; if (done) { done = false; cur = 0 } else cur = (cur + if (expr.startsWith(ROOT_GAP, cur)) 4 else 1).coerceAtMost(expr.length) }
             "#ROOT" -> {
                 // Vorlage „(Index)ˣ√(Zahl)“, Cursor im Index – erst Index tippen, ▶, dann die Zahl
                 insert("()ˣ√()"); cur -= 5
@@ -521,7 +538,8 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 val p = if (done) "" else expr.substring(0, cur)
                 insert(if (p.isEmpty() || p.last() in "+−×÷(^‖,") "1/" else "/")
             }
-            "#MODE", "#DRG" -> { calc.angleDeg = !calc.angleDeg; if (last != null && done) evaluate(again = true); buildPad() }
+            // MODE öffnet SETUP (wie am Casio), die DEG/RAD-Taste schaltet um
+            "#DRG" -> { calc.angleDeg = !calc.angleDeg; if (last != null && done) evaluate(again = true); saveState(); buildPad() }
             "#SETUP" -> setup()
             "#RCL" -> recall()
             "#STO" -> { storePending = last != null; errorInfo = last != null; error = if (last == null) L.t("Erst etwas ausrechnen") else L.t("STO → Variable (ALPHA A, B, C, D, X, Y)") }
@@ -530,12 +548,12 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             "#RND" -> last?.let { v ->
                 // wie am Casio: Ergebnis auf die angezeigten Stellen runden (Rnd(Ans))
                 val r = Cx(CasioFmt.round(v.re), CasioFmt.round(v.im))
-                calc.ans = r; ansBefore = r; last = r; expr = "Rnd(ans)"; cur = expr.length; done = true; asFraction = false; engShift = null
+                calc.ans = r; ansBefore = r; last = r; expr = "Rnd(ans)"; lastExpr = expr; cur = expr.length; done = true; asFraction = false; engShift = null
                 addHistory(expr to CasioFmt.show(r.re)); saveState()
             }
             "#SD" -> if (done && last?.isReal == true) { asFraction = !asFraction; engShift = null }
-            "#ENG" -> if (done && last?.isReal == true) { engShift = (engShift ?: 0) - 1; asFraction = false; done = true }
-            "#ENGL" -> if (done && last?.isReal == true) { engShift = (engShift ?: 0) + 1; asFraction = false; done = true }
+            "#ENG" -> if (done && last?.isReal == true) { engShift = ((engShift ?: 0) - 1).coerceAtLeast(-8); asFraction = false; done = true; error = "" }
+            "#ENGL" -> if (done && last?.isReal == true) { engShift = ((engShift ?: -1) + 1).coerceAtMost(8); asFraction = false; done = true; error = "" }
             else -> insert(x)
         }
         refresh()
@@ -556,9 +574,9 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             if (!again) addHistory(expr to (if (name != null) "$name = " else "") + resultText(v))
             saveState()
         } catch (e: Exception) {
-            error = e.message ?: "Syntax ERROR"; errorInfo = false
+            done = false; error = e.message ?: "Syntax ERROR"; errorInfo = false
         } catch (e: StackOverflowError) {
-            error = L.t("Ausdruck zu verschachtelt"); errorInfo = false
+            done = false; error = L.t("Ausdruck zu verschachtelt"); errorInfo = false
         }
     }
 
@@ -588,9 +606,9 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             resLine.setTextColor(Ui.TEXT)
             resLine.text = resultText(v)
             subLine.text = when {
-                !v.isReal -> "${EtCalc.eng(v.abs)} ∠ ${EtCalc.fmt(v.arg * 180 / PI)}°"
+                !v.isReal -> if (calc.angleDeg) "${EtCalc.eng(v.abs)} ∠ ${EtCalc.fmt(v.arg * 180 / PI)}°" else "${EtCalc.eng(v.abs)} ∠ ${EtCalc.fmt(v.arg)} rad"
                 // ET-Schreibweise mit Präfix dazu, wenn sie anders aussieht
-                else -> EtCalc.eng(v.re).let { e -> if (e.replace(" ", "") == CasioFmt.show(v.re).replace(" ", "")) "" else "= $e" }
+                else -> EtCalc.eng(v.re).let { e -> if (CasioFmt.plain(e) == CasioFmt.plain(CasioFmt.show(v.re))) "" else "= $e" }
             }
         } else {
             resLine.setTextColor(Ui.TEXT2)
@@ -639,13 +657,13 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 ui.label(nBox, L.t(if (fix) "Nachkommastellen" else "Signifikante Stellen"))
                 val opts = if (fix) (0..9).toList() else (1..10).toList()
                 CasioFmt.n = CasioFmt.n.coerceIn(opts.first(), opts.last())
-                ui.choice(nBox, opts.map { it.toString() }, opts.indexOf(CasioFmt.n), perRow = 5) { i -> CasioFmt.n = opts[i]; refresh() }
+                ui.choice(nBox, opts.map { it.toString() }, opts.indexOf(CasioFmt.n), perRow = 5) { i -> CasioFmt.n = opts[i]; saveState(); refresh() }
             }
-            ui.segmented(c, modes, CasioFmt.mode) { i -> CasioFmt.mode = i; nRow(); refresh() }
+            ui.segmented(c, modes, CasioFmt.mode) { i -> CasioFmt.mode = i; saveState(); nRow(); refresh() }
             c.addView(nBox); nRow()
             ui.label(c, L.t("Winkel"))
             ui.segmented(c, listOf("Grad (DEG)", "Bogenmaß (RAD)").map { L.t(it) }, if (calc.angleDeg) 0 else 1) { i ->
-                calc.angleDeg = i == 0; if (done && last != null) evaluate(again = true); refresh()
+                calc.angleDeg = i == 0; if (done && last != null) evaluate(again = true); saveState(); refresh()
             }
             ui.hint(c, L.t("Rnd (SHIFT 0) rundet das Ergebnis auf genau die angezeigten Stellen. S⇔D: Bruch ↔ Dezimal. ENG: Exponent in Dreierschritten."))
             ui.button(c, L.t("Fertig"), primary = true) { close() }
@@ -751,11 +769,13 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         val labels = CONVERSIONS.map { L.t(it.label) } + L.t("Währung")
         var cat = lastConv.coerceIn(0, curIdx)
         var from = convFrom; var to = convTo
-        var valueText = last?.takeIf { it.isReal }?.re?.let { EtCalc.fmt(it).replace(" × 10", "e").let { s -> if (s.contains('e')) "" else s } }?.ifBlank { null } ?: "1"
+        var valueText = last?.takeIf { it.isReal }?.re?.let { QuickConvert.plainText(it) } ?: "1"
         val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         root.addView(box)
+        var render = 0
         lateinit var show: () -> Unit
         show = show@{
+            val my = ++render
             box.removeAllViews()
             // Einheiten der Größe: Namen und Umrechnung a → b
             val rates = if (cat == curIdx) Fx.rates(ctx) else null
@@ -770,7 +790,6 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 v / ra * rb
             } else runCatching { CONVERSIONS[cat].units[b].third(CONVERSIONS[cat].units[a].second(v)) }.getOrNull()?.takeIf { it.isFinite() }
             from = from.coerceIn(0, names.size - 1); to = to.coerceIn(0, names.size - 1)
-            if (from == to && names.size > 1) to = if (from == 0) 1 else 0
             fun pickCat(i: Int) { cat = i; lastConv = i; from = 0; to = 1; convFrom = 0; convTo = 1; show() }
             // Größe
             val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -779,10 +798,15 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             box.addView(head, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8f) })
             if (cat == curIdx && rates == null) {
                 ui.hint(box, L.t("Wechselkurse werden geladen …"))
-                Fx.load(ctx) { ok -> if (root.isAttachedToWindow && tab == 2 && !convKb) { if (ok) show() else { box.removeAllViews(); ui.hint(box, L.t("Wechselkurse nicht ladbar (kein Internet?)")) } } }
+                Fx.load(ctx) { ok ->
+                    // inzwischen andere Größe gewählt oder neu gezeichnet: dieser Aufruf ist überholt
+                    if (my != render || !root.isAttachedToWindow || tab != 2 || convKb) return@load
+                    // bei Fehler bleibt die Größen-Auswahl stehen (vorher war der ganze Umrechner weg)
+                    if (ok) show() else ui.hint(box, L.t("Wechselkurse nicht ladbar (kein Internet?)"))
+                }
                 return@show
             }
-            fun parse(t: String) = t.replace(',', '.').replace("−", "-").replace(" ", "").replace(" ", "").toDoubleOrNull()
+            fun parse(t: String) = t.replace(',', '.').replace("−", "-").replace(Regex("[\\s\\u00A0\\u202F]"), "").toDoubleOrNull()
             fun card() = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(px(12f), px(6f), px(8f), px(6f))
@@ -902,7 +926,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                     result.text = "= $r"
                     if (QuickConvert.currency(r.substringAfterLast(' ')) != null) {
                         sub.text = L.t("EZB-Kurs vom {0}", Fx.date(ctx) ?: "?")
-                        if (Fx.stale(ctx) && !loading) { loading = true; Fx.load(ctx) { loading = false } }
+                        if (Fx.stale(ctx) && !loading) { loading = true; Fx.load(ctx) { ok -> loading = false; if (ok && input.isAttachedToWindow) refresh() } }
                     }
                 }
                 QuickConvert.Answer.NeedRates -> {
@@ -974,6 +998,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
     }
 
     private fun showFormats() {
+        if (!done) return
         val v = last ?: return
         val rows = ArrayList<Pair<String, String>>()
         if (v.isReal) {
@@ -997,7 +1022,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         android.widget.Toast.makeText(ctx, L.t("Kopiert: {0}", t), android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    private fun copy() { val v = last ?: return; clip(if (v.isReal) resultText(v) else EtCalc.show(v).lineSequence().first()) }
+    private fun copy() { if (!done) return; val v = last ?: return; clip(if (v.isReal) resultText(v) else EtCalc.show(v).lineSequence().first()) }
 
     private fun toPage() {
         // ließ sich die Eingabe nicht rechnen: nichts einsetzen (sonst käme das vorige Ergebnis auf die Seite)
@@ -1058,7 +1083,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
                 is QuickConvert.Answer.Done -> {
                     val cur = QuickConvert.currency(e.substringAfterLast(' ')) != null && Fx.date(ctx) != null
                     val shown = q.text.substringAfter(" = ") + if (cur) L.t("  (EZB-Kurs vom {0})", Fx.date(ctx)) else ""
-                    addHistory(e to q.text.substringAfter(" = ")); saveState()
+                    saveState()
                     result.setTextColor(Ui.TEXT); result.text = shown; err.text = ""; renderHistory()
                     // Kurse älter als ein halber Tag: still im Hintergrund auffrischen
                     if (cur && Fx.stale(ctx)) Fx.load(ctx) { }

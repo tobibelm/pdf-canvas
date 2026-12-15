@@ -86,7 +86,8 @@ internal fun EditorActivity.speak(text: String, pager: ((Int, (String?) -> Unit)
     engine = TextToSpeech(this, { status ->
         main.post {
             val e = engine ?: return@post
-            if (isDestroyed) { e.shutdown(); return@post }
+            // überholter Aufruf (z. B. schnell Stopp → Vorlesen): inzwischen läuft eine andere Sprachausgabe
+            if (isDestroyed || tts !== e) { e.shutdown(); return@post }
             if (status != TextToSpeech.SUCCESS) {
                 stopSpeaking()
                 toast(L.t("Keine Sprachausgabe auf dem Gerät eingerichtet"), long = true)
@@ -119,7 +120,6 @@ private fun EditorActivity.playChunk(e: TextToSpeech) {
     val gen = ++ttsGen
     val idx = ttsIdx
     val id = "pc_${gen}_$idx"
-    ttsLastId = id
     e.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) { main.post { if (!isDestroyed && gen == ttsGen) { ttsStartedGen = gen; showSpeaking() } } }
         override fun onDone(utteranceId: String?) {
@@ -196,10 +196,11 @@ internal fun EditorActivity.speechSkip(delta: Int) {
     if (!ttsSpeaking) return
     val pager = ttsPager
     if (skipByPage() && pager != null) {
-        ttsGen++; tts?.stop()
+        val g = ++ttsGen; tts?.stop()
         pager(delta) { t ->
             main.post {
-                if (isDestroyed || !ttsSpeaking) return@post
+                // inzwischen weitergeblättert, neu gestartet oder gestoppt: diese Antwort ist überholt
+                if (isDestroyed || g != ttsGen || !ttsSpeaking) return@post
                 val nc = t?.let { speechChunks(it, TextToSpeech.getMaxSpeechInputLength() - 1) }.orEmpty()
                 when {
                     nc.isNotEmpty() -> { ttsChunks = nc; ttsIdx = 0 }
@@ -231,7 +232,9 @@ private fun EditorActivity.applySpeechRateNow(r: Float) {
     if (!ttsSpeaking || ttsPaused) return
     // laufende Ausgabe anhalten, Tempo setzen, den Satz neu starten (manche Engines übernehmen das Tempo sonst erst später)
     ttsGen++
+    val g = ttsGen
     e.stop()
     runCatching { e.setSpeechRate(r) }
-    main.postDelayed({ if (!isDestroyed && ttsSpeaking && !ttsPaused) playChunk(e) }, 80)
+    // nur neu starten, wenn inzwischen niemand gestoppt/weitergeschaltet oder die Engine gewechselt hat
+    main.postDelayed({ if (!isDestroyed && ttsSpeaking && !ttsPaused && tts === e && g == ttsGen) playChunk(e) }, 80)
 }

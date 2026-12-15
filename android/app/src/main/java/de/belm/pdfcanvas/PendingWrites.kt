@@ -100,7 +100,10 @@ object PendingWrites {
                     ownLeftover(ctx, sha, uri) -> {
                         write(cr, uri, f)
                         if (stamp(cr, uri).let { it != null && it != want }) write(cr, uri, f, truncateOnOpen = true)
-                        android.util.Log.i("PdfCanvas", "abgebrochenes Speichern wiederholt: $sha")
+                        // erst wenn das Ziel wirklich den neuen Stand hat, gilt es als gespeichert –
+                        // sonst bleiben Merker und fertige Kopie für den nächsten Versuch liegen
+                        if (stamp(cr, uri).let { it != null && it != want }) throw IllegalStateException(L.t("PDF kam nicht vollständig an"))
+                        android.util.Log.i("PdfCanvas", "Abgebrochenes Speichern wiederholt: $sha")
                     }
                     // Ziel gerade nicht lesbar (Anbieter offline, Karte nicht eingelegt): die fertige Kopie behalten und beim nächsten Start
                     // noch einmal versuchen – sie kann die einzige vollständige sein. Nach 30 Tagen aufgeben.

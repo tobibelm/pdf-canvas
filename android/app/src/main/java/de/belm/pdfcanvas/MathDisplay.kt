@@ -112,7 +112,7 @@ object MathPretty {
             if (c == '√' || c == '∛') {
                 i++
                 val arg = if (peek() == '(') { i++; val x = sum(); if (peek() == ')') i++; x } else atom()
-                return if (c == '√') "\\sqrt{$arg}" else "\\sqrt[3]{$arg}".let { "∛($arg)" }
+                return if (c == '√') "\\sqrt{$arg}" else "\\sqrt[3]{$arg}"
             }
             if (c.isDigit() || c == ',' || c == '.') {
                 val st = i

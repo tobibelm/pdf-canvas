@@ -105,11 +105,6 @@ private fun DocumentView.drawRulerLength(c: Canvas, acc: Int) {
     c.drawText(txt, ox + pad, oy, rulerText)
 }
 
-internal fun DocumentView.chipAt(sx: Float, sy: Float): Int {
-    val r = 22 * density
-    return chips.firstOrNull { hypot(it[0] - sx, it[1] - sy) < r }?.get(2)?.toInt() ?: -1
-}
-
 internal fun DocumentView.dashes() {
     if (dashScale == scale) return
     dashScale = scale
@@ -200,7 +195,8 @@ internal fun DocumentView.drawImage(c: Canvas, im: ImageItem) {
     // Bilder laden im Hintergrund (nicht mitten im Bild von der Platte); nur der Ausschnitt braucht sie sofort
     val b = imageLoader?.invoke(im.file, syncImages)
     val r = im.bounds(tmpRect)
-    if (b == null) { selFill.alpha = 60; c.drawRect(r, selFill); return }
+    // Platzhalter, solange das Bild lädt/fehlt: eigener Maler – selFill gehört der Auswahl und behält seine Deckkraft
+    if (b == null) { hiPaint.color = (paperAccent and 0xFFFFFF) or 0x3C000000; hiPaint.blendMode = null; c.drawRect(r, hiPaint); return }
     imgPaint.colorFilter = if (night) invertFilter else if (Ui.eink) einkFilterNow() else null
     if (!im.cropped) { c.drawBitmap(b, null, r, imgPaint); return }
     imgSrc.set((im.cl * b.width).toInt(), (im.ct * b.height).toInt(), (im.cr * b.width).toInt(), (im.cb * b.height).toInt())
@@ -300,7 +296,8 @@ internal fun DocumentView.drawInk(canvas: Canvas, i: Int, pg: PageInk) {
     val e = ext(i)
     if (!canvas.isHardwareAccelerated) {
         canvas.save(); canvas.translate(e.left, e.top); canvas.drawPicture(picture(i, pg)); canvas.restore()
-        fr?.forEach { drawStroke(canvas, it) }
+        // picture() kann die Seite neu aufgenommen haben – dann stecken die frischen Striche schon drin (sonst doppelt)
+        fresh[id]?.forEach { drawStroke(canvas, it) }
         return
     }
     val pic = picture(i, pg, record = false)
@@ -487,12 +484,25 @@ internal fun DocumentView.recordInk(c: Canvas, i: Int, pg: PageInk, clip: RectF?
     if (front) drawLinks(c, pg)
 }
 
+/** Akzentfarbe für Auswahl, Griffe, Lasso, Cursor auf dem Papier: nachts hell (dunkles Papier), sonst dunkel gemischt. */
+internal val DocumentView.paperAccent: Int get() = if (night) Ui.ACCENT else Ui.ACCENT_ON_PAPER
+
+/** Symbol (Kreuz, „+“) auf einem Griff in [paperAccent]: hell auf dunklem Griff, dunkel auf hellem (Nachtmodus). */
+internal val DocumentView.onPaperAccent: Int
+    get() = if (android.graphics.Color.luminance(paperAccent or 0xFF000000.toInt()) < 0.18f) 0xFFFFFFFF.toInt() else 0xFF141415.toInt()
+
 internal fun DocumentView.shownColor(c: Int): Int {
     // E-Ink: Stifte schwarz, Textmarker als deutliches Grau – Farben sieht man dort nicht
     if (Ui.eink) return Ui.einkInk(c)
     if (!night) return c
-    val lum = 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
-    return if (lum < 60) (c and 0xFF000000.toInt()) or 0xE8EAED else c
+    val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
+    val lum = 0.299 * r + 0.587 * g + 0.114 * b
+    if (lum < 60) return (c and 0xFF000000.toInt()) or 0xE8EAED
+    if (lum >= 120) return c
+    // dunkle Farbtöne (dunkelblau, dunkelgrün …) auf dem dunklen Papier aufhellen – der Farbton bleibt erkennbar
+    val t = (((120.0 - lum) / 60.0).coerceIn(0.0, 1.0) * 0.8).toFloat()
+    fun up(v: Int) = (v + (232 - v) * t).toInt().coerceIn(0, 255)
+    return (c and 0xFF000000.toInt()) or (up(r) shl 16) or (up(g) shl 8) or up(b)
 }
 
 internal fun DocumentView.drawText(c: Canvas, t: TextBox) {

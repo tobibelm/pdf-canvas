@@ -366,9 +366,9 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
                 val views = ArrayList<View>()
                 fun styleAll() = views.forEachIndexed { i, v ->
                     val sel = (choices[i] and 0xFFFFFF) == (active.view.hideMarkColor and 0xFFFFFF) && (choices[i] == 0) == (active.view.hideMarkColor == 0)
-                    if (i == 0) (v as TextView).also { t -> t.setTextColor(if (sel) 0xFF141415.toInt() else Ui.TEXT2); t.background = GradientDrawable().apply { setColor(if (sel) Ui.ACCENT else Ui.TILE); cornerRadius = 8 * ui.d; setStroke((1 * ui.d).toInt(), if (sel) Ui.ACCENT else Ui.LINE) } }
+                    if (i == 0) (v as TextView).also { t -> t.setTextColor(if (sel) Ui.onAccent() else Ui.TEXT2); t.background = GradientDrawable().apply { setColor(if (sel) Ui.ACCENT else Ui.TILE); cornerRadius = 8 * ui.d; setStroke((1 * ui.d).toInt(), if (sel) Ui.ACCENT else Ui.LINE) } }
                     else v.background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL; setColor(choices[i] or 0xFF000000.toInt())
+                        shape = GradientDrawable.OVAL; setColor(if (Ui.mono) Ui.iconGray(choices[i] or 0xFF000000.toInt()) else choices[i] or 0xFF000000.toInt())
                         setStroke((if (sel) 2 else 1) * ui.d.toInt().coerceAtLeast(1), if (sel) Ui.TEXT else Ui.LINE_STRONG)
                     }
                 }
@@ -485,8 +485,6 @@ internal fun EditorActivity.shapePanel(outer: LinearLayout, perRow: Int = 5, wid
     // breit: links die Formen, rechts Farbe, Breite und Achsen
     val (card, side) = if (wide) twoColumns(outer) else outer to outer
     val icons = ArrayList<Pair<Shape, View>>()
-    /** Symbole im Raster zeigen die gewählte Füllung der geschlossenen Formen. */
-    fun refreshFills() { icons.forEach { (k, v) -> ((v as? LinearLayout)?.getChildAt(0) as? ShapeIcon)?.fill = if (k.closed) cfg.shapeFill else 0 } }
     // Farbe und Breite gehören zur gewählten Form: beim Wechsel neu füllen
     val styleBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     val axisBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -497,8 +495,7 @@ internal fun EditorActivity.shapePanel(outer: LinearLayout, perRow: Int = 5, wid
         ui.colorRow(styleBox, cfg.shape.color, edge) { openColor() }
         if (cfg.shapeKind.closed) {
             val none = cfg.shapeFill == 0
-            val row = ui.colorRow(styleBox, if (none) 0xFFFFFFFF.toInt() else cfg.shapeFill, L.t("Füllung")) { openFill() }
-            if (none) ((row as? LinearLayout)?.getChildAt(1))?.foreground = NoneMark(Ui.TEXT2)
+            ui.colorRow(styleBox, if (none) 0 else cfg.shapeFill, L.t("Füllung"), none = none) { openFill() }
         }
         ui.slider(styleBox, L.t("Linienbreite"), 0.1f, 3f, cfg.shape.widthMm, true, { "%.2f mm".format(L.locale, it) }) { cfg.shape.widthMm = it; updateToolUi() }
         ui.switchRow(styleBox, L.t("Gestrichelt"), null, cfg.shapeDash) { cfg.shapeDash = it; cfg.save(); updateToolUi(); icons.forEach { (_, v) -> ((v as? android.view.ViewGroup)?.getChildAt(0) as? ShapeIcon)?.dash = it } }

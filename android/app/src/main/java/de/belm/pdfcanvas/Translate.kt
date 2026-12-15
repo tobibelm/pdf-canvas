@@ -32,15 +32,15 @@ object Tr {
     }
 
     fun name(code: String): String = if (code == AUTO) L.t("Automatisch")
-        else Locale(code).getDisplayLanguage(if (L.en) Locale.ENGLISH else Locale.GERMAN).replaceFirstChar { it.uppercase() }.ifBlank { code }
+        else Locale.forLanguageTag(code).getDisplayLanguage(if (L.en) Locale.ENGLISH else Locale.GERMAN).replaceFirstChar { it.uppercase() }.ifBlank { code }
 
     /** Sprachname (deutsch/englisch, auch „Englische“, „ins Englische“) → Code; null = keine Sprache. */
     internal fun langOf(word: String): String? {
         val w = word.trim().lowercase(Locale.GERMAN).removePrefix("ins ").trim()
         if (w.isEmpty()) return null
         for (c in TranslateLanguage.getAllLanguages()) {
-            val de = Locale(c).getDisplayLanguage(Locale.GERMAN).lowercase(Locale.GERMAN)
-            val en = Locale(c).getDisplayLanguage(Locale.ENGLISH).lowercase(Locale.ENGLISH)
+            val de = Locale.forLanguageTag(c).getDisplayLanguage(Locale.GERMAN).lowercase(Locale.GERMAN)
+            val en = Locale.forLanguageTag(c).getDisplayLanguage(Locale.ENGLISH).lowercase(Locale.ENGLISH)
             if (w == de || w == en || (w.startsWith(de) && w.length - de.length <= 2)) return c   // englisch, englische, englischen
         }
         return when (w) { "deutsch", "german" -> "de"; "englisch", "english" -> "en"; else -> null }
@@ -82,9 +82,12 @@ object Tr {
         RemoteModelManager.getInstance().deleteDownloadedModel(model(code)).addOnCompleteListener { done() }
     }
 
+    /** Ein Client für den Prozess – je Tipp-Pause einen neuen zu holen, sammelt nur unbenutzte Clients an. */
+    private val langId by lazy { LanguageIdentification.getClient() }
+
     /** Sprache des Textes; null = nicht erkannt. */
     fun detect(text: String, done: (String?) -> Unit) {
-        LanguageIdentification.getClient().identifyLanguage(text)
+        langId.identifyLanguage(text)
             .addOnSuccessListener { c -> done(c.takeIf { it != "und" && it in TranslateLanguage.getAllLanguages() }) }
             .addOnFailureListener { done(null) }
     }
@@ -113,7 +116,13 @@ object Tr {
         // einzelne Wörter („Hand“) erkennt keiner sicher; ebenso, wenn es angeblich schon die Zielsprache ist:
         // dann ist es Deutsch (bzw. Englisch, wenn ins Deutsche übersetzt werden soll)
         if (from != AUTO) go(from)
-        else detect(text) { c -> go(if (c == null || c == to) (if (to != "de") "de" else "en") else c) }
+        else detect(text) { c -> when {
+            // schon in der Zielsprache: unverändert zurückgeben statt als andere Sprache zu übersetzen
+            c == to -> done(Result.Ok(text, c))
+            // einzelne Wörter („Hand“) erkennt keiner sicher: dann Deutsch, bzw. Englisch, wenn ins Deutsche übersetzt wird
+            c == null -> go(if (to != "de") "de" else "en")
+            else -> go(c)
+        } }
     }
 }
 
@@ -226,7 +235,7 @@ class TranslatePanel(private val ctx: Context, private val onInsert: (String) ->
         langRow.removeAllViews()
         val srcItems = listOf(Tr.AUTO) + Tr.ALL
         val fromLabel = if (from == Tr.AUTO) Tr.name(Tr.AUTO) + (detected?.let { " (${Tr.name(it)})" } ?: "") else Tr.name(from)
-        langRow.addView(ui.dropdown(fromLabel, srcItems.map { Tr.name(it) }) { i -> from = srcItems[i]; save(); langs(); run() }, LinearLayout.LayoutParams(0, -2, 1f))
+        langRow.addView(ui.dropdown(fromLabel, srcItems.map { Tr.name(it) }, selected = srcItems.indexOf(from)) { i -> from = srcItems[i]; save(); langs(); run() }, LinearLayout.LayoutParams(0, -2, 1f))
         langRow.addView(TextView(ctx).apply {
             text = "⇄"; textSize = 18f; gravity = Gravity.CENTER; setTextColor(Ui.TEXT)
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.TILE); setStroke(px(1f), Ui.LINE) }
@@ -240,7 +249,7 @@ class TranslatePanel(private val ctx: Context, private val onInsert: (String) ->
                 langs(); run()
             }
         }, LinearLayout.LayoutParams(px(36f), px(36f)).apply { setMargins(px(8f), 0, px(8f), 0) })
-        langRow.addView(ui.dropdown(Tr.name(to), Tr.ALL.map { Tr.name(it) }) { i -> to = Tr.ALL[i]; save(); langs(); run() }, LinearLayout.LayoutParams(0, -2, 1f))
+        langRow.addView(ui.dropdown(Tr.name(to), Tr.ALL.map { Tr.name(it) }, selected = Tr.ALL.indexOf(to)) { i -> to = Tr.ALL[i]; save(); langs(); run() }, LinearLayout.LayoutParams(0, -2, 1f))
     }
 
     private fun save() = prefs.edit().putString("from", from).putString("to", to).apply()
@@ -249,6 +258,8 @@ class TranslatePanel(private val ctx: Context, private val onInsert: (String) ->
     private fun run() {
         val text = input.text.toString()
         val g = ++gen
+        // alter „Sprachpaket laden“-Tipp nicht mehr aktiv (sonst lüde ein Tipp auf die leere Statuszeile noch das alte Paket)
+        status.setOnClickListener(null)
         if (text.isBlank()) { out.text = ""; status.text = ""; return }
         status.text = L.t("übersetzt …")
         Tr.translate(text, from, to) { r ->

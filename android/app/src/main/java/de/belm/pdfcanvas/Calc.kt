@@ -425,10 +425,18 @@ class EtCalc {
         fun eng(x: Double): String {
             if (x == 0.0 || !x.isFinite()) return fmt(x)
             val a = abs(x)
-            val exp3 = (floor(log10(a) / 3) * 3).toInt().coerceIn(-12, 12)
-            val p = mapOf(-12 to "p", -9 to "n", -6 to "µ", -3 to "m", 0 to "", 3 to "k", 6 to "M", 9 to "G", 12 to "T")[exp3] ?: ""
+            var exp3 = (floor(log10(a) / 3) * 3).toInt().coerceIn(-12, 12)
             if (exp3 == 0) return fmt(x)
-            return fmt(x / 10.0.pow(exp3)) + " " + p
+            var m = x / 10.0.pow(exp3)
+            // Rundung kann die Mantisse auf 1000 hochziehen (999,9999 → 1000): dann eine Präfixstufe weiter
+            if (fmt(m).replace("-", "").startsWith("1000")) {
+                exp3 += 3
+                if (exp3 > 12 || exp3 < -12) return fmt(x)
+                m = x / 10.0.pow(exp3)
+            }
+            val p = mapOf(-12 to "p", -9 to "n", -6 to "µ", -3 to "m", 0 to "", 3 to "k", 6 to "M", 9 to "G", 12 to "T")[exp3] ?: return fmt(x)
+            if (exp3 == 0) return fmt(x)
+            return fmt(m) + " " + p
         }
 
         private val SUB = mapOf('₀' to '0', '₁' to '1', '₂' to '2', '₃' to '3', '₄' to '4', '₅' to '5', '₆' to '6', '₇' to '7', '₈' to '8', '₉' to '9')
@@ -505,8 +513,11 @@ class EtCalc {
         /** Immer als Mantisse × 10ⁿ. */
         fun sci(x: Double): String {
             if (x == 0.0 || !x.isFinite()) return fmt(x)
-            val e = floor(log10(abs(x))).toInt()
-            return trimZeros(String.format(L.locale, "%.${digits - 1}f", x / 10.0.pow(e))) + " × 10" + sup(e)
+            var e = floor(log10(abs(x))).toInt()
+            var m = x / 10.0.pow(e)
+            // Rundung kann die Mantisse auf 10 hochziehen (9,9999 → 10): dann eine Zehnerpotenz weiter
+            if (String.format(L.locale, "%.${digits - 1}f", m).replace("-", "").startsWith("10")) { m /= 10; e += 1 }
+            return trimZeros(String.format(L.locale, "%.${digits - 1}f", m)) + " × 10" + sup(e)
         }
 
         /** Grad-Minuten-Sekunden: 81°24'29,69". */
@@ -526,6 +537,9 @@ class EtCalc {
 
         /** Hochgestellte Zahl, z. B. für 10⁻³⁵. */
         fun sup(n: Int) = n.toString().map { SUP[it] ?: it }.joinToString("")
+
+        /** Das Gegenteil von [sup]: hochgestellte Zeichen zurück in normale („⁻⁹“ → „-9“). */
+        fun unsup(t: String) = t.map { c -> SUP.entries.firstOrNull { it.value == c }?.key ?: c }.joinToString("")
 
         private fun trimZeros(s: String) = if (!s.contains(L.dec)) s else s.trimEnd('0').trimEnd(L.dec).ifEmpty { "0" }
 

@@ -112,7 +112,7 @@ private fun DocumentView.applyHighlightEdit(commit: Boolean = true) {
     val id = pid(p)
     val r = tsRects[p]
     val c = tsCharsOf(p)?.first
-    if (r != null && r.isNotEmpty() && c != null && !r.contentEquals(h.rects)) {
+    if (r != null && r.isNotEmpty() && c != null && c.isNotEmpty() && !r.contentEquals(h.rects)) {
         val (lo, hi) = trimWs(c, min(tsA, tsB).coerceIn(0, c.size - 1), max(tsA, tsB).coerceIn(0, c.size - 1))
         val pg = d.page(id)
         val k = pg.highlights.indexOf(h)
@@ -345,7 +345,8 @@ internal fun DocumentView.tsTouch(e: MotionEvent): Boolean {
             tsEdgeV = 0f; mainHandler.removeCallbacks(tsEdgeTick)
             tsNormalize()
             tsDrag = 0
-            if (tsEdit != null && e.actionMasked == MotionEvent.ACTION_UP) applyHighlightEdit()
+            // auch bei abgebrochener Geste abschließen: sonst bleibt die Live-Änderung am offenen Rückgängig-Schritt hängen
+            if (tsEdit != null) applyHighlightEdit()
             invalidate()
         }
     }
@@ -354,7 +355,7 @@ internal fun DocumentView.tsTouch(e: MotionEvent): Boolean {
 
 /** Auf der Seite (mit Seiten-Clip): Fläche in der Akzentfarbe. */
 internal fun DocumentView.drawTextSel(c: Canvas, r: FloatArray) {
-    tsFill.color = (Ui.ACCENT_ON_PAPER and 0xFFFFFF) or 0x50000000
+    tsFill.color = (paperAccent and 0xFFFFFF) or 0x50000000
     var k = 0
     while (k + 3 < r.size) { c.drawRect(r[k], r[k + 1], r[k + 2], r[k + 3], tsFill); k += 4 }
 }
@@ -364,7 +365,7 @@ internal fun DocumentView.drawTextSelHandles(c: Canvas) {
     if (tsPage >= refs.size || tsEnd >= refs.size) { clearTextSel(); return }
     val e = tsEnds() ?: return
     val r = TS_HANDLE_DP * density
-    tsHandle.color = Ui.ACCENT_ON_PAPER
+    tsHandle.color = paperAccent
     tsHandle.strokeWidth = 2 * density
     for (j in 0..1) {
         val x = e[3 * j]; val bot = e[3 * j + 2]

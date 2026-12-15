@@ -181,7 +181,8 @@ class Stroke(val tool: Tool, val color: Int, pts: FloatArray, n: Int, val shape:
             while (i < n && w(i) <= 0f) i++
             val start = i
             while (i < n && w(i) > 0f) i++
-            if (i > start) out.add(Stroke(tool, color, pts.copyOfRange(3 * start, 3 * i), i - start, null))
+            // Teilstück einer Form/eines Schaltzeichens ist keine Form mehr: ohne Zeichenart und ohne Füllung
+            if (i > start) out.add(Stroke(tool, color, pts.copyOfRange(3 * start, 3 * i), i - start, null, if (shape == null) fill else 0, dash))
         }
         return out
     }
@@ -522,7 +523,8 @@ class PageRef(val id: Int, val src: Int, val rot: Int = 0, val w: Float = 0f, va
     val blank get() = src < 0
     val pattern get() = paper.pattern
 
-    fun rotated(by: Int) = if (blank) PageRef(id, src, 0, h, w, paper) else PageRef(id, src, (rot + by) % 360, w, h, paper)
+    fun rotated(by: Int) = if (blank) PageRef(id, src, 0, if (by % 180 == 0) w else h, if (by % 180 == 0) h else w, paper)
+        else PageRef(id, src, (((rot + by) % 360) + 360) % 360, w, h, paper)
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("src", src).put("rot", rot).apply {
         if (blank) { put("w", w.toDouble()); put("h", h.toDouble()); put("paper", paper.toJson()) }
@@ -578,7 +580,7 @@ class DocState(val sha: String, val pageCount: Int) {
 
     fun page(id: Int): PageInk = pages.getOrPut(id) { PageInk() }
     fun peek(id: Int): PageInk? = pages[id]
-    /** Alle Seiten mit Notizen (auch solche, die im Layout gerade nicht vorkommen) – wie sie toJson schreibt. */
+    /** Alle Seiten mit Notizen, auch solche, die im Layout gerade nicht vorkommen (toJson schreibt nur die im Layout, siehe [touched]). */
     fun allPages(): Collection<PageInk> = pages.values
     /** IDs mit Inhalt, die im Layout noch vorkommen. */
     fun touched(): List<Int> { val ids = layout.map { it.id }.toSet(); return pages.filter { it.key in ids && !it.value.isEmpty }.keys.sorted() }
@@ -695,8 +697,11 @@ class DocState(val sha: String, val pageCount: Int) {
         fun fromJson(o: JSONObject, pageCount: Int): DocState {
             val d = DocState(o.getString("sha256"), pageCount)
             o.optJSONArray("layout")?.let { a ->
-                val l = (0 until a.length()).map { PageRef.fromJson(a.getJSONObject(it)) }.filter { it.src < pageCount }
+                val all = (0 until a.length()).map { PageRef.fromJson(a.getJSONObject(it)) }
+                val l = all.filter { it.src < pageCount }
                 if (l.isNotEmpty()) { d.layout.clear(); d.layout.addAll(l) }
+                // Seiten passten nicht mehr zur PDF: ihre Notizen fallen beim nächsten Sichern weg → Sicherung anlegen
+                if (l.size < all.size) d.droppedInk = true
             }
             o.optJSONObject("bookmarks")?.let { b ->
                 for (k in b.keys()) k.toIntOrNull()?.let { d.bookmarks[it] = b.getString(k) }
@@ -782,6 +787,8 @@ class History(private val limit: Int = 200) {
     }
 
     fun undo(doc: DocState): Edit? {
+        // ein offener (nie abgeschlossener) Stand würde sich mit dem wiederhergestellten Stand vermischen
+        open = null; openLayout = null; openPaper = null
         val e = undo.removeLastOrNull() ?: return null
         e.changes.forEach { (p, ab) -> doc.page(p).restore(ab.first) }
         e.layout?.let { doc.layout.clear(); doc.layout.addAll(it.first) }
@@ -791,6 +798,7 @@ class History(private val limit: Int = 200) {
     }
 
     fun redo(doc: DocState): Edit? {
+        open = null; openLayout = null; openPaper = null
         val e = redo.removeLastOrNull() ?: return null
         e.changes.forEach { (p, ab) -> doc.page(p).restore(ab.second) }
         e.layout?.let { doc.layout.clear(); doc.layout.addAll(it.second) }

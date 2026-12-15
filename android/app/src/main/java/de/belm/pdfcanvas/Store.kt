@@ -36,6 +36,12 @@ class Store(private val ctx: Context) {
     private fun dropPdf(sha: String) {
         pdfFile(sha).delete(); viewFile(sha).delete()
         File(File(ctx.filesDir, "text"), "$sha.annots").delete(); File(File(ctx.filesDir, "text"), "$sha.labels").delete()
+        // Textindex und Vorschau-Caches (können mehrere MB sein) – sonst blieben sie bei verwaisten Dokumenten liegen
+        File(File(ctx.filesDir, "text"), "$sha.json").delete()
+        File(File(ctx.filesDir, "text"), "$sha.ink.json").delete()
+        File(File(ctx.filesDir, "text"), "$sha.sizes").delete()
+        File(ctx.cacheDir, "boxes/$sha").deleteRecursively()
+        File(ctx.cacheDir, "thumbs").listFiles { _, n -> n.startsWith("r_${sha}_") }?.forEach { it.delete() }
     }
 
     /** Kopiert die PDF in den App-Ordner; liefert den SHA-256. */
@@ -190,7 +196,7 @@ class Store(private val ctx: Context) {
             }.sortedByDescending { it.opened }
         }
         // ein einmaliger Lesefehler (Speicherdruck, kurzer E/A-Fehler) ist kein kaputtes Format: noch einmal lesen
-        runCatching { parse() }.recoverCatching { Thread.sleep(80); parse() }.onSuccess { cache = it; cacheFor = recentsFile.path }.getOrElse {
+        runCatching { parse() }.recoverCatching { Thread.sleep(80); parse() }.onSuccess { cache = it; cacheFor = recentsFile.path; recentsFailed = false }.getOrElse {
             // wirklich unlesbare Liste aufheben, bevor das nächste Öffnen sie überschreibt – und ältere Sicherungen nicht verdrängen
             if (recentsFile.length() > 0) runCatching {
                 val bad = File(recentsFile.parentFile, "recents.json.bad")
@@ -300,24 +306,41 @@ class Store(private val ctx: Context) {
      * PDF-Kopie, Sicherungen, Vorschaubilder, Suchindex und Verknüpfungen fallen weg.
      */
     fun forget(sha: String) {
-        val gone = synchronized(lock) {
-            val all = recents()
-            writeRecents(all.filter { it.sha != sha })
-            all.filter { it.sha == sha }
-        }
         // Notizen samt PDF-Kopie und Bibliothekseintrag in den Papierkorb (gleicher Zeitstempel = ein Eintrag zum Wiederherstellen)
         val ts = System.currentTimeMillis()
         val notes = File(inkDir, "$sha.json").takeIf { it.exists() }
+        // Klappt schon das Verschieben der Notizen nicht (Speicher voll), bleibt alles, wie es ist: sonst lägen PDF und
+        // Eintrag im Papierkorb, ohne dass der Papierkorb sie anzeigt (er listet nur Einträge mit Notiz-Datei).
+        if (notes != null && !toTrash(notes, ts)) return
+        val gone = try {
+            synchronized(lock) {
+                val all = recents()
+                writeRecents(all.filter { it.sha != sha })
+                all.filter { it.sha == sha }
+            }
+        } catch (e: Exception) {
+            // Eintrag bleibt in der Bibliothek: dann auch seine Notizen
+            if (notes != null) File(trashDir, "$ts-${notes.name}").renameTo(notes)
+            throw e
+        }
         // eigene Dokumente ohne Kopie anderswo: die PDF in der App ist die einzige – auch ohne Notizen in den Papierkorb
         val onlyPdf = gone.firstOrNull()?.let { pdfOnlyHere(it) } == true && pdfFile(sha).exists()
         var pdfKept = true
         var trashed = false
+        // eigener Papierkorb-Eintrag (Notiz-Platzhalter): scheitert schon der, bleibt alles, wie es ist – sonst wäre die
+        // einzige PDF weg und im Papierkorb (der nur Einträge mit Notiz-Datei listet) stünde nichts
+        if (notes == null && onlyPdf && !runCatching { File(trashDir, "$ts-$sha.json").writeText(NO_NOTES) }.isSuccess) {
+            synchronized(lock) { writeRecents((recents() + gone).sortedByDescending { it.opened }) }
+            return
+        }
         if (notes != null || onlyPdf) {
-            if (notes != null) toTrash(notes, ts) else runCatching { File(trashDir, "$ts-$sha.json").writeText(NO_NOTES) }
-            pdfFile(sha).takeIf { it.exists() }?.let { pdfKept = toTrash(it, ts) }
-            // mit Nextcloud-Verknüpfung, damit ein wiederhergestelltes Dokument weiter abgleicht
-            gone.firstOrNull()?.let { r -> trashed = runCatching { File(trashDir, "$ts-$sha.recent")
-                .writeText(r.toJson().apply { Nextcloud.linkJson(ctx, sha)?.let { put("ncLink", it) } }.toString()) }.isSuccess }
+            if (notes == null) runCatching { File(trashDir, "$ts-$sha.json").writeText(NO_NOTES) }
+            if (notes != null || File(trashDir, "$ts-$sha.json").exists()) {
+                pdfFile(sha).takeIf { it.exists() }?.let { pdfKept = toTrash(it, ts) }
+                // mit Nextcloud-Verknüpfung, damit ein wiederhergestelltes Dokument weiter abgleicht
+                gone.firstOrNull()?.let { r -> trashed = runCatching { File(trashDir, "$ts-$sha.recent")
+                    .writeText(r.toJson().apply { Nextcloud.linkJson(ctx, sha)?.let { put("ncLink", it) } }.toString()) }.isSuccess }
+            }
         }
         // einzige Kopie nicht in den Papierkorb gekommen (Speicher voll): lieber liegen lassen als löschen
         if (pdfKept || !onlyPdf) dropPdf(sha)

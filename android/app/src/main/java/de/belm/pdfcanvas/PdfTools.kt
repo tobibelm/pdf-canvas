@@ -182,6 +182,17 @@ object PdfTools {
         }
     }
 
+    /** Drehung der Seite wie angezeigt (0, 90, 180, 270). */
+    private fun rotOf(page: PDPage) = (((page.rotation % 360) + 360) % 360)
+
+    /** Anzeige (x rechts, y runter, Ursprung oben links) → PDF-User-Space, wie beim Anzeigen gedreht. */
+    private fun dispToUser(box: PDRectangle, rot: Int, x: Float, y: Float): Pair<Float, Float> = when (rot) {
+        90 -> (box.lowerLeftX + y) to (box.lowerLeftY + x)
+        180 -> (box.upperRightX - x) to (box.lowerLeftY + y)
+        270 -> (box.upperRightX - y) to (box.upperRightY - x)
+        else -> (box.lowerLeftX + x) to (box.upperRightY - y)
+    }
+
     /** Ränder abschneiden (mm, von der angezeigten Seite aus gesehen). Der Inhalt bleibt, nur der sichtbare Ausschnitt wird kleiner. */
     fun crop(ctx: Context, src: File, out: File, left: Float, top: Float, right: Float, bottom: Float, only: Set<Int>? = null) {
         open(ctx, src).use { doc ->
@@ -189,10 +200,11 @@ object PdfTools {
                 if (only != null && pi !in only) continue
                 val box = page.cropBox ?: page.mediaBox
                 var l = left; var t = top; var r = right; var b = bottom
-                when (((page.rotation % 360) + 360) % 360) {
-                    90 -> { l = bottom; b = right; r = top; t = left }
+                // Anzeige-Ränder auf die Originalseite umrechnen (bei /Rotate 90/270 stehen sie um 90° verdreht)
+                when (rotOf(page)) {
+                    90 -> { l = top; t = right; r = bottom; b = left }
                     180 -> { l = right; r = left; t = bottom; b = top }
-                    270 -> { l = top; t = right; r = bottom; b = left }
+                    270 -> { l = bottom; b = right; r = top; t = left }
                 }
                 val x0 = box.lowerLeftX + l * MM; val y0 = box.lowerLeftY + b * MM
                 val w = box.width - (l + r) * MM; val h = box.height - (t + b) * MM
@@ -214,7 +226,8 @@ object PdfTools {
                 if (only != null && pi !in only) continue
                 val box = page.cropBox ?: page.mediaBox
                 val tw = font.getStringWidth(t) / 1000f * size
-                val a = Math.toRadians(angle.toDouble())
+                // auf gedrehten Seiten den Winkel mitdrehen, damit der Text so schräg steht wie eingestellt
+                val a = Math.toRadians((angle + rotOf(page)).toDouble())
                 val cx = box.lowerLeftX + box.width / 2; val cy = box.lowerLeftY + box.height / 2
                 val x = (cx - Math.cos(a) * tw / 2 + Math.sin(a) * size * 0.35).toFloat()
                 val y = (cy - Math.sin(a) * tw / 2 - Math.cos(a) * size * 0.35).toFloat()
@@ -239,14 +252,21 @@ object PdfTools {
                 if (only != null && i !in only) continue
                 if (skipFirst && i == 0) continue
                 val box = page.cropBox ?: page.mediaBox
+                val rot = rotOf(page)
                 val t = safe(font, format.replace("{n}", (start + i).toString()).replace("{N}", (start + total - 1).toString()))
                 val tw = font.getStringWidth(t) / 1000f * size
                 val m = 28f
-                val x = when (align) { 0 -> box.lowerLeftX + m; 2 -> box.upperRightX - m - tw; else -> box.lowerLeftX + (box.width - tw) / 2 }
-                val y = if (top) box.upperRightY - m else box.lowerLeftY + m - size / 2
+                // in Anzeige-Koordinaten rechnen (Breite/Höhe je nach Drehung getauscht) und dann in den User-Space abbilden
+                val shownW = if (rot == 90 || rot == 270) box.height else box.width
+                val shownH = if (rot == 90 || rot == 270) box.width else box.height
+                val xd = when (align) { 0 -> m; 2 -> shownW - m - tw; else -> (shownW - tw) / 2 }
+                val yd = if (top) m else shownH - m + size / 2
+                val (x, y) = dispToUser(box, rot, xd, yd)
                 PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                     cs.setNonStrokingColor(0.2f, 0.2f, 0.2f)
-                    cs.beginText(); cs.setFont(font, size); cs.newLineAtOffset(x, y); cs.showText(t); cs.endText()
+                    cs.beginText(); cs.setFont(font, size)
+                    cs.setTextMatrix(Matrix.getRotateInstance(Math.toRadians(rot.toDouble()), x, y))
+                    cs.showText(t); cs.endText()
                 }
             }
             doc.save(out)
@@ -298,8 +318,13 @@ object PdfTools {
                     out.add(FormField(name, label, if (f.isChecked) "on" else "off", true, emptyList(), false))
                 is com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton ->
                     out.add(FormField(name, label, f.value ?: "", false, f.onValues.toList().sorted(), false))
-                is com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice ->
-                    out.add(FormField(name, label, f.value.firstOrNull() ?: "", false, f.optionsDisplayValues.ifEmpty { f.options }, false))
+                is com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice -> {
+                    // gespeichert ist der Exportwert – angezeigt und ausgewählt wird der Anzeigetext
+                    val display = f.optionsDisplayValues.ifEmpty { f.options }
+                    val v = f.value.firstOrNull() ?: ""
+                    val i = f.optionsExportValues.indexOf(v)
+                    out.add(FormField(name, label, if (i in display.indices) display[i] else v, false, display, false))
+                }
                 else -> Unit
             }
         }

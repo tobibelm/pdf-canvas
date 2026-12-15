@@ -80,7 +80,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     // ---- Bausteine: gleich große Kacheln, Gruppen durch feine Striche getrennt
     // an = deutlich: Akzentfläche mit dunkler Schrift (aus = ruhige Kachel)
     fun styleTile(b: TextView, on: Boolean) {
-        b.setTextColor(if (on) 0xFF141415.toInt() else Ui.TEXT2)
+        b.setTextColor(if (on) Ui.onAccent() else Ui.TEXT2)
         b.background = GradientDrawable().apply { setColor(if (on) Ui.ACCENT else Ui.TILE); cornerRadius = 8 * d; setStroke(px(1f), if (on) Ui.ACCENT else Ui.LINE) }
     }
     fun line() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -157,7 +157,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
             if (hasGlyphs) row.addView(TextView(this).apply { text = if (chosen) "" else it.glyph; textSize = 15f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER; typeface = Fonts.sans },
                 LinearLayout.LayoutParams(px(30f), -2))
             row.addView(TextView(this).apply {
-                text = it.label; textSize = 16f; setTextColor(if (chosen) Ui.ACCENT else Ui.TEXT); setPadding(px(if (hasGlyphs) 8f else 0f), 0, 0, 0)
+                text = it.label; textSize = 16f; setTextColor(if (chosen) Ui.ACCENT_TEXT else Ui.TEXT); setPadding(px(if (hasGlyphs) 8f else 0f), 0, 0, 0)
                 it.face?.let { f -> typeface = f }
             })
             card.addView(row, LinearLayout.LayoutParams(-1, px(40f)))
@@ -212,7 +212,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
             font = e.key; prefs.edit().putString("textFont", e.key).apply(); render()
         })
         items.add(null)
-        items.add(Item("+", L.t("Schrift importieren …")) { pendingFontImport = true; startActivityForResult(fontPickIntent(), EditorActivity.REQ_FONT) })
+        items.add(Item("+", L.t("Schrift importieren …")) { startActivityForResult(fontPickIntent(), EditorActivity.REQ_FONT) })
         popMenu(anchor, items)
     }
     fontChip = tile(header, "", L.t("Schrift")) { if (pop?.isShowing == true) pop?.dismiss() else fontMenu(fontChip) }
@@ -336,19 +336,25 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     /** Kachel „eigene Farbe“: kleiner Farbkreis */
     fun wheelCell(onClick: () -> Unit) = View(this).apply {
         background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL; gradientType = GradientDrawable.SWEEP_GRADIENT
-            colors = intArrayOf(0xFFFF4040.toInt(), 0xFFFFD640.toInt(), 0xFF40D060.toInt(), 0xFF40B0FF.toInt(), 0xFF8050FF.toInt(), 0xFFFF4040.toInt())
-            setStroke(px(1.5f), if (Ui.dark) 0x66FFFFFF else Ui.LINE_STRONG)
+            shape = GradientDrawable.OVAL
+            if (Ui.mono) {
+                // E-Ink Schwarz-Weiß: keine Farben – neutraler Ring wie im Farbwähler
+                setColor(Ui.TILE); setStroke(px(1.5f), Ui.TEXT2)
+            } else {
+                gradientType = GradientDrawable.SWEEP_GRADIENT
+                colors = intArrayOf(0xFFFF4040.toInt(), 0xFFFFD640.toInt(), 0xFF40D060.toInt(), 0xFF40B0FF.toInt(), 0xFF8050FF.toInt(), 0xFFFF4040.toInt())
+                setStroke(px(1.5f), if (Ui.dark) 0x66FFFFFF else Ui.LINE_STRONG)
+            }
         }
         contentDescription = L.t("Eigene Farbe"); tooltipText = L.t("Eigene Farbe")
         setOnClickListener { onClick() }
     }
     // Füllfarben: hell (durchscheinend), damit Text lesbar bleibt
-    val fillColors = listOf<Int?>(null) + ToolConfig.PEN_COLORS.map { (it and 0xFFFFFF) or 0x38000000 }
+    val fillColors = listOf<Int?>(null) + ToolConfig.PEN_COLORS.map { (it and 0xFFFFFF) or 0x66000000 }
     fun pickFill(anchor: View, cells: () -> List<Pair<Int, Int>>, at: IntArray? = null) = popGrid(anchor, 7, fillColors.map { fc ->
         View(this).apply {
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; setColor(fc ?: 0); setStroke(px(1.5f), if (Ui.dark) 0x66FFFFFF else Ui.LINE_STRONG)
+                shape = GradientDrawable.OVAL; setColor(if (fc == null) 0 else onPaperColor(if (Ui.mono) Ui.iconGray(fc) else fc)); setStroke(px(1.5f), if (Ui.dark) 0x66FFFFFF else Ui.LINE_STRONG)
                 if (fc == null) setStroke(px(2f), Ui.NEGATIVE)
             }
             contentDescription = if (fc == null) L.t("Keine Füllung") else L.t("Füllung")
@@ -363,7 +369,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     }, 34f, 34f, at)
     fun pickTextColor(anchor: View, cells: () -> List<Pair<Int, Int>>, at: IntArray? = null) = popGrid(anchor, 6, ToolConfig.PEN_COLORS.map { c ->
         View(this).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(px(1.5f), if (Ui.dark) 0x66FFFFFF else Ui.LINE_STRONG) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (Ui.mono) Ui.iconGray(c) else c); setStroke(px(1.5f), if (Ui.dark) 0x66FFFFFF else Ui.LINE_STRONG) }
             setOnClickListener {
                 pop?.dismiss()
                 formatCells(cells()) { f, i -> if (i >= 0) f[i] = TextLayout.withColor(f[i], if ((c and 0xFFFFFF) == (color and 0xFFFFFF)) null else c) }
@@ -646,7 +652,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     header.removeView(widthChip)
     header.removeView(colorDot)
     act("✕", Ui.TEXT2) { cancel() }
-    act(L.t("Fertig"), Ui.ACCENT) { commit() }
+    act(L.t("Fertig"), Ui.ACCENT_TEXT) { commit() }
     val acts = (0 until bottom.childCount).map { bottom.getChildAt(it) }
     bottom.removeAllViews()
     val sep = View(this).apply { setBackgroundColor(Ui.LINE_STRONG) }

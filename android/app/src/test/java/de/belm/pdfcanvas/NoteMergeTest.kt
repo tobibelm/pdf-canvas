@@ -93,6 +93,15 @@ class NoteMergeTest {
         assertEquals(listOf("a", "l", "r"), strokes(NoteMerge.merge(null, local, remote, 1), "0"))
     }
 
+    @Test fun ohneBasisBleibtAuchDerRandDesAnderen() {
+        // dieses Gerät hat zu Seite 1 nichts (kein Eintrag), das andere setzt dort einen Rand und schreibt
+        val local = doc("0" to listOf("a"))
+        val remote = doc("1" to listOf("r"), margin = 120.0)
+        val m = NoteMerge.merge(null, local, remote, 1)
+        assertEquals(120.0, JSONObject(m).getJSONObject("pages").getJSONObject("1").getDouble("margin"), 0.001)
+        assertEquals(listOf("r"), strokes(m, "1"))
+    }
+
     @Test fun randVomAnderenGeraet() {
         val base = doc("0" to listOf("a"))
         val local = doc("0" to listOf("a", "l"))

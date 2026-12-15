@@ -138,7 +138,9 @@ class LibraryGrid(
     /** Suche: nur Kacheln zeigen, deren Name alle Wörter enthält (leer = alles). */
     var filter: String = ""
         set(v) { if (field != v) { field = v; rerender() } }
-    private fun match(it: Item) = filter.split(' ').all { w -> it.name.contains(w, ignoreCase = true) }
+    private fun matchName(name: String) = filter.split(' ').all { w -> name.contains(w, ignoreCase = true) }
+
+    private fun match(it: Item) = matchName(it.name)
 
     private val content = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
     val view: ScrollView = ScrollView(act).apply {
@@ -169,6 +171,8 @@ class LibraryGrid(
     // ---- Suche: Dateinamen und Inhalt getrennt ----
     /** 0 = alles (Dateinamen, dann Inhalt), 1 = nur Dateinamen, 2 = nur Inhalt (Text der PDFs, Notizen, Handschrift). */
     private var searchIn = 0
+    /** Dokumente mit Treffern der letzten Inhaltssuche (für „Alle“ in der Mehrfachauswahl). */
+    private var contentHits: Set<String> = emptySet()
     private val textCache = java.util.concurrent.ConcurrentHashMap<String, Array<String>>()
     @Volatile private var searchGen = 0
 
@@ -185,29 +189,59 @@ class LibraryGrid(
             pos to lines.joinToString(" ") { it.text } }.filter { it.second.isNotBlank() }
     }.getOrDefault(emptyList())
 
+    /**
+     * Originalseite (Index im Textindex) → Anzeigeposition laut Seitenfolge der Notizen; fehlt die Folge, null (dann gleich).
+     * Die Textsuche arbeitet über die Originalseiten – nach Umordnen/Löschen/Einfügen weicht die Anzeigeposition ab.
+     */
+    private fun srcOrder(sha: String): IntArray? = runCatching {
+        val root = org.json.JSONObject(store.inkJson(sha) ?: return null)
+        val a = root.optJSONArray("layout") ?: return null
+        var maxSrc = -1
+        for (k in 0 until a.length()) maxSrc = maxOf(maxSrc, a.getJSONObject(k).optInt("src", -1))
+        if (maxSrc < 0) return null
+        val m = IntArray(maxSrc + 1) { -1 }
+        for (k in 0 until a.length()) {
+            val sr = a.getJSONObject(k).optInt("src", -1)
+            if (sr in m.indices && m[sr] < 0) m[sr] = k
+        }
+        m
+    }.getOrNull()
+
     private fun pageTexts(sha: String): Array<String>? = textCache[sha] ?: runCatching {
         val f = File(File(act.filesDir, "text"), "$sha.json")
         if (!f.exists()) null else org.json.JSONArray(f.readText()).let { a -> Array(a.length()) { a.getString(it) } }
     }.getOrNull()?.also { textCache[sha] = it }
 
-    /** Getippte Texte der Notizen je Seite (Reihenfolge der Seiten in der Notiz-Datei). */
+    /**
+     * Getippte Texte der Notizen je Seite (Position im Dokument).
+     * „pages“ ist ein Objekt: Seiten-Id → Seite; der Text steht in „s“ (Textfelder, Markierungen).
+     * (Früher als Array gelesen – die Suche in Notizen fand deshalb nie etwas.)
+     */
     private fun noteTexts(sha: String): List<Pair<Int, String>> = runCatching {
         val j = store.inkJson(sha) ?: return emptyList()
+        val root = org.json.JSONObject(j)
+        val pages = root.optJSONObject("pages") ?: return emptyList()
+        // Seiten-Id → Anzeige-Position, wie in inkTexts (fehlt die Seitenfolge, ist die Id die Position)
+        val order = root.optJSONArray("layout")?.let { a -> (0 until a.length()).associate { a.getJSONObject(it).getInt("id") to it } }
         val out = ArrayList<Pair<Int, String>>()
-        val pages = org.json.JSONObject(j).optJSONArray("pages") ?: return emptyList()
-        for (i in 0 until pages.length()) {
-            val pg = pages.optJSONObject(i) ?: continue
+        for (key in pages.keys()) {
+            val id = key.toIntOrNull() ?: continue
+            val pg = pages.optJSONObject(key) ?: continue
+            val pos = order?.get(id) ?: id.takeIf { order == null } ?: continue
             val sb = StringBuilder()
             fun walk(v: Any?) {
                 when (v) {
-                    is org.json.JSONObject -> v.keys().forEach { k -> val x = v.opt(k); if (k == "text" && x is String) sb.append(x).append(' ') else walk(x) }
+                    is org.json.JSONObject -> v.keys().forEach { k ->
+                        val x = v.opt(k)
+                        if ((k == "s" || k == "text") && x is String) sb.append(x).append(' ') else walk(x)
+                    }
                     is org.json.JSONArray -> for (k in 0 until v.length()) walk(v.opt(k))
                 }
             }
             walk(pg)
-            if (sb.isNotBlank()) out.add(i to sb.toString())
+            if (sb.isNotBlank()) out.add(pos to sb.toString())
         }
-        out
+        out.sortedBy { it.first }
     }.getOrDefault(emptyList())
 
     private fun snippet(text: String, word: String): String {
@@ -222,6 +256,7 @@ class LibraryGrid(
         val g = ++searchGen
         val box = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         content.addView(box)
+        contentHits = emptySet()
         if (words.isEmpty()) return
         box.addView(TextView(act).apply { text = L.t("Suche im Text …"); textSize = 14f; setTextColor(Ui.MUTED); setPadding(px(4f), px(16f), 0, 0) })
         net.execute {
@@ -231,12 +266,15 @@ class LibraryGrid(
                 if (g != searchGen) return@execute
                 val texts = pageTexts(r.sha)
                 if (texts == null) unread++
-                texts?.forEachIndexed { i, t -> if (words.all { w -> t.contains(w, ignoreCase = true) }) hits.add(Hit(r, i, snippet(t, words[0]), false)) }
+                val disp = srcOrder(r.sha)
+                texts?.forEachIndexed { i, t -> if (words.all { w -> t.contains(w, ignoreCase = true) })
+                    hits.add(Hit(r, disp?.getOrNull(i)?.takeIf { it >= 0 } ?: i, snippet(t, words[0]), false)) }
                 for ((i, t) in noteTexts(r.sha)) if (words.all { w -> t.contains(w, ignoreCase = true) }) hits.add(Hit(r, i, snippet(t, words[0]), true))
                 for ((i, t) in inkTexts(r.sha)) if (words.all { w -> t.contains(w, ignoreCase = true) }) hits.add(Hit(r, i, "✎ " + snippet(t, words[0]), true, ink = true))
             }
             main.post {
                 if (dead() || g != searchGen) return@post
+                contentHits = hits.map { it.r.sha }.toSet()
                 box.removeAllViews()
                 if (hits.isEmpty()) box.addView(TextView(act).apply { text = L.t("Kein Treffer im Text"); textSize = 14f; setTextColor(Ui.MUTED); setPadding(px(4f), px(16f), 0, 0) })
                 for (list in hits.groupBy { it.r.sha }.values) {
@@ -917,7 +955,14 @@ class LibraryGrid(
             text = label; textSize = 14f; setTextColor(color); paint.isFakeBoldText = true
             setPadding(px(12f), px(8f), px(12f), px(8f)); setOnClickListener { f() }
         })
-        act(L.t("Alle"), Ui.ACCENT) { picking = LinkedHashSet(store.recents().map { it.sha }); build() }
+        act(L.t("Alle"), Ui.ACCENT) {
+            // nur was gerade zu sehen ist: bei Suchfilter zählen verdeckte Dokumente nicht mit
+            // (Dateinamen-Treffer bzw. Text-Treffer je nach Suchbereich, bei „Alles“ beides)
+            val all = if (filter.isEmpty()) store.recents() else store.recents().filter { r ->
+                (searchIn != 2 && matchName(r.name.removeSuffix(".pdf"))) || (searchIn != 1 && r.sha in contentHits)
+            }
+            picking = LinkedHashSet(all.map { it.sha }); build()
+        }
         act(L.t("Abbrechen"), Ui.TEXT2) { stopPicking() }
         // Entfernen zuletzt (ganz außen) und rot
         act(L.t("Aus der Liste entfernen"), Ui.NEGATIVE) { if (p.isNotEmpty()) onRemoveMany?.invoke(p.toList()) }
@@ -975,7 +1020,13 @@ class LibraryGrid(
             // schon einmal geöffnet: Vorschau aus der eigenen Kopie (mit Notizen), sonst vom Server
             // offline zusätzlich über den Namen: z. B. über die Nextcloud-App geöffnet, also nicht mit diesem Pfad verknüpft
             val own = sha?.takeIf { store.pdfFile(it).exists() } ?: if (!offline) null else
-                store.recents().filter { it.name.removeSuffix(".pdf") == e.name.removeSuffix(".pdf") && store.pdfFile(it.sha).exists() }.singleOrNull()?.sha
+                store.recents().filter { r ->
+                    // offline über den Namen suchen (z. B. über die Nextcloud-App geöffnet, also anderer Pfad) – aber nur,
+                    // wenn nichts dagegen spricht: keine Verknüpfung zu einer anderen Datei und nur ein Dokument dieses Namens.
+                    // Sonst öffnete ein Tipp auf die Cloud-Kachel womöglich ein anderes Dokument gleichen Namens.
+                    r.name.removeSuffix(".pdf") == e.name.removeSuffix(".pdf") && store.pdfFile(r.sha).exists() &&
+                        Nextcloud.link(act, r.sha)?.let { l -> l.acc == c.acc && Nextcloud.normFolder(l.dir) == Nextcloud.normFolder(e.path.substringBeforeLast('/', "")) } != false
+                }.singleOrNull()?.sha
             // ohne Netz: die eigene Kopie öffnen (Notizen gleichen sich später ab)
             fun openOwn(o: String) { if (!offline && OfflineSync.online(act)) openCloudPdf(c, e) else store.recent(o)?.let(openRecent) ?: openCloudPdf(c, e) }
             if (own != null) Item(e.name.removeSuffix(".pdf"), false, t, null, "r_${own}_${store.inkSavedAt(own)}",
@@ -1104,10 +1155,15 @@ class LibraryGrid(
                     val name = if (r.name.endsWith(".pdf", true)) r.name else "${r.name}.pdf"
                     // die echte PDF (nicht die Anzeige-Kopie mit eingebrannten fremden Anmerkungen) – gleiche Bytes wie das Dokument
                     val src = store.pdfFile(r.sha)
+                    // Kopie mit Notizen: die aktuell gespeicherte Fassung (exportUri) nehmen, wenn es keine offenen Änderungen gibt
+                    val exp = if (!move && !act.getSharedPreferences("editor", Context.MODE_PRIVATE).getBoolean("pdfDirty_${r.sha}", false))
+                        r.exportUri?.takeIf { it.startsWith("content:") }?.let(Uri::parse)?.takeIf { Folders.covers(act, it) } else null
                     when (target) {
                         is DropTarget.SafTarget -> {
                             // Verschieben einer echten Datei: genau diese Datei bewegen (nicht die saubere App-Kopie) und erst danach die Quelle löschen
                             val dst = if (move && srcUri != null) Folders.moveBetweenTrees(act, srcUri, name, target.tree, target.docId)
+                                else if (exp != null) runCatching { Folders.copyFromUriInto(act, exp, target.tree, target.docId, name) }
+                                    .getOrElse { Folders.copyFileInto(act, src, target.tree, target.docId, name) }
                                 else Folders.copyFileInto(act, src, target.tree, target.docId, name)
                             if (move) {
                                 if (srcUri != null) {
@@ -1226,6 +1282,7 @@ class LibraryGrid(
         net.execute {
             val r = runCatching(f)
             main.post {
+                if (dead()) return@post
                 pd.dismiss()
                 r.onFailure { android.widget.Toast.makeText(act, L.t("Fehlgeschlagen: {0}", it.deutsch()), android.widget.Toast.LENGTH_LONG).show() }
                 listings.remove(key(loc)); build()

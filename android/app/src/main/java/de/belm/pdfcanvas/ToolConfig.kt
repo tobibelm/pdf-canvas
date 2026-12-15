@@ -191,7 +191,8 @@ class ToolConfig(private val prefs: SharedPreferences) {
         // einmalig: das Abdeckband hat jetzt einen eigenen Chip; wer „Formen“ radierte, radiert es weiter mit
         if (!prefs.getBoolean("eraseTapeMig", false)) {
             if ("shape" in eraseWhat) eraseWhat = eraseWhat + "tape"
-            prefs.edit().putBoolean("eraseTapeMig", true).apply()
+            // Umstellung und neuen Wert in einem Schritt: stirbt der Prozess dazwischen, ist die Umstellung nicht verbrannt
+            prefs.edit().putString("eraseWhat", eraseWhat.joinToString(",")).putBoolean("eraseTapeMig", true).apply()
         }
         autoShape = prefs.getBoolean("autoShape", true)
         autoLine = prefs.getBoolean("autoLine", true)

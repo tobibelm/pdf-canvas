@@ -44,7 +44,7 @@ internal fun DocumentView.showWholePage(p: Int) {
 internal fun DocumentView.rowFrom(p: Int, dir: Int): Int {
     if (p !in starts.indices) return (p + dir).coerceIn(0, sizes.size - 1)
     var q = p
-    if (dir > 0) { while (q < starts.size && starts[q] == starts[p]) q++; return q.coerceAtMost(starts.size - 1) }
+    if (dir > 0) { while (q < starts.size && starts[q] == starts[p]) q++; return if (q >= starts.size) p else q }
     if (q == 0) return 0
     q--
     while (q > 0 && starts[q - 1] == starts[q]) q--

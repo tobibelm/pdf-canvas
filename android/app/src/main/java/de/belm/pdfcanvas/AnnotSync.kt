@@ -107,6 +107,8 @@ object AnnotSync {
             val mine = HashMap<String, PDAnnotation>()
             for (a in list) {
                 val nm = a.annotationName ?: continue
+                // eigene Link-Anmerkungen gehören nicht zum Abgleich der Notizen (und stehen nicht im Manifest)
+                if (nm.startsWith(PdfExporter.LINK_PREFIX)) continue
                 // eine eigene Anmerkung einer anderen Seite liegt hier: Seiten wurden im anderen Programm umsortiert
                 if (nm.startsWith(PREFIX) && nm !in ownSet) return null
                 if (nm in ownSet && nm !in mine) mine[nm] = a
@@ -144,6 +146,7 @@ object AnnotSync {
             val rot = page.rotation
             for (a in list) {
                 val nm = a.annotationName
+                if (nm != null && nm.startsWith(PdfExporter.LINK_PREFIX)) continue   // Links werden nie zu Notizen
                 if (nm != null && mine[nm] === a) continue
                 if (known.has(a)) continue
                 if (AnnotImport.mode(a, rot) != AnnotImport.CONVERT) { kept++; continue }

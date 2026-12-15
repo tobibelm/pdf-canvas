@@ -26,6 +26,19 @@ Entwickelt für ein Huawei MatePad Pro (Android 10, **ohne Google-Dienste**), l�
 - **Rechnen mit Einheiten**: `5 kΩ · 2 mA` → `10 V`, Vorsilben p n µ m k M G T
 - **Formeln mit Werten**: `U = R·I` erkannt → Werte eintragen, die leere Größe wird berechnet
 - Optional: Ergebnis-Vorschau neben „=“ (Einstellungen → Schreiben, standardmäßig aus)
+- **Schnelleingabe** (Blitz-Knopf in der Leiste oder Strg+Leertaste): Rechnen, Umrechnen, Konstanten,
+  Übersetzen und Graph direkt tippen – z. B. `12 $ in €`, `Hand in Englisch` oder `plot sin(x)`;
+  Vorschläge für Befehle und Einheiten beim Tippen
+
+**Übersetzen und Sprache**
+- **Übersetzer** als eigenes Fenster (Sprache ▾ ⇄ Sprache ▾): übersetzt **offline**, die Sprachpakete
+  werden einmal geladen. Markierten PDF-Text direkt übersetzen: Übersetzen-Symbol in der Textauswahl
+- **Englischer Modus**: Einstellungen → „Sprache · Language“ (Wie System, Deutsch, English); Zahlen und Datum passen sich an
+
+**Blättern und Fassungen**
+- Blättern wie Folien: Einstellungen → Seiten & Blättern: Scrollen, Blättern ↕ oder Blättern ↔ (ganze Seite im Bild)
+- Frühere Fassungen ansehen und wiederherstellen (Hauptmenü → *Frühere Fassungen …*): erst durchscrollen, dann *Zurück* oder *Wiederherstellen*
+- Unendliche Leinwand: Knopf „Zurück zum Inhalt“ und Pfeile ‹ › springen zu den Stellen mit Inhalt
 
 **Lernen**
 - Textmarkierungen verdecken (Schalter im Abdeckband-Panel): antippen deckt auf; Abdeckband (Washi oder Haftnotiz) für eigene Stellen
@@ -132,7 +145,8 @@ Antwort zudecken, antippen deckt auf) haben eigene Knöpfe in der Leiste.
 (Treffer mit ✎). Die Bibliothek durchsucht alle PDFs.
 
 **Bibliothek und Einstellungen.** Die Bibliothek zeigt alle PDFs als Kacheln oder Liste, mit Status je PDF, offenen Tabs, Ordnern und Suche.
-Die Einstellungen (Schreiben, Gesten, Ansicht, Leiste, Speichern, Vorlesen, Papier, Über) erreichst du im Editor über das Hauptmenü.
+Die Einstellungen erreichst du im Editor über das Hauptmenü (Schreiben, Schrift & Sprache, Seiten & Blättern, Aussehen, Gesten & Tasten, Leiste, Speichern, Vorlesen, Über),
+in der Bibliothek über das Zahnrad (Ansicht, Vorlesen, Papierkorb, Update, Labor, Über).
 
 ![Bibliothek](docs/screenshots/07-bibliothek.png)
 
@@ -161,6 +175,8 @@ export JAVA_HOME="<Android Studio>/jbr"
   Ohne ihn lässt sich Debug bauen: `./gradlew assembleDebug` (App-ID `de.belm.pdfcanvas.debug`, läuft neben der Release-App).
 - `assembleRelease` führt vorher die Tests aus und legt die APK mit Version im Namen in `apk/` ab.
 - `-PallAbis` baut zusätzlich x86 (für den Emulator); sonst nur arm64-v8a und armeabi-v7a.
+- `gradlew` muss ausführbar sein (`chmod +x gradlew`; in Git als 100755 eingecheckt) – sonst `sh ./gradlew …`.
+- Die Unit-Tests brauchen beim ersten Lauf Netz (ML Kit wird geladen); `--offline` schlägt fehl.
 
 ## Release veröffentlichen
 

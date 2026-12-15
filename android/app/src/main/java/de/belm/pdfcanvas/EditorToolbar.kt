@@ -74,19 +74,19 @@ internal fun EditorActivity.loadSlots(): List<String> = runCatching {
         out
     }
 }?.let { list ->
-    // einmalig: Übersetzer hinter die Schnelleingabe
-    if (prefs.getBoolean("barMig11", false) || "translate" in list) list else {
-        val at = list.indexOf("quick").takeIf { it >= 0 } ?: list.indexOf("calc")
-        val out = if (at >= 0) list.take(at + 1) + "translate" + list.drop(at + 1) else list + "translate"
-        prefs.edit().putBoolean("barMig11", true).putString("barItems", JSONArray(out).toString()).apply()
-        out
-    }
-}?.let { list ->
     // einmalig: Schnelleingabe hinter den Rechner
     if (prefs.getBoolean("barMig10", false) || "quick" in list) list else {
         val at = list.indexOf("calc")
         val out = if (at >= 0) list.take(at + 1) + "quick" + list.drop(at + 1) else list + "quick"
         prefs.edit().putBoolean("barMig10", true).putString("barItems", JSONArray(out).toString()).apply()
+        out
+    }
+}?.let { list ->
+    // einmalig: Übersetzer hinter die Schnelleingabe
+    if (prefs.getBoolean("barMig11", false) || "translate" in list) list else {
+        val at = list.indexOf("quick").takeIf { it >= 0 } ?: list.indexOf("calc")
+        val out = if (at >= 0) list.take(at + 1) + "translate" + list.drop(at + 1) else list + "translate"
+        prefs.edit().putBoolean("barMig11", true).putString("barItems", JSONArray(out).toString()).apply()
         out
     }
 }?.let { list ->

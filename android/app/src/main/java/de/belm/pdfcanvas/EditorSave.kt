@@ -163,10 +163,10 @@ internal fun EditorActivity.exportAsDialog(kind: Int? = null, doc: Int? = null) 
                     ui.segmented(opts, imgFormats.map { it.label }, imgFmt) { imgFmt = it; prefs.edit().putInt("exImg", it).apply() }
                     ui.hint(opts, L.t("Mehrere Seiten kommen als ZIP-Datei mit einem Bild je Seite."))
                 } else {
-                    ui.segmented(opts, listOf("Word", "ODT", "Web", "Text"), docFmt) { docFmt = it; prefs.edit().putInt("exDoc", it).apply(); rebuild() }
+                    ui.segmented(opts, listOf(L.t("Word"), L.t("OpenDocument"), L.t("Webseite"), L.t("Nur Text")), docFmt) { docFmt = it; prefs.edit().putInt("exDoc", it).apply(); rebuild() }
                     if (docFormats[docFmt] != OutFormat.TXT) {
                         ui.label(opts, L.t("Inhalt"))
-                        ui.segmented(opts, listOf("Text", L.t("Seitenbild")), content) { content = it; prefs.edit().putInt("exContent", it).apply(); rebuild() }
+                        ui.segmented(opts, listOf(L.t("Text"), L.t("Seitenbild")), content) { content = it; prefs.edit().putInt("exContent", it).apply(); rebuild() }
                         ui.hint(opts, if (content == 0) L.t("Der Text der PDF zum Weiterbearbeiten. Handschrift ist kein Text und fehlt; das Layout wird vereinfacht.")
                             else L.t("Jede Seite, wie sie aussieht (samt Handschrift), als Bild im Dokument – nicht als Text bearbeitbar."))
                     } else ui.hint(opts, L.t("Nur der Text der PDF, ohne Formatierung. Handschrift ist kein Text und fehlt."))
@@ -404,7 +404,7 @@ internal fun EditorActivity.saveBrowser(s: Session) {
         }
         for (a in Nextcloud.accounts(this)) {
             val c = Nextcloud.config(this, a.id) ?: continue
-            ui.listRow(box, R.drawable.ic_cloud, a.name, L.t("WebDAV – wird abgeglichen")) { picked = true; close(); closing = false; uploadToNextcloud(s, c) }
+            ui.listRow(box, R.drawable.ic_cloud, a.name, L.t("WebDAV – wird abgeglichen")) { picked = true; close(); uploadToNextcloud(s, c, thenFinish = finish) }
         }
         ui.divider(box)
         ui.listRow(box, R.drawable.ic_saveas, L.t("Anderer Ort …"), L.t("Android-Dateiauswahl")) { picked = true; close(); askTarget(s) }
@@ -545,8 +545,11 @@ internal fun EditorActivity.uploadToNextcloud(s: Session) {
     }
 }
 
-internal fun EditorActivity.uploadToNextcloud(s: Session, c: Nextcloud.Config) {
-    pickFolder(c, c.folder, s.name) { folder ->
+internal fun EditorActivity.uploadToNextcloud(s: Session, c: Nextcloud.Config, thenFinish: Boolean = false) {
+    // ausdrückliches „Als PDF speichern“ beim Schließen: bis der Upload klappt (und ein Ort für die Notizen gewählt ist),
+    // gilt das Dokument weiter als geändert – sonst fragt „Zurück“ beim nächsten Mal nicht mehr
+    if (thenFinish) s.changed = true
+    pickFolder(c, c.folder, s.name, onPick = { folder ->
         val pane = panes.firstOrNull { it.s === s }
         pane?.setLoading(true)
         io.execute {
@@ -555,42 +558,57 @@ internal fun EditorActivity.uploadToNextcloud(s: Session, c: Nextcloud.Config) {
                 // Editor inzwischen zu: kein Dialog mehr auf einem beendeten Fenster (Absturz)
                 if (isDestroyed) return@post
                 pane?.setLoading(false)
-                r.onFailure { toast(L.t("Nicht hochgeladen: {0}", it.deutsch()), long = true) }
+                r.onFailure {
+                    toast(L.t("Nicht hochgeladen: {0}", it.deutsch()), long = true)
+                    if (thenFinish) closing = false   // s.changed bleibt gesetzt: Zurück fragt wieder
+                }
                 r.onSuccess { path ->
                     toast(L.t("Hochgeladen: {0}", path))
                     updateSaveBadge()
                     // Notizen: wie bei jedem Nextcloud-Skript einmal fragen, Original oder Kopie
-                    if (s.doc.hasChanges() && sessions.contains(s)) askWhere(s)
+                    if (s.doc.hasChanges() && sessions.contains(s)) {
+                        if (thenFinish) { closing = true; s.changed = false }
+                        askWhere(s)
+                    } else if (thenFinish) {
+                        closing = false; finish()
+                    }
                 }
             }
         }
-    }
+    }, onCancel = { if (thenFinish) closing = false })
 }
 
 /** Ordner in der Nextcloud wählen (mit „Neuer Ordner“). */
-internal fun EditorActivity.pickFolder(c: Nextcloud.Config, folder: String, fileName: String, onPick: (String) -> Unit) {
+internal fun EditorActivity.pickFolder(c: Nextcloud.Config, folder: String, fileName: String, onPick: (String) -> Unit,
+                                        picked: BooleanArray = BooleanArray(1), onCancel: (() -> Unit)? = null) {
     val busy = ui.busy(L.t("Lade {0} …", folder))
     io.execute {
         val r = runCatching { Nextcloud.list(c, folder).filter { it.dir && !it.name.startsWith(".") } }
         main.post {
-            if (isDestroyed) return@post
             busy.dismiss()
+            if (isDestroyed) return@post
             r.onFailure { e ->
-                if (folder != "/") pickFolder(c, "/", fileName, onPick) else toast("WebDAV: ${e.deutsch()}", long = true)
+                if (folder != "/") pickFolder(c, "/", fileName, onPick, picked, onCancel)
+                else { toast("WebDAV: ${e.deutsch()}", long = true); onCancel?.invoke() }
             }
             r.onSuccess { dirs ->
-                ui.dialog(L.t("Wohin hochladen?"), sub = folder, width = 440) { box, close ->
+                var moved = false   // nur Blättern/Weitergehen, kein Abbruch
+                val dlg = ui.dialog(L.t("Wohin hochladen?"), sub = folder, width = 440) { box, close ->
                     if (folder != "/") ui.listRow(box, R.drawable.ic_back, L.t("Übergeordneter Ordner")) {
-                        close(); pickFolder(c, folder.substringBeforeLast('/').ifEmpty { "/" }, fileName, onPick)
+                        moved = true; close(); pickFolder(c, folder.substringBeforeLast('/').ifEmpty { "/" }, fileName, onPick, picked, onCancel)
                     }
-                    for (e in dirs) ui.listRow(box, R.drawable.ic_folder, e.name) { close(); pickFolder(c, e.path, fileName, onPick) }
+                    for (e in dirs) ui.listRow(box, R.drawable.ic_folder, e.name) {
+                        moved = true; close(); pickFolder(c, e.path, fileName, onPick, picked, onCancel)
+                    }
                     ui.listRow(box, R.drawable.ic_add, L.t("Neuer Ordner")) {
-                        close()
-                        ui.dialog(L.t("Neuer Ordner"), sub = folder) { b2, close2 ->
+                        moved = true; close()
+                        var created = false
+                        val d2 = ui.dialog(L.t("Neuer Ordner"), sub = folder) { b2, close2 ->
                             val name = ui.field(b2, L.t("Name"), "")
                             ui.button(b2, L.t("Anlegen"), primary = true) {
                                 val n = name.text.toString().trim().replace("/", "_")
                                 if (n.isEmpty()) return@button
+                                created = true
                                 close2()
                                 val path = folder.trimEnd('/') + "/" + n
                                 io.execute {
@@ -598,14 +616,17 @@ internal fun EditorActivity.pickFolder(c: Nextcloud.Config, folder: String, file
                                     main.post {
                                         if (isDestroyed) return@post
                                         m.onFailure { toast(it.message ?: L.t("Fehlgeschlagen"), long = true) }
-                                        pickFolder(c, if (m.isSuccess) path else folder, fileName, onPick)
+                                        pickFolder(c, if (m.isSuccess) path else folder, fileName, onPick, picked, onCancel)
                                     }
                                 }
                             }
                         }
+                        if (onCancel != null) d2.setOnDismissListener { if (!created) onCancel() }
                     }
-                    ui.button(box, L.t("Hier hochladen"), primary = true) { close(); onPick(folder) }
+                    ui.button(box, L.t("Hier hochladen"), primary = true) { picked[0] = true; moved = true; close(); onPick(folder) }
                 }
+                // Auswahl weggewischt/„Zurück“ im System: Vorgang abgebrochen
+                if (onCancel != null) dlg.setOnDismissListener { if (!moved) onCancel() }
             }
         }
     }
@@ -748,9 +769,9 @@ internal fun EditorActivity.keepRemote(s: Session, pdfOnly: Boolean) {
         val r = runCatching {
             if (pdfOnly) {
                 // fremd geänderte PDF als eigenes Dokument öffnen; dieses hier schreibt nicht mehr dorthin
-                val l = Nextcloud.link(this, s.sha)!!
-                val c = Nextcloud.config(this, l.acc)!!
-                val path = l.target!!
+                val l = Nextcloud.link(this, s.sha) ?: throw IllegalStateException(L.t("Diese PDF kommt nicht vom WebDAV-Server"))
+                val c = Nextcloud.config(this, l.acc) ?: throw IllegalStateException(L.t("WebDAV nicht angemeldet"))
+                val path = l.target ?: throw IllegalStateException(L.t("Kein Ziel auf dem WebDAV-Server"))
                 val f = File(File(cacheDir, "nc").apply { mkdirs() }, path.substringAfterLast('/'))
                 val etag = Nextcloud.download(c, path, f)
                 l.mode = null; Nextcloud.setLink(this, s.sha, l)
@@ -821,7 +842,7 @@ internal fun EditorActivity.saveBesideOriginal(s: Session, orig: Uri) {
 
 internal fun EditorActivity.canWrite(u: Uri) = contentResolver.persistedUriPermissions.any { it.uri == u && it.isWritePermission } || Folders.covers(this, u)
 
-internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Boolean = false, force: Boolean = false, announce: Boolean = false,
+internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Boolean = false, force: Boolean = false,
                                       overwrite: Boolean = false) {
     val sha = s.sha
     // diese Fassung wird gerade durch die vom Server ersetzt: nicht wieder hochladen
@@ -1004,6 +1025,7 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                         ui.confirm(L.t("Zieldatei nicht mehr da"), L.t("Die gespeicherte PDF wurde gelöscht oder verschoben. Neu speichern?"),
                             L.t("Speichern unter"), no = L.t("Später")) { askTarget(ss) }
                     }
+                    finishAfterExport = false; exportAgain.remove(sha)
                     return@post
                 }
                 if (isDestroyed) Toast.makeText(app, L.t("PDF-Speichern fehlgeschlagen: {0}", e.deutsch()), Toast.LENGTH_LONG).show()
@@ -1067,7 +1089,7 @@ internal fun EditorActivity.close() {
                 val more = sessions.any { it.changed }
                 // sofort zur Bibliothek: Export und Upload laufen im Hintergrund fertig (die Notizen sind ohnehin gesichert;
                 // klappt es nicht, bleibt die PDF als ungespeichert markiert und wird beim nächsten Öffnen nachgeholt)
-                if (pdfDirty(s.sha)) runExport(s, quiet = true, announce = true)
+                if (pdfDirty(s.sha)) runExport(s, quiet = true)
                 if (more) next() else finish()
             }
         } else {
@@ -1117,6 +1139,8 @@ internal fun EditorActivity.discard(s: Session) {
         if (p === active) updateUndo()
     }
     val json = s.doc.toJsonText(nextStamp(s))
+    // der neu geschriebene Stand ist jetzt der gemerkte: beim nächsten Öffnen zählt er als eigener (Schnellweg bleibt)
+    s.lastSha = textSha(json); histStamp[s.sha] = jsonStamp(json)
     // verworfener Stand bleibt unter „Frühere Fassungen“ (falls versehentlich getippt); Fehler melden statt schlucken
     runCatching { inkIo.execute { runCatching { store.backupInk(s.sha); store.saveInk(json, s.sha) }.onFailure { e ->
         main.post { android.widget.Toast.makeText(applicationContext, L.t("Verwerfen nicht gespeichert: {0}", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show() }
@@ -1156,7 +1180,9 @@ internal fun EditorActivity.targetChanged(s: Session, saf: android.net.Uri, merg
                 io.execute { targetStamp(saf)?.let { ts -> prefs.edit().putString("exTail_${s.sha}", ts).apply() } }
             }, notOurs = { msg -> toast(msg, long = true); targetChanged(s, saf, mergeable = false) })
         }
-        ui.button(card, L.t("Überschreiben"), primary = !mergeable) { close(); runExport(s, quiet = false, overwrite = true) }.setTextColor(Ui.NEGATIVE)
+        // nicht überschreiben, solange es einen sicheren Weg gibt: Kopie speichern als Hauptknopf
+        if (!mergeable) ui.button(card, L.t("Als Kopie speichern"), primary = true) { close(); askTarget(s) }
+        ui.button(card, L.t("Überschreiben"), primary = false) { close(); runExport(s, quiet = false, overwrite = true) }.setTextColor(Ui.NEGATIVE)
     }
 }
 

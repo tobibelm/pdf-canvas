@@ -36,6 +36,7 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
     openElsewhere = elsewhere
     pane.setLoading(true)
     val gen = ++pane.loadGen
+    if (loader.isShutdown) return   // Activity schon beendet
     loader.execute {
         try {
             val t0 = android.os.SystemClock.elapsedRealtime()
@@ -72,8 +73,9 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                                     // statt die fremden Änderungen still zu überschreiben
                                     val ours = imp == s0 || originalOf(imp, null, s0) { step("Datei prüfen") } == s0
                                     if (ours && !prefs.getBoolean("foreignPages_$s0", false)) targetStamp(eu)?.let { ts -> prefs.edit().putString("exTail_$s0", ts).apply() }
+                                    // erst nach erfolgreichem Lesen merken – sonst würde ein Abbruch (offline, Zeitüberschreitung) nie nachgeholt
+                                    prefs.edit().putString("exStamp_$s0", st).apply()
                                 }
-                                prefs.edit().putString("exStamp_$s0", st).apply()
                             }
                         }
                     }
@@ -263,12 +265,15 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
             }
         } catch (e: AlreadyOpen) {
             main.post {
-                if (isDestroyed) return@post
+                if (isDestroyed || gen != pane.loadGen) return@post   // inzwischen etwas anderes geöffnet
                 openFailed(pane, prevSha, e.message!!, null)
                 panes.firstOrNull { it !== pane && it.s?.sha == e.sha }?.let { activate(it) }
             }
         } catch (e: Exception) {
-            main.post { if (!isDestroyed) openFailed(pane, prevSha, if (e is InkUnreadable) e.message!! else L.t("PDF lässt sich nicht öffnen: {0}", e.deutsch()), e) }
+            main.post {
+                if (isDestroyed || gen != pane.loadGen) return@post   // inzwischen etwas anderes geöffnet
+                openFailed(pane, prevSha, if (e is InkUnreadable) e.message!! else L.t("PDF lässt sich nicht öffnen: {0}", e.deutsch()), e)
+            }
         }
     }
 }
@@ -525,7 +530,7 @@ internal fun EditorActivity.closeSession(pane: Pane) {
     textEdit?.commit?.invoke()
     saveInk(s)
     prefs.edit().putInt("page_${s.sha}", pane.view.currentPage()).apply()
-    if (autoPdf && pdfDirty(s.sha) && hasTarget(s.sha) && s.sha !in clashPending) runExport(s, quiet = true, announce = true)
+    if (autoPdf && pdfDirty(s.sha) && hasTarget(s.sha) && s.sha !in clashPending) runExport(s, quiet = true)
     flushNotes(s)
     pane.view.clearSelection()
     // für den schnellen Wechsel zurück behalten – nicht bei sehr großen Notizen (Speicher)

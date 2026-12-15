@@ -47,7 +47,14 @@ internal fun EditorActivity.handleKey(code: Int, e: KeyEvent): Boolean {
         KeyEvent.KEYCODE_E -> tool("eraser", Tool.ERASER)
         KeyEvent.KEYCODE_L -> { snip = false; tool("lasso", Tool.LASSO) }
         KeyEvent.KEYCODE_T -> { tableTool = false; noteTool = false; tool("text", Tool.TEXT) }
-        KeyEvent.KEYCODE_F -> tool("shape", Tool.SHAPE)
+        KeyEvent.KEYCODE_F -> {
+            // wie der Knopf in der Leiste: Gruppe (Formen/Bauteile) und die zuletzt gewählte Form aus den Einstellungen
+            val circuit = prefs.getBoolean("shapeGroupCircuit", false)
+            shapeCircuit = circuit
+            val last = runCatching { Shape.valueOf(prefs.getString(if (circuit) "shapeCircuit" else "shapeBasic", "")!!) }.getOrNull()
+            cfg.shapeKind = last?.takeIf { it.circuit == circuit } ?: Shape.entries.first { it.circuit == circuit }
+            tool("shape", Tool.SHAPE)
+        }
         else -> false
     }
 }

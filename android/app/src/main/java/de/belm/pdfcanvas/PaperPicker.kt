@@ -62,7 +62,8 @@ class PaperPicker(private val ctx: Context, private val ui: PopupUi, c: LinearLa
         template = id; showTpl(); renderTpl(); renderSeg()
     }
 
-    private fun upd(np: Paper) { paper = np; if (template == null) preview.paper = np }
+    // wie in showTpl(): mit Vorlage ohne Muster, aber Papierfarbe/Deckkraft wirken weiter
+    private fun upd(np: Paper) { paper = np; preview.paper = if (template == null) np else np.copy(pattern = Pattern.PLAIN) }
 
     /** Farbe wechseln, Deckkraft behalten. */
     private fun lineColor(col: Int) = upd(paper.copy(lineColor = (col and 0xFFFFFF) or (paper.lineColor and 0xFF000000.toInt())))

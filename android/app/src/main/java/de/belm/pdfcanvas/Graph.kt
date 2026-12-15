@@ -36,14 +36,17 @@ class GraphMath(val baseVars: Map<String, Cx>, val deg: Boolean) {
     private val calc = EtCalc().apply { angleDeg = deg; vars.putAll(baseVars) }
     private val prepared = HashMap<String, String>()
 
+    /** „y = 2x+1“ → „2x+1“; ein leeres „x=“ bleibt als Eingabe stehen (gleiche Aufbereitung für f() und valid()). */
+    private fun source(fn: String) = fn.substringAfter('=', fn).ifBlank { fn }
+
     /** f(x) oder null (nicht definiert, komplex, Fehler). */
     fun f(fn: String, x: Double): Double? {
-        val src = prepared.getOrPut(fn) { calc.prepare(fn.substringAfter('=', fn).ifBlank { fn }) }
+        val src = prepared.getOrPut(fn) { calc.prepare(source(fn)) }
         calc.vars["x"] = Cx(x)
         return runCatching { calc.evalPrepared(src) }.getOrNull()?.takeIf { it.isReal && it.re.isFinite() }?.re
     }
 
-    fun valid(fn: String): String? = runCatching { calc.vars["x"] = Cx(1.0); calc.evalPrepared(calc.prepare(fn.substringAfter('=', fn))); null }
+    fun valid(fn: String): String? = runCatching { calc.vars["x"] = Cx(1.0); calc.evalPrepared(calc.prepare(source(fn))); null }
         .getOrElse { e -> if (e is CalcError && e.message?.startsWith("Math ERROR") != true) e.message else if (e is CalcError) null else L.t("Fehler") }   // Math ERROR bei x = 1 (z. B. asin(x+1)) heißt nur: dort nicht definiert
 
     private fun bisect(g: (Double) -> Double?, a0: Double, b0: Double): Double? {
@@ -132,7 +135,7 @@ class GraphMath(val baseVars: Map<String, Cx>, val deg: Boolean) {
     }
 
     companion object {
-        /** Kurze Zahl für Achsen und Punkte: 4 signifikante Stellen, deutsches Komma, Rauschen weg. */
+        /** Kurze Zahl für Achsen und Punkte: bis zu 4 signifikante Stellen (große Werte 10⁴…10⁶ ganzzahlig), deutsches Komma, Rauschen weg. */
         fun short(v: Double, span: Double = 1.0): String {
             if (!v.isFinite()) return "?"
             // Null: nur Rechenrauschen im Verhältnis zur Achsenlänge (0…5 ns darf nicht überall „0“ zeigen)

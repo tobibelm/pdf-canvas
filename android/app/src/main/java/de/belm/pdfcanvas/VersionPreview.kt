@@ -19,6 +19,12 @@ import kotlin.math.max
 object NotesThumb {
     /** Seite [idx] aus [file] mit den Notizen aus [docFor] (bekommt die Seitenzahl der PDF), [width] Pixel breit. */
     fun render(file: File, width: Float, idx: Int = 0, docFor: (Int) -> DocState?): Bitmap? {
+        // Breite 0 oder kaputte/verschlüsselte PDF: lieber keine Vorschau als ein Absturz
+        if (!file.exists() || width < 1f) return null
+        return runCatching { renderFile(file, width, idx, docFor) }.getOrNull()
+    }
+
+    private fun renderFile(file: File, width: Float, idx: Int, docFor: (Int) -> DocState?): Bitmap? {
         if (!file.exists()) return null
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
             PdfRenderer(pfd).use { r ->
@@ -105,8 +111,23 @@ object NotesThumb {
 object VersionDiff {
     class Change(val oldIndex: Int, val text: String)
 
-    private fun sig(p: PageInk?) = if (p == null) "" else
-        "${p.strokes.size}/${p.strokes.sumOf { it.n }}/${p.texts.joinToString("|") { it.text }}/${p.highlights.size}/${p.images.size}"
+    private fun sig(p: PageInk?) = if (p == null) "" else buildString {
+        // Inhalt vollständig (Lage, Farbe, Form, Rechtecke, Text) – sonst gälten verschobene oder umgefärbte Striche als „gleich“
+        for (s in p.strokes) {
+            append('s').append(s.tool).append(',').append(s.color).append(',').append(s.shape).append(',').append(s.fill)
+                .append(',').append(s.dash).append(',').append(s.n)
+            for (i in 0 until 3 * s.n) append(',').append((s.pts[i] * 100).toInt())
+            append(';')
+        }
+        for (t in p.texts) append('t').append(t.kind).append(',').append((t.x * 100).toInt()).append(',').append((t.y * 100).toInt())
+            .append(',').append((t.size * 100).toInt()).append(',').append(t.color).append(',').append(t.text.length).append(':').append(t.text).append(';')
+        for (h in p.highlights) append('h').append(h.kind).append(',').append(h.color).append(',')
+            .append(h.rects.joinToString(",") { (it * 100).toInt().toString() }).append(',').append(h.text.length).append(':').append(h.text).append(';')
+        for (im in p.images) append('i').append(im.file).append(',').append((im.x * 100).toInt()).append(',').append((im.y * 100).toInt())
+            .append(',').append((im.w * 100).toInt()).append(',').append((im.h * 100).toInt()).append(';')
+        for (l in p.links) append('l').append((l.x0 * 100).toInt()).append(',').append((l.y0 * 100).toInt()).append(',')
+            .append((l.x1 * 100).toInt()).append(',').append((l.y1 * 100).toInt()).append(',').append(l.target.length).append(':').append(l.target).append(';')
+    }
 
     // one/many: Schlüssel für L.t („1 Strich“ / „{0} Striche“)
     private fun count(n: Int, one: String, many: String) = if (n == 1) L.t(one) else L.t(many, n)

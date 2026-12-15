@@ -43,7 +43,8 @@ internal object FormatExport {
                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     try {
                         bmp.eraseColor(Color.WHITE)
-                        pg.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        // ohne Matrix zeichnet PdfRenderer mit 72 dpi oben links in die größere Bitmap – Rest bliebe weiß
+                        pg.render(bmp, null, android.graphics.Matrix().apply { setScale(k, k) }, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                         val f = File.createTempFile("page", ".img", ctx.cacheDir)
                         f.outputStream().use { bmp.compress(format, quality, it) }
                         out.add(RenderedPage(f, w, h, pg.width, pg.height))

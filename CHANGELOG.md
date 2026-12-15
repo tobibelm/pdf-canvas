@@ -4,7 +4,7 @@
 **und daneben/daneben-fließend Aufgaben rechnen** — Ergebnis bleibt ein PDF, das
 auf dem PC in jedem Viewer aufgeht.
 
-Status: **Android-App 0.27.7 (2026-11-26)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
+Status: **Android-App 0.41.1 (2026-12-15)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
 offene Punkte und Bauen/Testen: **[docs/08-STAND-UEBERGABE.md](docs/08-STAND-UEBERGABE.md)** (Einstieg für
 Menschen und andere KIs). Änderungen je Version: Abschnitte „Neu in …“ unten.
 
@@ -114,12 +114,32 @@ dahinter** (Xournal++-Stil). Danach Android-MVP gegen `~/toolchains/apkbuild`.
 
 ---
 
-## Android-App – Stand 0.27.1 (2026-11-26)
+## Android-App – Stand 0.41.1 (2026-12-15)
 
 **APK:** im Ordner [`apk/`](apk/) liegt immer genau eine, die neueste, mit Version im Namen (z. B. `pdf-canvas-0.25.0-72.apk`,
 R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über die vorhandene App). `gradlew assembleRelease`
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
+
+### Neu in 0.41.1 (Fehlerrunde nach Prüfung)
+- Bibliothek: Die Suche in getippten Notizen findet jetzt etwas (bisher immer „kein Treffer“).
+- Bibliothek: Offline öffnet eine WebDAV-Kachel nicht mehr versehentlich ein gleichnamiges lokales Dokument.
+- Bibliothek: Umbenennen einer Datei, die die Datei-App ablehnt, meldet den Fehler (statt still „nur in der Bibliothek umbenannt“ zu tun).
+- Bibliothek: PDF-Werkzeug oder „Speichern unter“ übersteht jetzt einen Neubau der Activity (z. B. bei Speicherdruck), statt still verloren zu gehen.
+- Papierkorb: Lässt sich eine Notiz nicht verschieben (Speicher voll), bleibt das Dokument in der Bibliothek – nichts liegt unsichtbar im Papierkorb.
+- PDF-Werkzeuge: „Beschneiden“ trifft auf gedrehten Seiten (/Rotate 90/270) die richtigen Ränder; Seitenzahlen stehen dort waagerecht am gewählten Rand; Wasserzeichen stehen im eingestellten Winkel.
+- Notizen: „Änderungen verwerfen“ merkt sich den neu geschriebenen Stand (Schnellweg beim nächsten Öffnen bleibt).
+- Editor: Vorlesen überspringt keine Seite mehr, die zum Lesen länger braucht; ein überholter Sprachaufruf redet nicht mehr dazwischen; Seite weiterblättern wartet auf die richtige Antwort.
+- Editor: „Mit anderer PDF/Seite verlinkt“ – Kontextmenü wird von Zurück und anderen Menüs jetzt mitgeschlossen.
+- Elemente: Vorschau zeigt keine Verbindungsstriche zwischen getrennten Teilstrichen mehr; Markierungen in ausgewählten Textfeldern bleiben beim Speichern als Element erhalten.
+- Tabelle: Nach dem Löschen einer Spalte steht der Cursor in der richtigen Spalte.
+- Blättern mit Tastatur (Bild ↓/→): letzte Seitenreihe springt nicht mehr ans Reihenende.
+- Seitenübersicht: Ziehen mit Auto-Scroll scrollt nicht mehr doppelt so schnell.
+- Umrechner: Einheit passt nicht („5 kg in Meter“) sagt es jetzt auch auf Englisch; Zahlen werden je nach Sprache gelesen (1,500 vs. 1.500); sehr kleine/größte Werte erscheinen im Umrechner-Feld lesbar (nicht „1“); die Währungsumrechnung wartet auf alle Anfragen.
+- Rechner: Ist 0 die einzige Lösung einer Gleichung, wird sie auch angezeigt.
+- Vorlesen: eingefügte leere Seiten werden übersprungen statt das Vorlesen zu beenden.
+- Englischer Modus: fehlende Texte ergänzt; Sprachkennungen werden korrekt gelesen (z. B. pt-BR).
+- Bauteile: gradlew ist ausführbar, Übersetzungen vollständig (Test prüft jeden Text).
 
 ### Neu in 0.41.0
 - Änderungen aus anderen Apps (z. B. Xodo) kommen sofort an: Beim Zurückwechseln übernimmt PDF Canvas sie automatisch, das Neue leuchtet kurz auf, unten „Rückgängig“.

@@ -117,4 +117,31 @@ class QuickConvertTest {
         // Zahlen schlagen nichts vor
         assertTrue(QuickConvert.suggest("12").isEmpty())
     }
+
+    @Test fun einheitenPassenNicht() {
+        // statt „nichts gefunden“ steht da, warum es nicht geht
+        val a = QuickConvert.answer("5 km in kg", null)
+        assertTrue(a is QuickConvert.Answer.Fail)
+        assertEquals("Länge und Masse lassen sich nicht umrechnen", (a as QuickConvert.Answer.Fail).msg)
+        val b = QuickConvert.answer("12 \u20AC in km", null)
+        assertTrue(b is QuickConvert.Answer.Fail)
+        assertEquals("Währung und Länge lassen sich nicht umrechnen", (b as QuickConvert.Answer.Fail).msg)
+        // unbekannte Einheit bleibt „keine Umrechnung“ (der Rechner darf es normal probieren)
+        assertNull(QuickConvert.answer("5 km in quatsch", null))
+    }
+
+    @Test fun zehnerpotenzenWerdenNormalisiert() {
+        assertEquals("1,2345 \u00D7 10\u207B\u2079", QuickConvert.fmt(1.2345e-9))
+        // 9,999999e-9: das Runden auf sechs Stellen darf nicht „10 \u00D7 10\u207B\u2079“ ergeben
+        assertEquals("10\u207B\u2078", QuickConvert.fmt(9.999999e-9))
+        assertEquals("1 km = 10\u00B9\u00B2 nm", done("1 km in nanometer"))
+        assertEquals(1e-8, QuickConvert.num("0,00000001")!!, 0.0)
+    }
+
+    @Test fun eingabeTextFuerDenUmrechner() {
+        // letztes Rechner-Ergebnis: Zehnerpotenzen wurden vorher weggeworfen (im Feld stand wieder „1“)
+        assertEquals("1,2345e-9", QuickConvert.plainText(1.2345e-9))
+        assertEquals("4700", QuickConvert.plainText(4700.0))
+        assertEquals("1,5", QuickConvert.plainText(1.5))
+    }
 }
