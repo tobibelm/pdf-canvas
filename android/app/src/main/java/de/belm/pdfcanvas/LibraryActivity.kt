@@ -1190,7 +1190,7 @@ class LibraryActivity : Activity() {
     }
 
     private fun toolsMenu() {
-        ui.dialog(L.t("PDF-Werkzeuge"), sub = L.t("Wähle zuerst die PDF, dann die Einstellungen"), width = 420) { c, close ->
+        ui.dialog(L.t("PDF-Werkzeuge"), sub = L.t("Erst das Werkzeug, dann die PDF wählen"), width = 420) { c, close ->
             fun pick(req: Int, multi: Boolean = false, tool: PdfTool? = null) {
                 close(); pendingTool = tool
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf")

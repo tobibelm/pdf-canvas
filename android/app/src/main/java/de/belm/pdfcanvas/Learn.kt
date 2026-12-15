@@ -38,9 +38,9 @@ internal fun DocumentView.markColors(): List<Int> {
 }
 
 /** Markierungen verdecken bzw. wieder zeigen (alle bzw. die gewählte Farbe zugedeckt, wenn eingeschaltet). */
-internal fun DocumentView.setHideMarks(on: Boolean) {
+internal fun DocumentView.setHideMarks(on: Boolean, keepOpen: Boolean = false) {
     hideMarks = on
-    marksOpen.clear()
+    if (!keepOpen) marksOpen.clear()
     pictures.clear()
     invalidate()
 }
@@ -80,7 +80,8 @@ internal fun EditorActivity.exportMarkdown() {
         val part = StringBuilder()
         doc.bookmarks[ref.id]?.let { part.append(L.t("**Lesezeichen:** {0}", it)).append("\n\n") }
         for (h in pg.highlights.sortedBy { it.rects.getOrElse(1) { 0f } }) {
-            val t = h.text.replace(Regex("\\s+"), " ").trim()
+            // Lernmodus: noch zugedeckte Antworten nicht verraten
+            val t = if (active.view.hides(h) && h !in active.view.marksOpen) L.t("[verdeckt]") else h.text.replace(Regex("\\s+"), " ").trim()
             if (t.isEmpty()) continue
             part.append(when (h.kind) { Highlight.HL_UNDER, Highlight.HL_WAVY -> "- _${t}_\n"; Highlight.HL_STRIKE -> "- ~~$t~~\n"; else -> "- **$t**\n" })
         }

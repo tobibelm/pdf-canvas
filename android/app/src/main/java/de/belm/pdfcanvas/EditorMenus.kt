@@ -915,7 +915,8 @@ internal fun EditorActivity.showSettings(start: Int = settingsPage) {
             ui.label(card, L.t("Design der App"))
             val modes = listOf("off", "on", "system", "time")
             lateinit var times: LinearLayout
-            ui.segmented(card, listOf(L.t("Hell"), L.t("Dunkel"), L.t("System"), L.t("Uhrzeit")), modes.indexOf(nightMode()).coerceAtLeast(0)) { i ->
+            if (Ui.eink) ui.hint(card, L.t("Im E-Ink-Modus bleibt die App hell. Für Hell oder Dunkel E-Ink unten ausschalten."))
+            else ui.segmented(card, listOf(L.t("Hell"), L.t("Dunkel"), L.t("System"), L.t("Uhrzeit")), modes.indexOf(nightMode()).coerceAtLeast(0)) { i ->
                 prefs.edit().putString("nightMode", modes[i]).putString("uiTheme", "auto").apply()
                 when (modes[i]) {
                     "off", "on" -> applyNightState(modes[i] == "on")
@@ -923,15 +924,9 @@ internal fun EditorActivity.showSettings(start: Int = settingsPage) {
                 }
                 close(); showSettings(3)
             }
-            times = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (nightMode() == "time") View.VISIBLE else View.GONE }
+            times = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (nightMode() == "time" && !Ui.eink) View.VISIBLE else View.GONE }
             card.addView(times)
-            // halbe Stunden: 0–24 h
-            ui.slider(times, L.t("Dunkel ab"), 0f, 47.5f, prefs.getInt("nightFrom", 20 * 60) / 30f, false, { hhmm((it.roundToInt()) * 30) }, ::halfHours) {
-                prefs.edit().putInt("nightFrom", it.roundToInt() * 30).apply(); applyNight(force = true)
-            }
-            ui.slider(times, L.t("Hell ab"), 0f, 47.5f, prefs.getInt("nightTo", 7 * 60) / 30f, false, { hhmm((it.roundToInt()) * 30) }, ::halfHours) {
-                prefs.edit().putInt("nightTo", it.roundToInt() * 30).apply(); applyNight(force = true)
-            }
+            nightTimes(ui, times, prefs) { applyNight(force = true) }
             ui.label(card, L.t("Farbe der PDF-Seiten"))
             val papers = listOf("follow", "light", "dark")
             ui.segmented(card, listOf(L.t("Wie Design"), L.t("Immer hell"), L.t("Immer dunkel")), papers.indexOf(paperMode()).coerceAtLeast(0)) { i ->

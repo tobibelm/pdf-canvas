@@ -4,7 +4,7 @@
 **und daneben/daneben-fließend Aufgaben rechnen** — Ergebnis bleibt ein PDF, das
 auf dem PC in jedem Viewer aufgeht.
 
-Status: **Android-App 0.41.1 (2026-12-15)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
+Status: **Android-App 0.41.2 (2026-12-15)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
 offene Punkte und Bauen/Testen: **[docs/08-STAND-UEBERGABE.md](docs/08-STAND-UEBERGABE.md)** (Einstieg für
 Menschen und andere KIs). Änderungen je Version: Abschnitte „Neu in …“ unten.
 
@@ -114,12 +114,22 @@ dahinter** (Xournal++-Stil). Danach Android-MVP gegen `~/toolchains/apkbuild`.
 
 ---
 
-## Android-App – Stand 0.41.1 (2026-12-15)
+## Android-App – Stand 0.41.2 (2026-12-15)
 
 **APK:** im Ordner [`apk/`](apk/) liegt immer genau eine, die neueste, mit Version im Namen (z. B. `pdf-canvas-0.25.0-72.apk`,
 R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über die vorhandene App). `gradlew assembleRelease`
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
+
+### Neu in 0.41.2
+- Lernmodus: Der Markdown-Export verrät zugedeckte Markierungen nicht mehr („[verdeckt]“); eine andere Farbe wählen deckt schon Aufgedecktes nicht wieder zu.
+- „Farbe ändern“ färbt Textfelder ganz um, auch einzeln eingefärbte Wörter darin.
+- Formen: Der Füllfarben-Wähler startet bei „Keine Füllung“ statt bei Blau.
+- Rechner: Die angefangene Eingabe bleibt beim Schließen erhalten.
+- Übersetzer: Ohne eigene Wahl übersetzt er in die andere Sprache als die App (deutsche App → Englisch, englische App → Deutsch). Die Schnelleingabe übersetzt erst, wenn du kurz nicht tippst.
+- Text-Werkzeug: Größe bis 96 pt wie in der Textleiste.
+- Design: Im E-Ink-Modus steht statt der wirkungslosen Auswahl ein Hinweis; gleiche Uhrzeit bei „Dunkel ab“ und „Hell ab“ wird angezeigt („wird nie dunkel“).
+- Seiten-Manager: Das Seitenzahl-Schild folgt dem Design. PDF-Werkzeuge: Untertitel stimmt („Erst das Werkzeug, dann die PDF“).
 
 ### Neu in 0.41.1 (Fehlerrunde nach Prüfung)
 - Bibliothek: Die Suche in getippten Notizen findet jetzt etwas (bisher immer „kein Treffer“).

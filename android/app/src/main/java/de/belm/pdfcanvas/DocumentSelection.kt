@@ -270,11 +270,15 @@ fun DocumentView.recolorSelection(color: Int, kind: String?) {
         else Stroke(st.tool, (color and 0xFFFFFF) or (st.color and 0xFF000000.toInt()), st.pts.copyOf(3 * st.n), st.n, st.shape, st.fill, st.dash)
             .also { pg.strokes.indexOf(st).let { k -> if (k >= 0) pg.strokes[k] = it } }
     }
-    val nt = s.texts.map { t -> if (kind != null && kind != "text") t else t.with(color = color).also { pg.texts.indexOf(t).let { k -> if (k >= 0) pg.texts[k] = it } } }
+    val nt = s.texts.map { t -> if (kind != null && kind != "text") t else t.recolored(color).also { pg.texts.indexOf(t).let { k -> if (k >= 0) pg.texts[k] = it } } }
     val nh = recolorHighlights(pg, s.highlights, color, kind == null || kind == "hilite")
     sel = Selection(s.page, ns, nt, s.bounds, s.images, nh)
     changed(listOf(id))
 }
+
+/** Ganzes Textfeld in [color]: eigene Farben einzelner Stücke fallen weg (fett, kursiv … bleiben). */
+private fun TextBox.recolored(color: Int) =
+    with(color = color, spans = TextFormat.ranges(TextFormat.flags(text.length, spans).map { it and 0xFF and TextLayout.COLORED.inv() }.toIntArray()))
 
 /** Markierungen umfärben (Deckkraft bleibt); [on] = false lässt sie, wie sie sind. */
 private fun recolorHighlights(pg: PageInk, list: List<Highlight>, color: Int, on: Boolean): List<Highlight> =
@@ -294,7 +298,7 @@ fun DocumentView.recolorSelection(color: Int) {
         val c = (color and 0xFFFFFF) or (st.color and 0xFF000000.toInt())
         Stroke(st.tool, c, st.pts.copyOf(3 * st.n), st.n, st.shape, st.fill, st.dash).also { pg.strokes.indexOf(st).let { k -> if (k >= 0) pg.strokes[k] = it } }
     }
-    val nt = s.texts.map { t -> t.with(color = color).also { pg.texts.indexOf(t).let { k -> if (k >= 0) pg.texts[k] = it } } }
+    val nt = s.texts.map { t -> t.recolored(color).also { pg.texts.indexOf(t).let { k -> if (k >= 0) pg.texts[k] = it } } }
     val nh = recolorHighlights(pg, s.highlights, color, true)
     sel = Selection(s.page, ns, nt, s.bounds, s.images, nh)
     changed(listOf(id))

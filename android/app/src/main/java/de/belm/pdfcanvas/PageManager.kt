@@ -306,8 +306,8 @@ internal class PageManager(
                 tint.visibility = if (on) View.VISIBLE else View.GONE
                 bm.visibility = if (view.doc?.bookmarks?.containsKey(ref.id) == true) View.VISIBLE else View.GONE
                 num.text = "${p + 1}"
-                num.setTextColor(if (cur) Ui.onAccent() else 0xFFFFFFFF.toInt())
-                num.background = GradientDrawable().apply { setColor(if (cur) Ui.ACCENT else 0xCC2A2A2E.toInt()); cornerRadius = 8 * d }
+                num.setTextColor(if (cur) Ui.onAccent() else Ui.TEXT)
+                num.background = GradientDrawable().apply { setColor(if (cur) Ui.ACCENT else (Ui.PANEL and 0xFFFFFF) or 0xE6000000.toInt()); cornerRadius = 8 * d }
                 box.visibility = if (selecting) View.VISIBLE else View.GONE
                 box.text = if (on) "✓" else ""
                 box.setTextColor(if (on) Ui.onAccent() else Ui.ACCENT_TEXT)

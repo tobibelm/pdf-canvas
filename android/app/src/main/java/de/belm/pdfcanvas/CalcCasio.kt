@@ -146,6 +146,10 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             ?.replace(" ", "")?.replace(" ", "")?.replace(',', '.')?.replace('−', '-')?.toDoubleOrNull()
             ?.let { calc.ans = Cx(it) }
     }
+    init {
+        // nach „=“ geschlossen: neu anfangen (das Ergebnis steht im Verlauf); sonst die angefangene Eingabe weiter
+        if (calcDone) { calcExpr = ""; calcCur = 0; calcDone = false }
+    }
     private fun addHistory(p: Pair<String, String>) {
         if (calcHistory.lastOrNull() == p) return
         calcHistory.add(p)
@@ -172,10 +176,10 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
     private val violet get() = if (Ui.eink && !Ui.einkColor) Ui.TEXT else if (Ui.dark) 0xFFB08CF0.toInt() else 0xFF6532C9.toInt()
 
     // ---- Zustand Tasten-Modus ----
-    private var expr = ""
-    private var cur = 0
+    private var expr: String get() = calcExpr; set(v) { calcExpr = v }
+    private var cur: Int get() = calcCur; set(v) { calcCur = v }
     /** Ergebnis steht (nach „=“): nächste Ziffer beginnt neu, ein Operator rechnet mit Ans weiter. */
-    private var done = false
+    private var done: Boolean get() = calcDone; set(v) { calcDone = v }
     private var last: Cx? = null
     private var lastExpr = ""
     private var shiftOn = false
@@ -1210,6 +1214,10 @@ class KeyFace(ctx: Context, private val ratio: Float, private val scale: () -> F
 private var calcKb = false
 
 private val calcHistory = ArrayList<Pair<String, String>>()
+/** Angefangene Eingabe des Tasten-Rechners: überlebt das Schließen (nicht das fertige Ergebnis – das steht im Verlauf). */
+private var calcExpr = ""
+private var calcCur = 0
+private var calcDone = false
 private var calcHistoryLoaded = false
 /** Suchtext im Konstanten-Reiter (bleibt beim Reiterwechsel). */
 private var konstQuery = ""
