@@ -21,23 +21,33 @@ internal fun halfHours(raw: String): Float? {
     return (h * 60 + mi) / 30f
 }
 
+/** Schieber „Dunkel ab“ / „Hell ab“ (halbe Stunden); gleiche Zeit hieße nie dunkel – dann ein Hinweis. */
+internal fun nightTimes(ui: PopupUi, parent: LinearLayout, prefs: SharedPreferences, changed: () -> Unit) {
+    lateinit var same: android.widget.TextView
+    fun check() { same.visibility = if (prefs.getInt("nightFrom", 20 * 60) == prefs.getInt("nightTo", 7 * 60)) View.VISIBLE else View.GONE }
+    ui.slider(parent, L.t("Dunkel ab"), 0f, 47.5f, prefs.getInt("nightFrom", 20 * 60) / 30f, false, { hhmm(it.roundToInt() * 30) }, ::halfHours) {
+        prefs.edit().putInt("nightFrom", it.roundToInt() * 30).apply(); changed(); check()
+    }
+    ui.slider(parent, L.t("Hell ab"), 0f, 47.5f, prefs.getInt("nightTo", 7 * 60) / 30f, false, { hhmm(it.roundToInt() * 30) }, ::halfHours) {
+        prefs.edit().putInt("nightTo", it.roundToInt() * 30).apply(); changed(); check()
+    }
+    same = ui.hint(parent, L.t("Gleiche Uhrzeit: Die App wird nie dunkel."))
+    check()
+}
+
 /** Rubrik „Ansicht“ der Bibliothek: Design (Hell/Dunkel/System/Uhrzeit), Statusleiste, Akzent. [changed]: Farben neu anwenden. */
 internal fun buildLibraryViewSettings(act: Activity, ui: PopupUi, card: LinearLayout, prefs: SharedPreferences, changed: () -> Unit, reopen: () -> Unit) {
     languageSetting(act, ui, card)
     ui.label(card, L.t("Design"))
     val modes = listOf("off", "on", "system", "time")
     val cur = prefs.getString("nightMode", null) ?: if (prefs.getBoolean("night", false)) "on" else "off"
-    ui.segmented(card, listOf(L.t("Hell"), L.t("Dunkel"), "System", L.t("Uhrzeit")), modes.indexOf(cur).coerceAtLeast(0)) { i ->
-        prefs.edit().putString("nightMode", modes[i]).putString("uiTheme", "auto").putBoolean("night", modes[i] == "on").apply()
-        changed(); reopen()
-    }
-    if (cur == "time") {
-        ui.slider(card, L.t("Dunkel ab"), 0f, 47.5f, prefs.getInt("nightFrom", 20 * 60) / 30f, false, { hhmm(it.roundToInt() * 30) }, ::halfHours) {
-            prefs.edit().putInt("nightFrom", it.roundToInt() * 30).apply(); changed()
+    if (Ui.eink) ui.hint(card, L.t("Im E-Ink-Modus bleibt die App hell. Für Hell oder Dunkel E-Ink unten ausschalten."))
+    else {
+        ui.segmented(card, listOf(L.t("Hell"), L.t("Dunkel"), "System", L.t("Uhrzeit")), modes.indexOf(cur).coerceAtLeast(0)) { i ->
+            prefs.edit().putString("nightMode", modes[i]).putString("uiTheme", "auto").putBoolean("night", modes[i] == "on").apply()
+            changed(); reopen()
         }
-        ui.slider(card, L.t("Hell ab"), 0f, 47.5f, prefs.getInt("nightTo", 7 * 60) / 30f, false, { hhmm(it.roundToInt() * 30) }, ::halfHours) {
-            prefs.edit().putInt("nightTo", it.roundToInt() * 30).apply(); changed()
-        }
+        if (cur == "time") nightTimes(ui, card, prefs, changed)
     }
     // wie im Dokument: Standard-Seitenfarbe aller PDFs (einzelne PDFs stellt man im Dokument-Menü um)
     ui.label(card, L.t("Seiten aller PDFs (Standard)"))

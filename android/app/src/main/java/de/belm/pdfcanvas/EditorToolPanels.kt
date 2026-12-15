@@ -278,7 +278,7 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
                     // gleiche Seite wie beim Rand (Hex, Farbring, Vorgaben); eigene Farben so durchsichtig wie die Vorgaben, erste Vorgabe = keine
                     page { c ->
                         ui.header(c, L.t("Füllung"), onBack = { styleFor() })
-                        ui.colorPicker(c, if (cfg.shapeFill != 0) cfg.shapeFill else 0xFF1E88E5.toInt(), ToolConfig.FILL_COLORS) {
+                        ui.colorPicker(c, cfg.shapeFill, ToolConfig.FILL_COLORS) {
                             cfg.shapeFill = if (it == 0) 0 else ToolConfig.fillAlpha(it); cfg.save(); updateToolUi()
                         }
                     }
@@ -287,7 +287,7 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
             Tool.TEXT -> page { card ->
                 ui.header(card, L.t("Text"))
                 colorLine(card, cfg.text.color, ToolConfig.PEN_COLORS) { cfg.text.color = it }
-                ui.slider(card, L.t("Größe"), 6f, 40f, cfg.textSizePt, true, { "%.0f pt".format(it) }) { cfg.textSizePt = it; updateToolUi() }
+                ui.slider(card, L.t("Größe"), 6f, 96f, cfg.textSizePt, true, { "%.0f pt".format(it) }) { cfg.textSizePt = it; updateToolUi() }
             }
             Tool.ERASER -> if (wide) page { card ->
                 // flach: Titel, Art und Größe in einer Zeile, Chips in einer Reihe, „Seite leeren“ klein rechts
@@ -377,8 +377,8 @@ internal fun EditorActivity.showToolPanel(t: Tool, anchor: View) {
                         else View(this)
                     v.setOnClickListener {
                         active.view.hideMarkColor = c
-                        active.view.setHideMarks(true)   // Farbe gewählt: gleich verdecken
-                        if (!hideSwitch.isChecked) hideSwitch.isChecked = true
+                        // Farbe gewählt: gleich verdecken (der Schalter tut das); war schon an, bleibt Aufgedecktes offen
+                        if (!hideSwitch.isChecked) hideSwitch.isChecked = true else active.view.setHideMarks(true, keepOpen = true)
                         styleAll()
                     }
                     views.add(v)

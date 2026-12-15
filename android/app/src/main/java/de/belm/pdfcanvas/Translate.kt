@@ -162,7 +162,7 @@ class TranslatePanel(private val ctx: Context, private val onInsert: (String) ->
     private fun px(v: Float) = (v * d).toInt()
     private val prefs = ctx.getSharedPreferences("tr", Context.MODE_PRIVATE)
     private var from = prefs.getString("from", Tr.AUTO) ?: Tr.AUTO
-    private var to = prefs.getString("to", "en") ?: "en"
+    private var to = prefs.getString("to", null) ?: if (L.en) "de" else "en"
     private lateinit var input: EditText
     private lateinit var out: TextView
     private lateinit var status: TextView

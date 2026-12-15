@@ -132,7 +132,7 @@ class QuickBar(private val ctx: Context, private val calc: EtCalc, private val o
     private var mode: String? = null
     private val trPrefs = ctx.getSharedPreferences("tr", Context.MODE_PRIVATE)
     private var trTo: String
-        get() = trPrefs.getString("to", "en") ?: "en"
+        get() = trPrefs.getString("to", null) ?: if (L.en) "de" else "en"
         set(v) { trPrefs.edit().putString("to", v).apply() }
     /** Ergebnis der Übersetzung bzw. „übersetzen“-Vorschlag (für Enter). */
     private var trHit: String? = null
@@ -321,7 +321,8 @@ class QuickBar(private val ctx: Context, private val calc: EtCalc, private val o
                 is Tr.Result.Fail -> show(L.t("Nicht übersetzt"), r.msg, null)
             }
         }
-        go()
+        // erst übersetzen, wenn kurz nicht getippt wird (nicht bei jedem Buchstaben)
+        holder.postDelayed({ if (holder.isAttachedToWindow && input.text.toString() == token) go() }, 300)
     }
 
     private fun row(h: QuickSearch.Hit, first: Boolean, onClick: () -> Unit) = LinearLayout(ctx).apply {

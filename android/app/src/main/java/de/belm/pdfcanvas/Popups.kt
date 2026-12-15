@@ -1026,7 +1026,7 @@ class PopupUi(private val ctx: Context) {
         if (Ui.mono) { namedColors(parent, initial, presets, onPick); return }
         val hexRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val hex = EditText(ctx).apply {
-            setText(String.format("#%06X", initial and 0xFFFFFF))
+            setText(if (initial == 0) "" else String.format("#%06X", initial and 0xFFFFFF))   // 0 = keine Farbe
             setTextColor(Ui.TEXT); textSize = 15f
             typeface = android.graphics.Typeface.MONOSPACE
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
