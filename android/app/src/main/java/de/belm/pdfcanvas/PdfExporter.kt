@@ -169,9 +169,12 @@ object PdfExporter {
      * Eigene Lesezeichen als echte PDF-Lesezeichen (Xodo, Firefox zeigen sie). Hat das Skript schon ein Inhaltsverzeichnis,
      * kommen sie als Ordner „Lesezeichen“ dahinter – das Verzeichnis selbst bleibt, wie es ist.
      */
-    private fun bookmarks(doc: PDDocument, state: DocState) {
+    private fun bookmarks(doc: PDDocument, state: DocState, only: Set<Int>? = null) {
         if (state.bookmarks.isEmpty()) return
+        // bei einem Teil-Export fehlen die anderen Seiten schon: Position auf die neue Nummer umrechnen
         val marks = state.layout.withIndex().mapNotNull { (pos, ref) -> state.bookmarks[ref.id]?.let { pos to it } }
+            .filter { it.first < state.layout.size && (only == null || it.first in only) }
+            .map { (pos, name) -> (if (only == null) pos else only.count { it < pos }) to name }
             .filter { it.first < doc.numberOfPages }
         if (marks.isEmpty()) return
         val outline = doc.documentCatalog.documentOutline
@@ -339,6 +342,7 @@ object PdfExporter {
     private fun build(ctx: Context, src: File, state: DocState, tmp: File, opt: Options, incremental: Boolean): Result? {
         var widened = 0
         var items = 0
+        var pageCount = -1
         // große Skripte nicht ganz im Speicher halten (Export läuft alle 10 min, während geschrieben wird)
         // eigene Vorlagen (als Vektor-Form eingebettet), bis zum Speichern offen halten – und auch bei Fehlern wieder schließen
         val templates = HashMap<String, PDDocument>()
@@ -410,7 +414,8 @@ object PdfExporter {
                 m["subject"]?.let { info.subject = it.ifBlank { null } }
                 m["keywords"]?.let { info.keywords = it.ifBlank { null } }
             }
-            if (opt.embed) bookmarks(doc, state)
+            if (opt.embed) bookmarks(doc, state, opt.onlyPages)
+            pageCount = doc.numberOfPages
             val manifest = JSONObject().put("v", 1).put("n", doc.numberOfPages).put("pages", marks).toString()
             if (incremental) {
                 doc.documentInformation.setCustomMetadataValue(BASE_KEY, src.length().toString())
@@ -423,7 +428,8 @@ object PdfExporter {
                 doc.save(tmp)
             }
         } } finally { templates.values.forEach { runCatching { it.close() } } }
-        return Result(state.touched().size, widened, items, state.layout.size)
+        // Seiten der geschriebenen Datei (bei einem Teil-Export sind die anderen entfernt)
+        return Result(state.touched().size, widened, items, if (pageCount >= 0) pageCount else state.layout.size)
     }
 
     /**
@@ -693,7 +699,7 @@ object PdfExporter {
         return a
     }
 
-    private const val LINK_PREFIX = "pdfcanvas-link-"
+    internal const val LINK_PREFIX = "pdfcanvas-link-"
 
     private fun exportLinks(doc: PDDocument, state: DocState, opt: Options, crops: Map<Int, PDRectangle> = emptyMap()) {
         val n = doc.numberOfPages
@@ -838,9 +844,11 @@ object PdfExporter {
             if (!asAnnots) for (s in pg.strokes) if (s.tool != Tool.MARKER) drawPen(cs, s)
 
             // auf gedrehten Seiten bleibt Text im Seiteninhalt (ein Textfeld stünde in anderen Programmen quer)
-            if (!asAnnots || rot != 0 || !opt.textAnnots) for (t in pg.texts) if (t.kind != TextKind.NOTE) text(cs, t, fonts)
+            if (!asAnnots || rot != 0 || !opt.textAnnots) for (t in pg.texts) if (t.kind != TextKind.NOTE || opt.flatten) text(cs, t, fonts)
             // Graph-Objekte stehen immer im Seiteninhalt (eine Text-Anmerkung kann keine Kurven)
             else for (t in pg.texts) if (t.kind == TextKind.GRAPH) text(cs, t, fonts)
+            // eingebrannt: zusätzlich der Notiztext (Symbol + Text wie in der App) – Seitenbild und Druck zeigen sonst nur das Symbol
+            if (opt.flatten) for (t in pg.texts) if (t.kind == TextKind.NOTE && t.text.isNotBlank()) text(cs, t.noteBody(), fonts)
             cs.restoreGraphicsState()
         }
 
@@ -919,7 +927,8 @@ object PdfExporter {
         }
         // Notizen: immer als echte Notiz-Anmerkung (Symbol, Text im Aufklapp-Fenster) – wie in Xodo/Acrobat
         for ((ti, t) in pg.texts.withIndex()) {
-            if (t.kind != TextKind.NOTE || t.text.isBlank()) continue
+            // eingebrannt steht die Notiz schon im Seiteninhalt – keine Anmerkung dazu
+            if (t.kind != TextKind.NOTE || t.text.isBlank() || opt.flatten) continue
             val s = TextBox.NOTE_ICON_PT
             val (ax, ay) = toUser(t.x, t.y); val (bx, by) = toUser(t.x + s, t.y + s)
             val a = com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationText()

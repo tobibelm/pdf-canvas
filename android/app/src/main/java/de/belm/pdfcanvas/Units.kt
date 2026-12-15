@@ -54,8 +54,8 @@ internal object Units {
         s = s.replace('\u2126', 'Ω').replace('⋅', '·').replace('∙', '·').replace('•', '·')
         s = Regex("(?<=[0-9)])[xX](?=[0-9(])").replace(s, "×")   // „5x2“
         s = s.replace("||", "‖").replace('·', '×').replace('*', '×').replace(':', '÷').replace('/', '÷').replace('−', '-').replace('–', '-')
-        // Komma ist das Dezimalzeichen, ein Punkt zwischen Zahlen der Malpunkt
-        s = Regex("(?<=[0-9)])\\.(?=[0-9(])").replace(s, "×")
+        // Komma ist das Dezimalzeichen; ein Punkt zwischen Ziffern bleibt Dezimalpunkt (2.5 V), nur neben Klammern ist er Malpunkt
+        s = Regex("(?<=[0-9)])\\.(?=[(])|(?<![(])\\)\\.(?=[0-9])").replace(s, "×")
         return Regex("(?<=[0-9]),(?=[0-9])").replace(s, ".")
     }
 
@@ -280,6 +280,9 @@ internal object Units {
                 px = x; py = y
             }
         }
+        // Lösung 0 (z. B. „U = R·I“ mit U = 0 V): die Vorzeichenprobe sieht sie nicht, weil 0 nie abgetastet wird –
+        // nur als Rückfall, sonst verdrängte sie echte Lösungen (s = v·t + a·t²/2 mit s = 0)
+        if (g(0.0) == 0.0) return Sol(Q(0.0, d), dim != null)
         return null
     }
 }

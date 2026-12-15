@@ -126,6 +126,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     /** Liest Zeichenkästen dieser Originalseiten schon vorab (für sofortiges „Text markieren“). */
     var textPrefetch: ((srcs: Set<Int>, done: (Int, List<CharBox>) -> Unit) -> Unit)? = null
     internal val charLoading = HashSet<Int>()
+    /** Wer auf denselben Seitentext wartet (Seite ist schon im Lesen) – wird benachrichtigt, sobald er da ist. */
+    internal val charWaiters = HashMap<Int, MutableList<() -> Unit>>()
     /** Zählt Dokumentwechsel: späte Rückrufe fürs alte Dokument verwerfen. */
     internal var docGen = 0
 
@@ -137,7 +139,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         set(v) {
             field = v
             if (v && inkPointer != -1) cancelInk()
-            if (v) { resetDrags(); chipDown = -1; mainHandler.removeCallbacks(longPress) }
+            if (v) { resetDrags(); mainHandler.removeCallbacks(longPress) }
             invalidate()
         }
 
@@ -145,6 +147,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     internal fun resetDrags() {
         panning = false; rulerDrag = false
         tsDrag = 0; draftDrag = -1; colDrag = -1; rowDrag = -1; draftMove = false; draftWidth = false; cellDrag = false
+        velocity?.recycle(); velocity = null
     }
 
     internal var refs: List<PageRef> = emptyList()
@@ -247,7 +250,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     internal val selFill = Paint()
     /** Farben für Markierungen auf dem Papier folgen der Akzentfarbe (vor jedem Zeichnen frisch gesetzt). */
     internal fun accentPaints() {
-        val a = Ui.ACCENT_ON_PAPER
+        val a = paperAccent
         lassoPaint.color = a
         selFill.color = (a and 0xFFFFFF) or 0x14000000
     }
@@ -438,12 +441,14 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         canvasMax.fill(0f)
         clearSelection()
         clearSearchHighlight()
+        // Lernmodus gilt je Dokument: im neu geladenen nicht schon Markierungen verdecken
+        hideMarks = false; hideMarkColor = 0; marksOpen.clear()
         renderer = r
         doc = d
         docGen++
         startPage = page
         initialized = false
-        pictures.clear(); fresh.clear(); freshNodes.clear(); tiles.clear(); charCache.clear(); charLoading.clear()
+        pictures.clear(); fresh.clear(); freshNodes.clear(); tiles.clear(); charCache.clear(); charLoading.clear(); charWaiters.clear()
         visRefs = null
         relayout()
         startPage = page.coerceIn(0, max(0, sizes.size - 1))
@@ -680,7 +685,13 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         val p = currentPage(); val srcs = LinkedHashSet<Int>()
         for (q in intArrayOf(p, p + 1, p - 1)) refs.getOrNull(q)?.let { if (!it.blank && it.src !in charCache) srcs.add(it.src) }
         val gen = docGen
-        pf(srcs) { src, b -> if (gen == docGen) { charCache[src] = b; charLoading.remove(src); if (tsPage >= 0) tsRecompute() } }
+        pf(srcs) { src, b ->
+            if (gen == docGen) {
+                charCache[src] = b; charLoading.remove(src)
+                charWaiters.remove(src)?.toList()?.forEach { it() }
+                if (tsPage >= 0) tsRecompute()
+            }
+        }
     }
 
     /** Sichtbarer Teil von Seite [i] (samt Rand) in Seiten-Koordinaten. */
@@ -729,11 +740,16 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     private var groupsKey = 0L
     private var groupsCache: List<RectF> = emptyList()
 
-    /** Leinwand: getrennte Stellen mit Inhalt (für die Pfeile). Zwischengespeichert, solange sich die Anzahl der Objekte nicht ändert. */
+    /** Leinwand: getrennte Stellen mit Inhalt (für die Pfeile). Zwischengespeichert, solange Inhalt und Lage gleich bleiben. */
     fun canvasGroups(fresh: Boolean = false): List<RectF> {
         val d = doc ?: return emptyList()
         val p = d.layout.firstOrNull()?.let { d.peek(it.id) } ?: return emptyList()
-        val k = System.identityHashCode(p).toLong() * 31 + p.strokes.size * 7919L + p.texts.size * 104729L + p.images.size * 1299709L + p.highlights.size
+        var k = System.identityHashCode(p).toLong() * 31 + p.strokes.size * 7919L + p.texts.size * 104729L + p.images.size * 1299709L + p.highlights.size
+        // Lage mit in den Schlüssel: Verschieben/Skalieren/Umsortieren ändert die Anzahl nicht, wohl aber die Stellen
+        fun mix(v: Float) { k = k * 31 + java.lang.Float.floatToIntBits(v) }
+        for (s in p.strokes) { mix(s.minX); mix(s.minY); mix(s.maxX); mix(s.maxY) }
+        for (t in p.texts) { val b = t.bounds(); mix(b.left); mix(b.top); mix(b.right); mix(b.bottom) }
+        for (im in p.images) { mix(im.x); mix(im.y); mix(im.w); mix(im.h) }
         if (fresh || k != groupsKey) { groupsCache = p.contentGroups(); groupsKey = k }
         return groupsCache
     }
@@ -799,7 +815,10 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         val p = currentPage()
         if (p !in starts.indices) return p + dir
         var q = p
-        if (dir > 0) { while (q < starts.size && starts[q] == starts[p]) q++; return q.coerceAtMost(starts.size - 1) }
+        if (dir > 0) {
+            while (q < starts.size && starts[q] == starts[p]) q++
+            return if (q >= starts.size) p else q   // letzte Reihe: bleiben, nicht ans Ende der Reihe springen
+        }
         if (q == 0) return 0
         q--
         while (q > 0 && starts[q - 1] == starts[q]) q--
@@ -979,10 +998,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
 
     // ---- „+“ an den Seiten: Ränder/Papier einstellen ----
 
-    internal val chips = ArrayList<FloatArray>() // x, y, page
     internal val chipBg = Paint(Paint.ANTI_ALIAS_FLAG)
     internal val chipFg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    internal var chipDown = -1
     var showMarginChips = true
 
     // =====================================================================
@@ -1278,13 +1295,6 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         if (!initialized) return false
         trackPen(e)
         if (previewOnly) return previewTouch(e)
-        if (chipDown >= 0 && e.actionMasked != MotionEvent.ACTION_DOWN) {
-            if (e.actionMasked == MotionEvent.ACTION_UP) {
-                val p = chipDown; chipDown = -1; invalidate()
-                if (chipAt(e.x, e.y) == p) listener?.onMarginRequest(p)
-            } else if (e.actionMasked == MotionEvent.ACTION_CANCEL) { chipDown = -1; invalidate() }
-            return true
-        }
         if (inkPointer != -1 && mode == Mode.DRAW && cur != null) {
             if (HuaweiInk.available) HuaweiInk.record(e, inkPointer) else runCatching { predictor?.record(e) }
         }
@@ -1303,14 +1313,12 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
                 velocity?.recycle(); velocity = VelocityTracker.obtain()
                 mtOn = (tap3 || tap4) && mtDown(e, 0)
                 mtMax = 1; mtT = e.eventTime; mtUpT = 0L; mtScale = scale
-                chipDown = -1 // „+“ neben den Seiten gibt es nicht mehr (Rand & Seite: „+“ in der Leiste)
-                if (chipDown >= 0) { invalidate(); return true }
                 val wx = (e.x - tx) / scale; val wy = (e.y - ty) / scale
+                // Handballen: weder schieben noch antippen noch Menü – auch das Lineal nicht verschieben
+                if (palm(e, 0)) { panning = false; tapMoved = true; mainHandler.removeCallbacks(longPress); return true }
                 if (ruler.kind != Ruler.Kind.NONE && !isPen(e, 0) && !bigTouch(e, 0) && ruler.contains(wx, wy)) {
                     rulerDrag = true; rulerFx = wx; rulerFy = wy; return true
                 }
-                // Handballen: weder schieben noch antippen noch Menü
-                if (palm(e, 0)) { panning = false; tapMoved = true; mainHandler.removeCallbacks(longPress); return true }
                 // Tabelle im Entwurf: Spaltengrenze (oder ihr Griff darüber) anfassen = Breite ziehen
                 // Griff oben links am Entwurf: Feld/Tabelle verschieben
                 if (e.pointerCount == 1 && draftWidthHit(e.x, e.y)) { draftWidth = true; return true }
@@ -1391,6 +1399,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
                 if (inkPointer != -1 && mode == Mode.MOVE_SEL && inkIsFinger && !tapMoved && gt != null && e.eventTime - tapT < 400) {
                     mainHandler.removeCallbacks(longPress)
                     cancelInk(); clearSelection(); listener?.onTextRequest(gs.page, gt.x, gt.y, gt)
+                    velocity?.recycle(); velocity = null
                     return true
                 }
                 // UP trägt die letzte Position -> mitnehmen, sonst fehlt das Strichende
@@ -1582,6 +1591,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         // alles Ausstehende dieser Ansicht verwerfen (langes Drücken, Randscrollen, Vorab-Lesen …) – sonst liefe es
         // für ein schon geschlossenes Fenster weiter
         mainHandler.removeCallbacksAndMessages(null)
+        velocity?.recycle(); velocity = null
     }
 
     companion object {

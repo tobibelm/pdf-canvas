@@ -81,7 +81,17 @@ object FontLib {
         val clean = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
         require(clean.lowercase().endsWith(".ttf") || clean.lowercase().endsWith(".otf")) { L.t("Bitte eine .ttf- oder .otf-Datei wählen") }
         val dst = File(dir(ctx), clean)
-        ctx.contentResolver.openInputStream(uri).use { inp -> dst.outputStream().use { o -> requireNotNull(inp) { L.t("Datei nicht lesbar") }.copyTo(o) } }
+        val inp = ctx.contentResolver.openInputStream(uri) ?: throw IllegalArgumentException(L.t("Datei nicht lesbar"))
+        // erst vollständig in eine Zwischendatei schreiben: ein Abbruch darf keine leere/halbe Schrift hinterlassen
+        val tmp = File(dir(ctx), clean + ".tmp")
+        try {
+            inp.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+            if (dst.exists()) dst.delete()
+            if (!tmp.renameTo(dst)) { tmp.copyTo(dst, overwrite = true); tmp.delete() }
+        } catch (e: Throwable) {
+            tmp.delete()
+            throw e
+        }
         if (isCff(dst)) {
             dst.delete()
             throw IllegalArgumentException(L.t("Diese Schrift (OpenType mit CFF-Umrissen) lässt sich nicht in PDFs einbetten. Bitte die .ttf-Fassung wählen."))

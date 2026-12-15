@@ -184,9 +184,10 @@ object Ui {
         eink = em != "off"; einkColor = em == "color"
         applyTheme(nightOverride ?: isNightActive(ctx))
         val mono = eink && !einkColor
-        POSITIVE = if (mono) 0xFF000000.toInt() else 0xFF4CC38A.toInt()
-        WARN = if (mono) 0xFF000000.toInt() else 0xFFE5A04D.toInt()
-        NEGATIVE = if (mono) 0xFF000000.toInt() else 0xFFE5484D.toInt()
+        // E-Ink Schwarz-Weiß: schwarz; Farb-E-Ink: dunkle Töne (auf dem hellen E-Ink-Weiß sonst kaum zu lesen)
+        POSITIVE = if (mono) 0xFF000000.toInt() else if (eink) 0xFF1E6B45.toInt() else 0xFF4CC38A.toInt()
+        WARN = if (mono) 0xFF000000.toInt() else if (eink) 0xFF8A5300.toInt() else 0xFFE5A04D.toInt()
+        NEGATIVE = if (mono) 0xFF000000.toInt() else if (eink) 0xFFB3261E.toInt() else 0xFFE5484D.toInt()
         if (eink) {
             // E-Ink: weiß/schwarz, Flächen nur ganz hell, Linien kräftig, Akzent schwarz
             dark = false
@@ -220,6 +221,10 @@ object Ui {
 
     /** Akzent auf Papier: dunkler gemischt, damit Auswahl, Lasso und Lineal auf Weiß gut lesbar sind. */
     val ACCENT_ON_PAPER get() = Color.rgb((Color.red(ACCENT) * 0.62f).toInt(), (Color.green(ACCENT) * 0.62f).toInt(), (Color.blue(ACCENT) * 0.62f).toInt())
+    /** Akzent für Schrift/Symbole auf Flächen: im hellen Design abgedunkelt, sonst auf Weiß zu blass (E-Ink: der Akzent selbst). */
+    val ACCENT_TEXT get() = if (dark || eink) ACCENT else Color.rgb((Color.red(ACCENT) * 0.62f).toInt(), (Color.green(ACCENT) * 0.62f).toInt(), (Color.blue(ACCENT) * 0.62f).toInt())
+    /** Schrift auf einer Akzentfläche: dunkel, außer der Akzent ist selbst dunkel (E-Ink, dunkle Wahl) → weiß. */
+    fun onAccent(): Int = if (Color.luminance(ACCENT or 0xFF000000.toInt()) < 0.18f) 0xFFFFFFFF.toInt() else 0xFF141415.toInt()
 
     fun setAccent(ctx: Context, c: Int) {
         ACCENT = c or 0xFF000000.toInt()
@@ -318,21 +323,14 @@ class PopupUi(private val ctx: Context) {
     fun colors(parent: LinearLayout, colors0: IntArray, selected: Int, onCustom: (() -> Unit)? = null, onPick: (Int) -> Unit) {
         val colors = if (onCustom != null && colors0.size > 1) colors0.copyOf(colors0.size - 1) else colors0
         val swatches = ArrayList<View>()
-        // halbdurchsichtige Farben (Füllung): so zeigen, wie sie auf weißem Papier aussehen – auf dem dunklen Panel wirkten sie grau
-        fun onPaper(c: Int): Int {
-            val a = c ushr 24
-            if (a == 0 || a == 255) return c
-            fun ch(s: Int) = ((c shr s and 0xFF) * a + 255 * (255 - a)) / 255
-            return 0xFF000000.toInt() or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
-        }
         fun styleAll(sel: Int) {
             swatches.forEachIndexed { i, v ->
                 val c = colors[i]
                 val on = (c and 0xFFFFFF) == (sel and 0xFFFFFF)
                 v.background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(onPaper(if (Ui.mono) Ui.iconGray(c) else c))
-                    if (on) setStroke(px(2f), Ui.TEXT) else setStroke(px(1f), if (Color.luminance(c or 0xFF000000.toInt()) < 0.08f) 0x80EDEDED.toInt() else Ui.LINE_STRONG)
+                    setColor(onPaperColor(if (Ui.mono) Ui.iconGray(c) else c))
+                    if (on) setStroke(px(2f), Ui.TEXT) else setStroke(px(1f), if (Color.luminance(c or 0xFF000000.toInt()) < 0.08f) (if (Ui.dark) 0x80EDEDED.toInt() else 0x80141415.toInt()) else Ui.LINE_STRONG)
                 }
                 v.scaleX = if (on) 1.08f else 1f; v.scaleY = v.scaleX
                 if (c == 0) v.foreground = NoneMark(Ui.TEXT2)
@@ -377,19 +375,21 @@ class PopupUi(private val ctx: Context) {
      */
     private fun namedColors(parent: LinearLayout, initial: Int, presets: IntArray, onPick: (Int) -> Unit) {
         val rows = ArrayList<Pair<Int, TextView>>()
-        fun mark(sel: Int) = rows.forEach { (c, tv) -> tv.setTextColor(if ((c and 0xFFFFFF) == (sel and 0xFFFFFF)) Ui.TEXT else Ui.TEXT2); tv.paint.isFakeBoldText = (c and 0xFFFFFF) == (sel and 0xFFFFFF); tv.invalidate() }
+        fun same(c: Int, sel: Int) = c == sel || (c != 0 && sel != 0 && (c and 0xFFFFFF) == (sel and 0xFFFFFF))
+        fun mark(sel: Int) = rows.forEach { (c, tv) -> tv.setTextColor(if (same(c, sel)) Ui.TEXT else Ui.TEXT2); tv.paint.isFakeBoldText = same(c, sel); tv.invalidate() }
         val seen = HashSet<String>()
         for (c in presets) {
-            if (c == 0) continue
+            // 0 = keine Farbe (z. B. Formfüllung) bleibt wählbar – sonst ließe sie sich in E-Ink nicht mehr abwählen
             // gleiche Namen (zwei Blautöne) nur einmal, sonst stehen zwei „Blau“ untereinander
-            var name = Ui.colorName(c)
+            var name = if (c == 0) L.t("Keine Füllung") else Ui.colorName(c)
             if (!seen.add(name)) { var k = 2; while (!seen.add("$name $k")) k++; name = "$name $k" }
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = px(44f)
                 background = ctx.getDrawable(R.drawable.bar_button)
             }
-            row.addView(View(ctx).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.iconGray(c) or 0xFF000000.toInt()); setStroke(px(1f), Ui.LINE_STRONG) } },
-                LinearLayout.LayoutParams(px(22f), px(22f)).apply { marginEnd = px(12f) })
+            val chart = View(ctx).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (c == 0) 0 else Ui.iconGray(c) or 0xFF000000.toInt()); setStroke(px(1f), Ui.LINE_STRONG) } }
+            if (c == 0) chart.foreground = NoneMark(Ui.TEXT2)
+            row.addView(chart, LinearLayout.LayoutParams(px(22f), px(22f)).apply { marginEnd = px(12f) })
             val tv = TextView(ctx).apply { text = name; textSize = 15f }
             row.addView(tv, LinearLayout.LayoutParams(0, -2, 1f))
             row.setOnClickListener { mark(c); onPick(c) }
@@ -399,7 +399,7 @@ class PopupUi(private val ctx: Context) {
         mark(initial)
     }
 
-    fun colorRow(parent: LinearLayout, color: Int, label: String = L.t("Farbe"), onClick: () -> Unit): View {
+    fun colorRow(parent: LinearLayout, color: Int, label: String = L.t("Farbe"), none: Boolean = false, onClick: () -> Unit): View {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             minimumHeight = px(44f)
@@ -409,13 +409,20 @@ class PopupUi(private val ctx: Context) {
         row.addView(TextView(ctx).apply { text = label; textSize = 15f; setTextColor(Ui.TEXT) },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         // E-Ink Schwarz-Weiß: Farbe als Wort (man sieht sie ja nicht) und das Feld in Grau
-        if (Ui.mono) row.addView(TextView(ctx).apply { text = Ui.colorName(color); textSize = 15f; setTextColor(Ui.TEXT2) },
+        if (Ui.mono) row.addView(TextView(ctx).apply { text = if (none) L.t("Keine Füllung") else Ui.colorName(color); textSize = 15f; setTextColor(Ui.TEXT2) },
             LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(10f) })
         row.addView(View(ctx).apply {
-            val shown = if (Ui.mono) Ui.iconGray(color) else color
-            // dunkle Farben (Schwarz) bekommen einen hellen Ring, sonst verschwinden sie auf dem dunklen Panel
-            val dark = Color.luminance(shown or 0xFF000000.toInt()) < 0.08f
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(shown or 0xFF000000.toInt()); setStroke(px(if (dark) 1.5f else 1f), if (dark) 0x80EDEDED.toInt() else Ui.LINE_STRONG) }
+            if (none) {
+                // „Keine Füllung“: leerer Ring mit Schrägstrich statt einer Farbe
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0); setStroke(px(1f), Ui.LINE_STRONG) }
+                foreground = NoneMark(Ui.TEXT2)
+            } else {
+                // halbdurchsichtige Farben (Füllung) so zeigen, wie sie auf dem Papier ankommen
+                val shown = if (Ui.mono) Ui.iconGray(color) else onPaperColor(color)
+                // dunkle Farben (Schwarz) bekommen einen hellen Ring (im hellen Design einen dunklen), sonst verschwinden sie auf der Fläche
+                val dark = Color.luminance(shown or 0xFF000000.toInt()) < 0.08f
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(shown or 0xFF000000.toInt()); setStroke(px(if (dark) 1.5f else 1f), if (dark) (if (Ui.dark) 0x80EDEDED.toInt() else 0x80141415.toInt()) else Ui.LINE_STRONG) }
+            }
         }, LinearLayout.LayoutParams(px(24f), px(24f)))
         row.addView(ImageView(ctx).apply { setImageResource(R.drawable.ic_goto); imageTintList = ColorStateList.valueOf(Ui.MUTED) },
             LinearLayout.LayoutParams(px(16f), px(16f)).apply { marginStart = px(8f) })
@@ -464,7 +471,7 @@ class PopupUi(private val ctx: Context) {
     /** Schieber mit Beschriftung. [fmt] formatiert den Wert für die Anzeige. */
     fun slider(
         parent: LinearLayout, label: String, min: Float, max: Float, value: Float,
-        log: Boolean, fmt: (Float) -> String, onChange: (Float) -> Unit,
+        log: Boolean, fmt: (Float) -> String, parse: ((String) -> Float?)? = null, onChange: (Float) -> Unit,
     ): SeekBar {
         val compact = ctx.resources.displayMetrics.widthPixels < px(420f)
         val row = LinearLayout(ctx).apply {
@@ -488,6 +495,8 @@ class PopupUi(private val ctx: Context) {
         /** Getippter Wert (begrenzt) oder null, wenn keine Zahl dasteht. */
         fun typed(): Float? {
             val raw = v.text.toString()
+            // eigene Schreibweise (z. B. Uhrzeit „20:00“): die Anzeige lässt sich nicht als einfache Zahl lesen
+            if (parse != null) return parse(raw)?.coerceIn(min, max)
             val num = Regex("-?[0-9]+([.,][0-9]+)?").find(raw)?.value?.replace(',', '.')?.toFloatOrNull() ?: return null
             // Prozent-Schieber (Anzeige „… %“): getippte Zahl ist immer Prozent, auch ohne „%“ („50“ = 50 %)
             // am Höchstwert erkennen, ob es ein Prozent-Schieber ist (der Startwert kann z. B. „aus“ heißen)
@@ -535,7 +544,7 @@ class PopupUi(private val ctx: Context) {
             progress = if (log) ToolConfig.toSlider(value, min, max) else (((value - min) / (max - min)) * 1000).toInt()
             progressTintList = ColorStateList.valueOf(Ui.ACCENT)
             thumbTintList = ColorStateList.valueOf(Ui.TEXT)
-            progressBackgroundTintList = ColorStateList.valueOf(if (Ui.dark) 0xFF4A4A4F.toInt() else 0xFFC5C9D3.toInt())
+            progressBackgroundTintList = ColorStateList.valueOf(Ui.RAISED)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
                     if (!fromUser) return
@@ -567,7 +576,7 @@ class PopupUi(private val ctx: Context) {
             isChecked = checked
             val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
             thumbTintList = ColorStateList(states, intArrayOf(Ui.TEXT, Ui.TEXT2))
-            trackTintList = ColorStateList(states, intArrayOf(Ui.ACCENT, if (Ui.dark) 0xFF3A3A3E.toInt() else 0xFFC5C9D3.toInt()))
+            trackTintList = ColorStateList(states, intArrayOf(Ui.ACCENT, Ui.RAISED))
             setOnCheckedChangeListener { _, b -> onChange(b) }
         }
         row.addView(sw)
@@ -684,7 +693,7 @@ class PopupUi(private val ctx: Context) {
 
     /** Knopf: [primary] = helles Papierweiß mit dunkler Schrift (eine Hauptaktion pro Panel), sonst ruhig. */
     /** Auswahlfeld „Text ▾“: antippen zeigt die Liste. */
-    fun dropdown(label: String, items: List<String>, size: Float = 15f, pick: (Int) -> Unit) = TextView(ctx).apply {
+    fun dropdown(label: String, items: List<String>, size: Float = 15f, selected: Int = -1, pick: (Int) -> Unit) = TextView(ctx).apply {
         text = "$label  ▾"; textSize = size; setTextColor(Ui.TEXT); gravity = Gravity.CENTER_VERTICAL; maxLines = 1
         background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 10 * d; setStroke(px(1f), Ui.LINE_STRONG) }
         foreground = ctx.getDrawable(R.drawable.bar_button)
@@ -693,11 +702,12 @@ class PopupUi(private val ctx: Context) {
             // eigene Liste im App-Stil (das Android-Menü ist dunkel und holt die Statusleiste herein); lange Listen scrollen
             lateinit var pw: android.widget.PopupWindow
             val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(px(6f), px(6f), px(6f), px(6f)) }
+            val picked = if (selected in items.indices) selected else items.indexOf(label)
             items.forEachIndexed { i, s ->
-                val chosen = s == label
+                val chosen = i == picked
                 list.addView(TextView(ctx).apply {
                     text = s; textSize = 16f; gravity = Gravity.CENTER_VERTICAL
-                    setTextColor(if (chosen) Ui.ACCENT else Ui.TEXT)
+                    setTextColor(if (chosen) Ui.ACCENT_TEXT else Ui.TEXT)
                     setPadding(px(14f), 0, px(24f), 0)
                     background = if (chosen) android.graphics.drawable.LayerDrawable(arrayOf(
                         GradientDrawable().apply { setColor((Ui.ACCENT and 0xFFFFFF) or 0x2E000000); cornerRadius = 8 * d },
@@ -718,7 +728,7 @@ class PopupUi(private val ctx: Context) {
             (ctx as? EditorActivity)?.keepImmersive(scroll)
             pw.showAsDropDown(v)
             // gewählten Eintrag gleich sichtbar
-            items.indexOf(label).takeIf { it > 3 }?.let { i -> scroll.post { scroll.scrollTo(0, px(40f) * (i - 2)) } }
+            picked.takeIf { it > 3 }?.let { i -> scroll.post { scroll.scrollTo(0, px(40f) * (i - 2)) } }
         }
     }
 
@@ -904,7 +914,7 @@ class PopupUi(private val ctx: Context) {
                 val sel = k == i
                 it.background = if (sel) GradientDrawable().apply { setColor(Ui.RAISED); cornerRadius = 8 * d; setStroke(px(1f), Ui.LINE_STRONG) }
                 else ctx.getDrawable(R.drawable.bar_button)
-                (it.getChildAt(0) as ImageView).imageTintList = ColorStateList.valueOf(if (sel) Ui.ACCENT else Ui.TEXT2)
+                (it.getChildAt(0) as ImageView).imageTintList = ColorStateList.valueOf(if (sel) Ui.ACCENT_TEXT else Ui.TEXT2)
                 (it.getChildAt(1) as TextView).apply { setTextColor(if (sel) Ui.TEXT else Ui.TEXT2); typeface = if (sel) medium else android.graphics.Typeface.DEFAULT }
             }
             content.removeAllViews(); scroll.scrollTo(0, 0)
@@ -974,7 +984,12 @@ class PopupUi(private val ctx: Context) {
         val holder = FrameLayout(ctx).apply { addView(row, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)) }
         val dlg = android.app.AlertDialog.Builder(ctx).setView(holder).setCancelable(false).create()
         dlg.window?.setBackgroundDrawable(GradientDrawable().apply { setColor(0) })
+        // wie showCentered(): Vollbild der Activity übernehmen, erst ohne Fokus zeigen – sonst holt der Dialog die Systemleisten zurück
+        @Suppress("DEPRECATION")
+        (ctx as? android.app.Activity)?.window?.decorView?.systemUiVisibility?.let { dlg.window?.decorView?.systemUiVisibility = it }
+        dlg.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         dlg.show()
+        dlg.window?.decorView?.post { if (dlg.isShowing) dlg.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) }
         return dlg
     }
 
@@ -996,7 +1011,7 @@ class PopupUi(private val ctx: Context) {
         button(l, left) { onLeft() }
         button(r, right, primary = !danger) { onRight() }.apply {
             if (danger) {
-                setTextColor(0xFFFFFFFF.toInt()); typeface = medium
+                setTextColor(if (Color.luminance(Ui.NEGATIVE or 0xFF000000.toInt()) > 0.18f) 0xFF141415.toInt() else 0xFFFFFFFF.toInt()); typeface = medium
                 background = GradientDrawable().apply { setColor(Ui.NEGATIVE); cornerRadius = 10 * d }
             }
         }
@@ -1020,7 +1035,7 @@ class PopupUi(private val ctx: Context) {
         }
         bindIme(hex)
         val sample = View(ctx)
-        fun showSample(c: Int) { sample.background = GradientDrawable().apply { setColor(c or 0xFF000000.toInt()); cornerRadius = 8 * d; setStroke(px(1.5f), Ui.TEXT2) } }
+        fun showSample(c: Int) { sample.background = GradientDrawable().apply { setColor(onPaperColor(c)); cornerRadius = 8 * d; setStroke(px(1.5f), Ui.TEXT2) } }
         showSample(initial)
         hexRow.addView(hex, LinearLayout.LayoutParams(px(120f), LinearLayout.LayoutParams.WRAP_CONTENT))
         hexRow.addView(sample, LinearLayout.LayoutParams(0, px(32f), 1f).apply { marginStart = px(16f) })
@@ -1052,6 +1067,8 @@ class ColorWheel(context: Context, initial: Int, private val onChange: (Int) -> 
     private val hsv = FloatArray(3).also { Color.colorToHSV(initial, it) }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    // doppelter Marker (dunkler Rand + weißer Kern): sichtbar auch auf weißem Feld und auf hellem Gelb
+    private val markerEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x99000000.toInt(); strokeWidth = 5.5f * d }
     private val marker = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 3 * d }
     private val sq = RectF()
     private var cx = 0f; private var cy = 0f; private var rOut = 0f; private var rIn = 0f
@@ -1080,8 +1097,10 @@ class ColorWheel(context: Context, initial: Int, private val onChange: (Int) -> 
         fill.shader = null
         val a = Math.toRadians(hsv[0].toDouble())
         val rm = (rOut + rIn) / 2
-        c.drawCircle(cx + rm * cos(a).toFloat(), cy + rm * sin(a).toFloat(), (rOut - rIn) / 2 - 2 * d, marker)
-        c.drawCircle(sq.left + hsv[1] * sq.width(), sq.top + (1 - hsv[2]) * sq.height(), 9 * d, marker)
+        val rx = cx + rm * cos(a).toFloat(); val ry = cy + rm * sin(a).toFloat(); val rr = (rOut - rIn) / 2 - 2 * d
+        c.drawCircle(rx, ry, rr, markerEdge); c.drawCircle(rx, ry, rr, marker)
+        val sx = sq.left + hsv[1] * sq.width(); val sy = sq.top + (1 - hsv[2]) * sq.height()
+        c.drawCircle(sx, sy, 9 * d, markerEdge); c.drawCircle(sx, sy, 9 * d, marker)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -1245,7 +1264,7 @@ object Calibration {
         lateinit var dlg: AlertDialog
         ui.header(box, L.t("Stiftdruck kalibrieren"), onClose = { dlg.dismiss() })
         ui.hint(box, L.t("Ein paar Wörter schreiben, so fest wie sonst auch – Bereich und Härte stellen sich dabei von selbst ein."))
-        val live = TextView(ctx).apply { textSize = 13f; setTextColor(Ui.ACCENT); setPadding(0, (6 * ui.d).toInt(), 0, 0) }
+        val live = TextView(ctx).apply { textSize = 13f; setTextColor(Ui.ACCENT_TEXT); setPadding(0, (6 * ui.d).toInt(), 0, 0) }
         box.addView(live)
         lateinit var pad: CalibrationPad
         var sawFinger = false
@@ -1334,9 +1353,16 @@ fun View.dropOpen(fromTop: Boolean, fromH: Int, toH: Int, r: Float, onStep: ((Fl
     outlineProvider = object : android.view.ViewOutlineProvider() {
         override fun getOutline(v: View, o: android.graphics.Outline) {
             val h = cur.toInt().coerceIn(0, v.height)
-            val half = (v.width * open / 2).toInt(); val cx = v.width / 2
+            // mindestens 1 px breit/hoch: setRoundRect lehnt left >= right bzw. top >= bottom ab (vor dem ersten Layout, width 0)
+            val half = maxOf(1, (v.width * open / 2).toInt()); val cx = v.width / 2
             // an der Naht über den Rand hinaus, damit dort keine Rundung sichtbar ist
-            if (fromTop) o.setRoundRect(cx - half, -r.toInt(), cx + half, h, r) else o.setRoundRect(cx - half, v.height - h, cx + half, v.height + r.toInt(), r)
+            if (fromTop) {
+                val top = -r.toInt()
+                o.setRoundRect(cx - half, top, cx + half, maxOf(h, top + 1), r)
+            } else {
+                val top = v.height - h
+                o.setRoundRect(cx - half, top, cx + half, maxOf(v.height + r.toInt(), top + 1), r)
+            }
         }
     }
     // Inhalt blendet mit und gleitet dabei ein paar dp aus der Leiste heraus
@@ -1405,6 +1431,14 @@ class SpectrumDrawable(private val inner: Int?, private val hole: Int) : android
 }
 
 /** „Keine Farbe“: Schrägstrich über dem leeren Kreis. */
+/** Halbdurchsichtige Farbe (Füllung) so zeigen, wie sie auf weißem Papier ankommt – auf dem Panel wirkte sie grau/anders. */
+internal fun onPaperColor(c: Int): Int {
+    val a = c ushr 24
+    if (a == 0 || a == 255) return c
+    fun ch(s: Int) = ((c shr s and 0xFF) * a + 255 * (255 - a)) / 255
+    return 0xFF000000.toInt() or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+}
+
 class NoneMark(private val color: Int) : android.graphics.drawable.Drawable() {
     private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE; strokeCap = android.graphics.Paint.Cap.ROUND }
     override fun draw(c: android.graphics.Canvas) {

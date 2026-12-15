@@ -12,6 +12,15 @@ import kotlin.math.roundToInt
 
 // Einstellungs-Rubriken, die Editor und Bibliothek teilen: Vorlesen und Design.
 
+/** „20:00“ oder „20“ → halbe Stunden (40) für die Uhrzeit-Schieber; null, wenn keine Uhrzeit dasteht. */
+internal fun halfHours(raw: String): Float? {
+    val m = Regex("^(\\d{1,2})(?:[:.,](\\d{2}))?$").find(raw.trim()) ?: return null
+    val h = m.groupValues[1].toIntOrNull() ?: return null
+    val mi = m.groupValues[2].toIntOrNull() ?: 0
+    if (mi !in 0..59) return null
+    return (h * 60 + mi) / 30f
+}
+
 /** Rubrik „Ansicht“ der Bibliothek: Design (Hell/Dunkel/System/Uhrzeit), Statusleiste, Akzent. [changed]: Farben neu anwenden. */
 internal fun buildLibraryViewSettings(act: Activity, ui: PopupUi, card: LinearLayout, prefs: SharedPreferences, changed: () -> Unit, reopen: () -> Unit) {
     languageSetting(act, ui, card)
@@ -23,10 +32,10 @@ internal fun buildLibraryViewSettings(act: Activity, ui: PopupUi, card: LinearLa
         changed(); reopen()
     }
     if (cur == "time") {
-        ui.slider(card, L.t("Dunkel ab"), 0f, 47.5f, prefs.getInt("nightFrom", 20 * 60) / 30f, false, { hhmm(it.roundToInt() * 30) }) {
+        ui.slider(card, L.t("Dunkel ab"), 0f, 47.5f, prefs.getInt("nightFrom", 20 * 60) / 30f, false, { hhmm(it.roundToInt() * 30) }, ::halfHours) {
             prefs.edit().putInt("nightFrom", it.roundToInt() * 30).apply(); changed()
         }
-        ui.slider(card, L.t("Hell ab"), 0f, 47.5f, prefs.getInt("nightTo", 7 * 60) / 30f, false, { hhmm(it.roundToInt() * 30) }) {
+        ui.slider(card, L.t("Hell ab"), 0f, 47.5f, prefs.getInt("nightTo", 7 * 60) / 30f, false, { hhmm(it.roundToInt() * 30) }, ::halfHours) {
             prefs.edit().putInt("nightTo", it.roundToInt() * 30).apply(); changed()
         }
     }

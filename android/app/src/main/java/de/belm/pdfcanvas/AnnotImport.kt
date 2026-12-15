@@ -400,7 +400,7 @@ object AnnotImport {
         val embedAll = embed && seen == null && !flagged
         var embedded = false
         if (seen == "1" && flagged) return false
-        if (seen == null && !PdfExporter.mayHaveAnnots(src)) { mark.writeText("0"); return false }
+        if (seen == null && !PdfExporter.mayHaveAnnots(src)) { runCatching { mark.writeText("0") }; return false }
         val t0 = android.os.SystemClock.elapsedRealtime()
         var convertible = false
         var wrote = false
@@ -436,6 +436,7 @@ object AnnotImport {
                     }
                     state.annots = true
                     if (keep.isNotEmpty()) runCatching { keepFile(ctx, sha).writeText(keep.joinToString("\n")) }
+                    else runCatching { keepFile(ctx, sha).delete() }   // sonst blieben alte Einträge stehen (Notiz + Anmerkung doppelt in der PDF)
                     store.backupInk(sha)
                     store.saveInk(state.toJsonText(maxOf(System.currentTimeMillis(), store.inkSavedAt(sha) + 1)), sha)
                     wrote = true

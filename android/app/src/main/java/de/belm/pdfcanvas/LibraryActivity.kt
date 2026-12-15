@@ -53,6 +53,7 @@ class LibraryActivity : Activity() {
     private lateinit var grid: LibraryGrid
     private lateinit var viewToggle: ImageView
     private lateinit var themeBtn: ImageView
+    private lateinit var toolsBtn: ImageView
     private val gridMode get() = getSharedPreferences("library", MODE_PRIVATE).getBoolean("grid", false)
     private val net = Executors.newSingleThreadExecutor()
     /** Liste auffrischen, Aufräumen – getrennt von Downloads, damit nichts aufeinander wartet. */
@@ -81,6 +82,13 @@ class LibraryActivity : Activity() {
             saved?.let { photos.clear(); photos.addAll(it) }
             photoFile = b.getString("photoFile")?.let(::File)
             relink = b.getString("relink")?.let(Uri::parse)
+            // Dateiauswahl war offen, als die Activity neu gebaut wurde: Auftrag wieder aufnehmen
+            pendingTool = b.getString("pendingTool")?.let { n -> runCatching { PdfTool.valueOf(n) }.getOrNull() }
+            pendingSave = b.getString("pendingSave")?.let(::File)
+            b.getString("newLabel")?.let { l ->
+                newTarget = NewHere(b.getString("newTree")?.let(Uri::parse), b.getString("newDocId"),
+                    b.getString("newAcc"), b.getString("newFolder"), l)
+            }
         }
         setContentView(R.layout.activity_library)
         L.tree(findViewById(android.R.id.content))
@@ -204,7 +212,7 @@ class LibraryActivity : Activity() {
         }
         header.addView(searchBtn, 3, LinearLayout.LayoutParams((40 * ui.d).toInt(), (40 * ui.d).toInt()).apply { marginEnd = (8 * ui.d).toInt() })
         // PDF-Werkzeuge: alles zum Bearbeiten ganzer PDFs an einer Stelle
-        val toolsBtn = ImageView(this).apply {
+        toolsBtn = ImageView(this).apply {
             setImageResource(R.drawable.ic_tools); contentDescription = L.t("PDF-Werkzeuge"); tooltipText = L.t("PDF-Werkzeuge")
             imageTintList = ColorStateList.valueOf(Ui.TEXT2)
             setPadding((10 * ui.d).toInt(), (10 * ui.d).toInt(), (10 * ui.d).toInt(), (10 * ui.d).toInt())
@@ -232,6 +240,16 @@ class LibraryActivity : Activity() {
         outState.putParcelableArrayList("photos", ArrayList(photos))
         photoFile?.let { outState.putString("photoFile", it.path) }
         relink?.let { outState.putString("relink", it.toString()) }
+        pendingTool?.let { outState.putString("pendingTool", it.name) }
+        pendingSave?.let { outState.putString("pendingSave", it.path) }
+        // „+“ in einem Ordner: die neue PDF soll auch nach einem Neustart (Kamera!) dorthin
+        newTarget?.let { t ->
+            outState.putString("newTree", t.tree?.toString())
+            outState.putString("newDocId", t.docId)
+            outState.putString("newAcc", t.acc)
+            outState.putString("newFolder", t.folder)
+            outState.putString("newLabel", t.label)
+        }
     }
 
     private fun openRecent(r: Store.Recent) {
@@ -297,11 +315,22 @@ class LibraryActivity : Activity() {
                     val isLocal = r.uri.startsWith("local:")
                     fun exec(move: Boolean) {
                         work(if (move) L.t("Verschiebe …") else L.t("Kopiere …"), {
+                            // Ziel ist der Ordner, in dem die Datei schon liegt: sonst entstünde eine Kopie mit dem alten Namen
+                            if (move && srcUri != null) {
+                                val srcDoc = runCatching { android.provider.DocumentsContract.getDocumentId(srcUri) }.getOrNull()
+                                if (srcDoc != null && Folders.children(this, dstTree, dstDocId).any { it.docId == srcDoc })
+                                    throw IllegalStateException(L.t("Die Datei liegt schon in diesem Ordner"))
+                            }
                             // die echte PDF (nicht die Anzeige-Kopie mit eingebrannten fremden Anmerkungen) – gleiche Bytes wie das Dokument
                             val src = store.pdfFile(r.sha)
                             val name = if (r.name.endsWith(".pdf", true)) r.name else "${r.name}.pdf"
+                            // Kopie mit Notizen: die aktuell gespeicherte Fassung (exportUri) nehmen, wenn es keine offenen Änderungen gibt
+                            val exp = if (!move && !getSharedPreferences("editor", MODE_PRIVATE).getBoolean("pdfDirty_${r.sha}", false))
+                                r.exportUri?.takeIf { it.startsWith("content:") }?.let(Uri::parse)?.takeIf { Folders.covers(this, it) } else null
                             // Verschieben einer echten Datei: genau diese Datei bewegen (nicht die saubere App-Kopie) und erst danach die Quelle löschen
                             val dst = if (move && srcUri != null) Folders.moveBetweenTrees(this, srcUri, name, dstTree, dstDocId)
+                                else if (exp != null) runCatching { Folders.copyFromUriInto(this, exp, dstTree, dstDocId, name) }
+                                    .getOrElse { Folders.copyFileInto(this, src, dstTree, dstDocId, name) }
                                 else Folders.copyFileInto(this, src, dstTree, dstDocId, name)
                             if (move) {
                                 if (srcUri != null) {
@@ -448,6 +477,7 @@ class LibraryActivity : Activity() {
                 if (dead()) return@post
                 pd?.dismiss()
                 val rel = r.getOrNull()
+                if (r.isSuccess) Updater.markChecked(this)
                 when {
                     r.isFailure -> if (!quiet) toast(L.t("Keine Verbindung zu GitHub: {0}", r.exceptionOrNull()?.deutsch()))
                     rel == null || !Updater.newer(rel.version, Updater.installed(this)) -> if (!quiet) toast(L.t("Du hast die neueste Version"))
@@ -505,9 +535,13 @@ class LibraryActivity : Activity() {
                 ui.dialog(title, width = 400) { c, close ->
                     ui.listRow(c, R.drawable.ic_undo, L.t("Wiederherstellen"), if (t.pdf == null) L.t("Notizen erscheinen, sobald du die PDF wieder öffnest") else L.t("zurück in die Bibliothek")) {
                         close()
-                        var ok = false
+                        var ok: Boolean? = null   // null = Ausnahme, Meldung kam schon von work()
                         work(L.t("Stelle wieder her …"), { ok = store.restore(t) }) {
-                            toast(if (ok) L.t("Wiederhergestellt") else L.t("Das Dokument ist schon wieder in der Bibliothek – nichts überschrieben"))
+                            when (ok) {
+                                true -> toast(L.t("Wiederhergestellt"))
+                                false -> toast(L.t("Das Dokument ist schon wieder in der Bibliothek – nichts überschrieben"))
+                                null -> {}
+                            }
                             refresh(); reload()
                         }
                     }
@@ -522,8 +556,11 @@ class LibraryActivity : Activity() {
             }
         }
         ui.divider(card)
-        ui.listRow(card, R.drawable.ic_delete, L.t("Papierkorb leeren"), L.t("{0} Einträge endgültig löschen", items.size)) {
-            ui.confirm(L.t("Papierkorb leeren?"), L.t("Alle {0} Einträge werden endgültig gelöscht und lassen sich nicht mehr zurückholen.", items.size), L.t("Leeren"), danger = true) {
+        ui.listRow(card, R.drawable.ic_delete, L.t("Papierkorb leeren"),
+            if (items.size == 1) L.t("1 Eintrag endgültig löschen") else L.t("{0} Einträge endgültig löschen", items.size)) {
+            ui.confirm(L.t("Papierkorb leeren?"),
+                if (items.size == 1) L.t("Der Eintrag wird endgültig gelöscht und lässt sich nicht mehr zurückholen.")
+                else L.t("Alle {0} Einträge werden endgültig gelöscht und lassen sich nicht mehr zurückholen.", items.size), L.t("Leeren"), danger = true) {
                 work(L.t("Leere Papierkorb …"), { items.forEach { store.purge(it) } }) { toast(L.t("Papierkorb geleert")); reload() }
             }
         }
@@ -591,6 +628,7 @@ class LibraryActivity : Activity() {
         viewToggle.imageTintList = ColorStateList.valueOf(Ui.TEXT2)
         themeBtn.imageTintList = ColorStateList.valueOf(Ui.TEXT2)
         searchBtn.imageTintList = ColorStateList.valueOf(Ui.TEXT2)
+        toolsBtn.imageTintList = ColorStateList.valueOf(Ui.TEXT2)
         ui.styleInput(searchBox)
         searchBox.setPadding(px(12f), 0, px(12f), 0)
         fun styleSec(b: Button?) {
@@ -790,7 +828,7 @@ class LibraryActivity : Activity() {
             ui.button(c, L.t("Umbenennen"), primary = true) {
                 val n = f.text.toString().trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
                 if (n.isEmpty()) return@button
-                close(); ok(if (pdf) "$n.pdf" else n)
+                close(); ok(if (pdf && !n.endsWith(".pdf", true)) "$n.pdf" else n)
             }
         }
     }
@@ -1082,7 +1120,7 @@ class LibraryActivity : Activity() {
         val card = ui.card(320)
         lateinit var pop: android.widget.PopupWindow
         fun row(icon: Int, label: String, meta: String?, f: () -> Unit) = ui.listRow(card, icon, label, meta) { pop.dismiss(); f() }
-        row(R.drawable.ic_file_add, L.t("Neue PDF"), L.t("Karo, Linien …")) { notebookDialog() }
+        row(R.drawable.ic_file_add, L.t("Heft / Notizbuch"), L.t("Karo, Linien …")) { notebookDialog() }
         row(R.drawable.ic_grid, L.t("Unendliche Leinwand"), L.t("in alle Richtungen, nur in der App")) { canvasDialog() }
         // „PDF aus“ mit zwei beschrifteten Knöpfen – so sieht man gleich, dass es Bild UND Kamera gibt
         card.addView(LinearLayout(this).apply {
@@ -1110,7 +1148,10 @@ class LibraryActivity : Activity() {
         card.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         // Vollbild-Flags der Bibliothek ans Popup-Fenster geben – sonst kam beim Aufklappen die Statusleiste herunter
         @Suppress("DEPRECATION") val flags = window.decorView.systemUiVisibility
-        @Suppress("DEPRECATION") card.systemUiVisibility = flags
+        // Anmerkung an einer Zuweisung war nur geduldet (und wird in neuerem Kotlin ein Fehler) – darum über eine Funktion
+        @Suppress("DEPRECATION")
+        fun applyFullscreen(v: View) { v.systemUiVisibility = flags }
+        applyFullscreen(card)
         card.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             @Suppress("DEPRECATION") override fun onViewAttachedToWindow(a: View) { a.rootView.systemUiVisibility = flags }
             override fun onViewDetachedFromWindow(a: View) {}
@@ -1132,7 +1173,7 @@ class LibraryActivity : Activity() {
 
     private fun newMenu() {
         ui.dialog(L.t("Neue PDF")) { c, close ->
-            ui.listRow(c, R.drawable.ic_file_add, L.t("Leere PDF"), L.t("Karo, Linien …")) { close(); notebookDialog() }
+            ui.listRow(c, R.drawable.ic_file_add, L.t("Heft / Notizbuch"), L.t("Karo, Linien …")) { close(); notebookDialog() }
             ui.listRow(c, R.drawable.ic_image, L.t("PDF aus Bild"), L.t("Galerie")) { close(); pickImages() }
             ui.listRow(c, R.drawable.ic_camera, L.t("PDF aus Foto"), L.t("Kamera")) { close(); photos.clear(); takePhoto() }
         }
@@ -1344,7 +1385,11 @@ class LibraryActivity : Activity() {
             ui.button(c, L.t("Aufteilen"), primary = true) {
                 val parts = if (mode == 0) PdfTools.parseRanges(list.text.toString(), pages)
                     else every.text.toString().toIntOrNull()?.takeIf { it in 1..pages }?.let { PdfTools.everyN(it, pages) }
-                if (parts == null) { toast(L.t("Bitte Bereiche wie „1-3, 4-7“ eingeben (1 bis {0})", pages)); return@button }
+                if (parts == null) {
+                    toast(if (mode == 0) L.t("Bitte Bereiche wie „1-3, 4-7“ eingeben (1 bis {0})", pages)
+                        else L.t("Bitte eine Zahl von 1 bis {0} eingeben", pages))
+                    return@button
+                }
                 close(); started = true
                 val pd = ui.busy(L.t("Teile …"))
                 net.execute {
@@ -1360,7 +1405,7 @@ class LibraryActivity : Activity() {
                     main.post {
                         if (dead()) return@post
                         pd.dismiss(); refresh()
-                        r.onSuccess { toast(L.t("{0} neue PDFs in der Bibliothek", names.size)) }
+                        r.onSuccess { toast(if (names.size == 1) L.t("1 neue PDF in der Bibliothek") else L.t("{0} neue PDFs in der Bibliothek", names.size)) }
                             .onFailure { toast(L.t("Teilen fehlgeschlagen: {0}", it.deutsch())) }
                     }
                 }
@@ -1549,7 +1594,14 @@ class LibraryActivity : Activity() {
                     }
                 }
             }
-            if (pre != null) ui.button(box, L.t("Abmelden")) { close(); Nextcloud.forget(this, acc); toast(L.t("{0} abgemeldet", Nextcloud.accountName(this, acc))); refresh() }
+            if (pre != null) ui.button(box, L.t("Abmelden")) {
+                close()
+                val accName = Nextcloud.accountName(this, acc)
+                ui.confirm(L.t("Abmelden?"), L.t("„{0}“ wird auf diesem Gerät abgemeldet. Die Dateien auf dem Server bleiben, wie sie sind.", accName),
+                    L.t("Abmelden"), danger = true) {
+                    Nextcloud.forget(this, acc); toast(L.t("{0} abgemeldet", accName)); refresh()
+                }
+            }
             ui.divider(box)
             if (pre != null) ui.listRow(box, R.drawable.ic_add, L.t("Weiteres WebDAV-Konto")) { close(); setup(null, Nextcloud.newAccountId(this)) }
             ui.listRow(box, R.drawable.ic_folder, L.t("Lieber über eine Cloud-App"), L.t("Ordner verknüpfen (z. B. Nextcloud-App)")) { close(); addFolder() }
@@ -1600,7 +1652,9 @@ class LibraryActivity : Activity() {
                 main.post { if (dead()) return@post; pd.dismiss(); openLocal(sha, recent, e.name) }
                 return@execute
             }
-            val f = File(File(cacheDir, "nc").apply { mkdirs() }, e.name)
+            // Server-Anzeigenamen bereinigen: Pfadtrenner/„..“ dürfen nicht aus dem Cache-Ordner führen
+            val fName = e.name.replace(Regex("[\\\\/:*?\"<>|]"), "_").let { if (it.isEmpty() || it == "." || it == "..") "datei.pdf" else it }
+            val f = File(File(cacheDir, "nc").apply { mkdirs() }, fName)
             val r = runCatching { Nextcloud.download(c, e.path, f) to f }
             main.post {
                 if (dead()) return@post

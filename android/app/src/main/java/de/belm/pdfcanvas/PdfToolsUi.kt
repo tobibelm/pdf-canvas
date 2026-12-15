@@ -189,7 +189,8 @@ internal class PdfToolsUi(
                     val range = ui.field(c, L.t("Seiten (leer = alle)"), "", L.t("z. B. 1-3, 5"), type = InputType.TYPE_CLASS_PHONE)
                     upd()
                     ui.button(c, L.t("Einfügen"), primary = true) {
-                        val tx = text.text.toString().ifBlank { return@button }
+                        val tx = text.text.toString()
+                        if (tx.isBlank()) { toast(L.t("Bitte Text eingeben")); return@button }
                         val rt = range.text.toString()
                         go(L.t("Wasserzeichen"), L.t("Füge ein …")) { PdfTools.watermark(ctx, src, it, tx, size, opacity, angle, pages(rt)) }
                     }
@@ -256,16 +257,23 @@ internal class PdfToolsUi(
                     val subject = ui.field(c, L.t("Thema"), "")
                     val keywords = ui.field(c, L.t("Stichwörter"), "", L.t("durch Komma trennen"))
                     val facts = ui.hint(c, L.t("Lese die Angaben …"))
+                    var metaLoaded = false
                     bg.execute {
                         val m = runCatching { PdfTools.readMetadata(ctx, src) }.getOrDefault(emptyMap())
                         main.post {
-                            title.setText(m["title"].orEmpty()); author.setText(m["author"].orEmpty())
-                            subject.setText(m["subject"].orEmpty()); keywords.setText(m["keywords"].orEmpty())
+                            // schon getippt? dann die Eingabe des Nutzers stehen lassen
+                            if (title.text.isNullOrEmpty()) title.setText(m["title"].orEmpty())
+                            if (author.text.isNullOrEmpty()) author.setText(m["author"].orEmpty())
+                            if (subject.text.isNullOrEmpty()) subject.setText(m["subject"].orEmpty())
+                            if (keywords.text.isNullOrEmpty()) keywords.setText(m["keywords"].orEmpty())
+                            metaLoaded = true
                             facts.text = listOfNotNull(m["creator"]?.takeIf { it.isNotBlank() }?.let { L.t("Erstellt mit {0}", it) },
                                 m["producer"]?.takeIf { it.isNotBlank() }?.let { L.t("PDF von {0}", it) }).joinToString("  ·  ").ifEmpty { L.t("Keine weiteren Angaben") }
                         }
                     }
                     ui.button(c, L.t("Speichern"), primary = true) {
+                        // noch nicht gelesen: die leeren Felder würden sonst Titel/Autor/… löschen
+                        if (!metaLoaded) { toast(L.t("Die Angaben werden noch gelesen – gleich nochmal")); return@button }
                         val now = mapOf("title" to title.text.toString().trim(), "author" to author.text.toString().trim(),
                             "subject" to subject.text.toString().trim(), "keywords" to keywords.text.toString().trim())
                         go(L.t("Metadaten geändert"), L.t("Schreibe …")) { PdfTools.setMetadata(ctx, src, it, now) }
@@ -284,8 +292,19 @@ internal class PdfToolsUi(
                     ui.button(c, L.t("Flatten"), primary = true) { go(L.t("flatten"), L.t("Brenne ein …")) { PdfTools.flatten(ctx, src, it, forms, annots) } }
                 }
                 PdfTool.FORMS -> {
-                    val fields = runCatching { PdfTools.formFields(ctx, src) }.getOrDefault(emptyList())
-                    if (fields.isEmpty()) {
+                    // Felder lesen lädt die ganze PDF – im Hintergrund, der Dialog füllt sich, sobald sie da sind
+                    val wait = ui.hint(c, L.t("Lese Felder …"))
+                    bg.execute {
+                        val found = runCatching { PdfTools.formFields(ctx, src) }
+                        main.post {
+                            if (act.isDestroyed) return@post
+                            c.removeView(wait)
+                    val fields = found.getOrNull()
+                    if (fields == null) {
+                        // nicht als „keine Felder“ ausgeben, wenn die PDF sich z. B. nicht lesen ließ
+                        ui.hint(c, friendly(found.exceptionOrNull()!!, tool))
+                        ui.button(c, L.t("Schließen")) { close() }
+                    } else if (fields.isEmpty()) {
                         ui.hint(c, L.t("Diese PDF hat keine ausfüllbaren Formularfelder. Zum Ausfüllen von Hand: PDF öffnen und mit dem Text-Werkzeug hineinschreiben."))
                         ui.button(c, L.t("Schließen")) { close() }
                     } else {
@@ -296,11 +315,12 @@ internal class PdfToolsUi(
                             when {
                                 f.options.isNotEmpty() -> {
                                     ui.label(c, f.label)
-                                    ui.choice(c, f.options, f.options.indexOf(f.value).coerceAtLeast(0), perRow = 3) { i -> values[f.name] = f.options[i] }
+                                    // -1 = nichts ausgewählt (z. B. Optionsfeld ohne Auswahl) – nicht einfach die erste Möglichkeit markieren
+                                    ui.choice(c, f.options, f.options.indexOf(f.value), perRow = 3) { i -> values[f.name] = f.options[i] }
                                 }
                                 f.check -> ui.switchRow(c, f.label, null, f.value == "on") { on -> values[f.name] = if (on) "on" else "off" }
                                 else -> {
-                                    val e = ui.field(c, f.label, f.value, if (f.multi) "" else "")
+                                    val e = ui.field(c, f.label, f.value)
                                     e.addTextChangedListener(object : android.text.TextWatcher {
                                         override fun afterTextChanged(s: android.text.Editable?) { values[f.name] = s?.toString().orEmpty() }
                                         override fun beforeTextChanged(a: CharSequence?, b0: Int, b1: Int, b2: Int) {}
@@ -314,6 +334,8 @@ internal class PdfToolsUi(
                         ui.button(c, L.t("Ausgefüllt speichern"), primary = true) {
                             val v = HashMap(values)
                             go(L.t("ausgefüllt"), L.t("Fülle aus …")) { PdfTools.fillForm(ctx, src, it, v, flat) }
+                        }
+                    }
                         }
                     }
                 }

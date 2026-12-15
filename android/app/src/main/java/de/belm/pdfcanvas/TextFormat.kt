@@ -330,6 +330,6 @@ object TextFormat {
             val cell = row[c]
             if (c < row.size - 1) e.delete(cell.start, cell.end + 1) else e.delete(cell.start - 1, cell.end)
         }
-        return endOf(e, r, c.coerceAtMost(cols(g) - 2))
+        return endOf(e, r, c.coerceAtMost(cols(g) - 1))
     }
 }

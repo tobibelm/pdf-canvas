@@ -36,6 +36,13 @@ class MathAssistTest {
         assertFalse(MathAssist.isEquals(eq1, line(146f, 113f, 190f, 113f)))  // ganz verschieden lang
     }
 
+    @Test fun kubikwurzelWirdAlsEchteWurzelGesetzt() {
+        // Rechner-Syntax → Formel-Syntax: Kubikwurzel als Wurzel mit Index 3 (nicht als Zeichen „∛(…)“)
+        assertEquals("\\sqrt[3]{x}", MathPretty.toFormula("∛(x)"))
+        assertEquals("\\sqrt{x}", MathPretty.toFormula("√(x)"))
+        assertEquals("\\sqrt[3]{a + b}", MathPretty.toFormula("∛(a+b)"))
+    }
+
     @Test fun zeileLinksVomGleich() {
         val all = listOf(below, seven, plusH, plusV, one, far, eq1, eq2)
         val eq = RectF(146f, 107f, 158f, 113f)

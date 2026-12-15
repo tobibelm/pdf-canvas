@@ -120,7 +120,9 @@ object QuickSearch {
  */
 class QuickBar(private val ctx: Context, private val calc: EtCalc, private val onPage: (String) -> Unit,
                private val onKonst: ((String) -> Unit)? = null, private val maxHits: Int = 8,
-               private val onGraph: ((String) -> Unit)? = null) {
+               private val onGraph: ((String) -> Unit)? = null,
+               /** Übersetzung/Text einsetzen (eigener Text statt Formel); null = wie [onPage]. */
+               private val onText: ((String) -> Unit)? = null) {
     private val ui = PopupUi(ctx)
     private val d = ui.d
     private fun px(v: Float) = (v * d).toInt()
@@ -180,7 +182,7 @@ class QuickBar(private val ctx: Context, private val calc: EtCalc, private val o
             chipRow.removeAllViews()
             val m = mode ?: run { chipRow.visibility = View.GONE; return }
             chipRow.visibility = View.VISIBLE
-            if (m == "tr") chipRow.addView(ui.dropdown(L.t("Übersetzen → {0}", Tr.name(trTo)), Tr.ALL.map { Tr.name(it) }, 14f) { i -> trTo = Tr.ALL[i]; chips(); refresh() })
+            if (m == "tr") chipRow.addView(ui.dropdown(L.t("Übersetzen → {0}", Tr.name(trTo)), Tr.ALL.map { Tr.name(it) }, 14f, selected = Tr.ALL.indexOf(trTo)) { i -> trTo = Tr.ALL[i]; chips(); refresh() })
             else chipRow.addView(TextView(ctx).apply {
                 text = L.t(COMMANDS.first { it.key == m }.title); textSize = 14f; setTextColor(Ui.TEXT)
                 background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 10 * d; setStroke(px(1f), Ui.LINE_STRONG) }
@@ -256,7 +258,10 @@ class QuickBar(private val ctx: Context, private val calc: EtCalc, private val o
                 } }
             } else if (r.note != null) { note.text = r.note; note.visibility = View.VISIBLE }
             // Kurse älter als ein halber Tag: still im Hintergrund auffrischen
-            if (hits.any { it.fx } && Fx.stale(ctx) && !loading) { loading = true; Fx.load(ctx) { loading = false } }
+            if (hits.any { it.fx } && Fx.stale(ctx) && !loading) {
+                loading = true
+                Fx.load(ctx) { ok -> loading = false; if (ok && input.isAttachedToWindow) refresh() }
+            }
             val tq = if (mode == null) Tr.parseQuick(q) else null
             for ((i, h) in hits.withIndex()) list.addView(row(h, i == 0 && cmdHit == null) { pick(h) })
             if (tq != null) translateRow(list, tq.first, tq.second, first = hits.isEmpty())
@@ -277,7 +282,7 @@ class QuickBar(private val ctx: Context, private val calc: EtCalc, private val o
         }
         input.setOnEditorActionListener { _, a, ev ->
             if (a == EditorInfo.IME_ACTION_GO || ev?.keyCode == KeyEvent.KEYCODE_ENTER) {
-                trHit?.let { onPage(it) } ?: cmdHit?.invoke() ?: hits.firstOrNull()?.let { pick(it) } ?: fallback?.invoke()
+                trHit?.let { t -> (onText ?: onPage)(t) } ?: cmdHit?.invoke() ?: hits.firstOrNull()?.let { pick(it) } ?: fallback?.invoke()
                 true
             } else false
         }
@@ -301,7 +306,7 @@ class QuickBar(private val ctx: Context, private val calc: EtCalc, private val o
         fun show(title: String, sub: String, page: String?, onClick: (() -> Unit)? = null) {
             holder.removeAllViews()
             val h = QuickSearch.Hit(title, sub, page = page, copy = page)
-            holder.addView(row(h, first) { if (onClick != null) onClick() else page?.let { onPage(it) } })
+            holder.addView(row(h, first) { if (onClick != null) onClick() else page?.let { (onText ?: onPage)(it) } })
         }
         show(L.t("übersetzt …"), "$text → ${Tr.name(to)}", null)
         val token = input.text.toString()
@@ -327,8 +332,8 @@ class QuickBar(private val ctx: Context, private val calc: EtCalc, private val o
         foreground = ctx.getDrawable(R.drawable.bar_button)
         addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            addView(TextView(ctx).apply { text = h.title; textSize = if (h.konst == null && h.complete == null && h.fill == null) 19f else 15f; setTextColor(Ui.TEXT); maxLines = 2 })
-            addView(TextView(ctx).apply { text = h.sub; textSize = 12f; setTextColor(Ui.TEXT2); maxLines = 2 })
+            addView(TextView(ctx).apply { text = h.title; textSize = if (h.konst == null && h.complete == null && h.fill == null) 19f else 15f; setTextColor(Ui.TEXT); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+            addView(TextView(ctx).apply { text = h.sub; textSize = 12f; setTextColor(Ui.TEXT2); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
         }, LinearLayout.LayoutParams(0, -2, 1f))
         h.copy?.let { c -> addView(ImageView(ctx).apply {
             setImageResource(R.drawable.ic_copy); imageTintList = ColorStateList.valueOf(Ui.TEXT2)
@@ -351,14 +356,16 @@ internal fun EditorActivity.showQuickBar() {
     card.setPadding((10 * ui.d).toInt(), (10 * ui.d).toInt(), (10 * ui.d).toInt(), (10 * ui.d).toInt())
     lateinit var pw: PopupWindow
     lateinit var bar: QuickBar
-    bar = QuickBar(this, calc, onPage = { f ->
+    fun insertQuick(f: String, kind: TextKind) {
         // Tastatur zu, solange das Popup noch den Fokus hat – danach bliebe sie stehen
         (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
             .hideSoftInputFromWindow(bar.input.windowToken, 0)
         pw.dismiss()
-        val p = active.view.addTextCentered(TextBox(0f, 0f, cfg.textSizePt, cfg.text.color, f, TextKind.FORMULA))
+        val p = active.view.addTextCentered(TextBox(0f, 0f, cfg.textSizePt, cfg.text.color, f, kind))
         toast(L.t("Auf Seite {0} eingefügt – mit „Auswahl“ verschieben", p + 1), long = true)
-    }, onGraph = { f ->
+    }
+    bar = QuickBar(this, calc, onPage = { f -> insertQuick(f, TextKind.FORMULA) },
+        onText = { f -> insertQuick(f, TextKind.TEXT) }, onGraph = { f ->
         (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
             .hideSoftInputFromWindow(bar.input.windowToken, 0)
         pw.dismiss()

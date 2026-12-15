@@ -280,8 +280,9 @@ class EditorActivity : Activity() {
                 if (!tmp.renameTo(File(imgDir, name))) { tmp.delete(); throw java.io.IOException("Umbenennen fehlgeschlagen") }
             }.onFailure { main.post { toast(L.t("Ausschnitt ließ sich nicht ablegen (Speicher voll?) – er fehlt nach dem Schließen"), long = true) } } }
             io.execute { runCatching { write.get() } }
-            // auch in die Zwischenablage des Geräts (in andere Apps einfügen)
-            inkIo.execute { runCatching { write.get(); copyImageToSystem(File(imgDir, name)) } }
+            // auch in die Zwischenablage des Geräts (in andere Apps einfügen) – eigener Faden, nicht in der
+            // Notizen-Warteschlange (auf die wartet onStop; eine langsame Zwischenablage würde den UI-Thread bremsen)
+            Thread({ runCatching { write.get(); copyImageToSystem(File(imgDir, name)) } }, "snip-clip").start()
         }
         override fun onStylusDetected() {
             prefs.edit().putBoolean("stylusSeen", true).apply()
@@ -385,7 +386,6 @@ class EditorActivity : Activity() {
     internal val hasTtsBar get() = ::ttsBar.isInitialized
     internal lateinit var ttsLabel: TextView
     internal var ttsSpeaking = false
-    internal var ttsLastId = ""
     internal var ttsPaused = false
     internal var ttsGen = 0
     internal var ttsStartedGen = -1
@@ -441,7 +441,6 @@ class EditorActivity : Activity() {
     internal var graphWin: View? = null
     internal var currentTool = Tool.PEN
     internal var popup: PopupWindow? = null
-    internal var pendingFontImport = false
     /** Auswahl im gerade getippten Text setzen (von, bis) */
     internal var textSelect: ((Int, Int) -> Unit)? = null
     /** Tabelle im Entwurf: Zellen-Menü (Textstelle, x, y in der Seitenansicht) */
@@ -627,6 +626,7 @@ class EditorActivity : Activity() {
             photoFile = st.getString("photoFile")?.let(::File)
             pendingTargetSha = st.getString("pendingTargetSha")
             pendingNewPageAfter = st.getInt("newPageAfter", -1).takeIf { it >= 0 || it == NOTEBOOK_PAPER }
+            closing = st.getBoolean("closing", false)
             return
         }
 
@@ -760,6 +760,9 @@ class EditorActivity : Activity() {
     internal fun activate(p: Pane) {
         if (!::active.isInitialized || active === p) { if (::active.isInitialized) panes.forEach { it.showActive(it === active) }; return }
         active.view.clearSelection()
+        // Vorlesen gehört zum Fenster: beim Wechsel aufhören (sonst liefe es auf dem alten View weiter bzw. ein
+        // Schließen des anderen Fensters würde es abbrechen)
+        stopSpeaking()
         // Suchtreffer gehören zum Dokument des vorigen Fensters – sonst sprängen Weiter/Zurück im anderen
         if (searchBar.visibility == View.VISIBLE) closeSearchNav()
         active = p
@@ -885,7 +888,6 @@ class EditorActivity : Activity() {
         awaitingResult = false
         when (requestCode) {
             REQ_FONT -> {
-                pendingFontImport = false
                 if (resultCode == RESULT_OK) data?.data?.let { u ->
                     runCatching { FontLib.import(this, u, store.displayName(u)) }
                         .onSuccess { key -> prefs.edit().putString("textFont", key).apply(); toast(L.t("Schrift hinzugefügt – beim nächsten Text ist sie gewählt"), long = true) }
@@ -915,7 +917,10 @@ class EditorActivity : Activity() {
                 val sha = pendingTargetSha
                 pendingTargetSha = null
                 if (resultCode == RESULT_OK && sha != null) {
-                    val uri = data?.data ?: run { closing = false; return }
+                    val uri = data?.data ?: run {
+                        sessions.firstOrNull { it.sha == sha }?.let { cancelClosing(it) }
+                        closing = false; return
+                    }
                     store.takePermission(uri, write = true)
                     store.recent(sha)?.let { store.touchRecent(it.uri, it.name, sha, uri.toString()) }
                     // neues Speicherziel: die Warnung zur alten, woanders umgebauten Datei gilt nicht mehr
@@ -926,7 +931,7 @@ class EditorActivity : Activity() {
                     if (live != null) runExport(live, quiet = false, thenFinish = closing)
                     // App war während der Dateiauswahl beendet: das Dokument lädt erst noch – danach schreiben
                     else panes.firstOrNull { it.s == null || it.s?.sha == sha }?.onLoaded?.add {
-                        sessions.firstOrNull { it.sha == sha }?.let { runExport(it, quiet = false) }
+                        sessions.firstOrNull { it.sha == sha }?.let { runExport(it, quiet = false, thenFinish = closing) }
                     }
                 } else if (sha != null) {
                     // Android-Dateiauswahl abgebrochen: beim Schließen wieder als ungespeichert führen
@@ -989,6 +994,8 @@ class EditorActivity : Activity() {
     }
 
     private fun handleBack() {
+        // Fassungs-Vorschau zuerst beenden – auch über die Zurück-Geste (API 33+), nicht nur über onBackPressed
+        previewExit?.let { it(); return }
         if (popup?.isShowing == true) { popup?.dismiss(); return }
         if (searchBar.visibility == View.VISIBLE) { closeSearchNav(); return }
         textEdit?.let { it.commit(); return }
@@ -1001,7 +1008,6 @@ class EditorActivity : Activity() {
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Deprecated("Activity-API ohne AndroidX")
     override fun onBackPressed() {
-        previewExit?.let { it(); return }
         handleBack()
     }
 
@@ -1152,7 +1158,7 @@ class EditorActivity : Activity() {
             saveInk(s)
             prefs.edit().putInt("page_${s.sha}", p.view.currentPage()).apply()
             // beim Verlassen/Schließen: PDF sofort aktualisieren
-            if (leaving && autoPdf && pdfDirty(s.sha) && hasTarget(s.sha)) runExport(s, quiet = true, announce = true)
+            if (leaving && autoPdf && pdfDirty(s.sha) && hasTarget(s.sha)) runExport(s, quiet = true)
             if (isFinishing) flushNotes(s)
         }
     }
@@ -1251,6 +1257,7 @@ class EditorActivity : Activity() {
         photoFile?.let { out.putString("photoFile", it.path) }
         pendingTargetSha?.let { out.putString("pendingTargetSha", it) }
         pendingNewPageAfter?.let { out.putInt("newPageAfter", it) }
+        if (closing) out.putBoolean("closing", true)
         // offene Tabs stehen ohnehin in den Einstellungen („tabs“)
     }
 
@@ -1350,7 +1357,7 @@ class EditorActivity : Activity() {
         )
         internal val CATALOG_GROUPS = listOf(
             "Schreiben" to listOf("pen", "marker", "hilite", "smart", "underline", "text", "table", "note", "eraser", "lasso", "snip", "tape"),
-            "Zeichnen" to listOf("shape", "ruler", "calc", "quick", "translate", "graph"),
+            "Werkzeuge" to listOf("shape", "ruler", "calc", "quick", "translate", "graph"),
             "Einfügen" to listOf("insert", "image", "camera", "page", "margin"),
         )
 

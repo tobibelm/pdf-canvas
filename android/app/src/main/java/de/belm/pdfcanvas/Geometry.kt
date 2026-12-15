@@ -114,7 +114,8 @@ object Geometry {
     fun eraseSegment(s: Stroke, cx: Float, cy: Float, r: Float): List<Stroke>? {
         if (!s.hit(cx, cy, r)) return null
         val step = max(r / 3f, 0.4f)
-        val out = Stroke(s.tool, s.color, FloatArray(3 * (s.n * 2 + 16)), 0, null)
+        // Zeichenart mitgeben, damit split() die Reste als Formbruchstücke behandelt (ohne Füllung)
+        val out = Stroke(s.tool, s.color, FloatArray(3 * (s.n * 2 + 16)), 0, s.shape, s.fill, s.dash)
         var removed = false
         var lastKept = false
         fun keepPoint(x: Float, y: Float, w: Float) {

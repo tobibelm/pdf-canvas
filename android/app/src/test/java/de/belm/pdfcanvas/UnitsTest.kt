@@ -3,6 +3,7 @@ package de.belm.pdfcanvas
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Rechnen mit Einheiten und Formeln ([Units]). */
@@ -79,5 +80,14 @@ class UnitsTest {
         assertNull(Units.evalText("4,7kΩ"))
         assertNull(Units.evalText("5 m ="))
         assertEquals(listOf("U", "R", "I"), Units.parseEq("U=R·I =")!!.vars)
+    }
+
+    @Test fun loesungIstNull() {
+        // U = 0 V: die Vorzeichenprobe fand die Null nie (0 wurde nicht abgetastet) → fälschlich „geht nicht auf“
+        assertEquals("0 A", solve("U=R\u00B7I", mapOf("U" to "0V", "R" to "5k\u03A9"), "I"))
+        assertEquals("0 V", solve("P=U\u00B2/R", mapOf("P" to "0W", "R" to "100\u03A9"), "U"))
+        // 0 ist hier auch eine L\u00F6sung, gesucht ist aber die echte (Wurfzeit \u2248 2,04 s)
+        val t = solve("s=v\u00B7t+a\u00B7t\u00B2/2", mapOf("s" to "0m", "v" to "10m/s", "a" to "-9.81m/s\u00B2"), "t")
+        assertTrue(t, t!!.startsWith("2"))
     }
 }

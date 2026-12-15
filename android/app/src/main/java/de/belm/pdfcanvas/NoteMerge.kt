@@ -116,7 +116,7 @@ object NoteMerge {
         out.put("bookmarks", bm)
 
         // Papier, Eigenschaften: wer geändert hat, gewinnt
-        for (k in listOf("paper", "meta", "annots")) pick(b, l, r, k)?.let { out.put(k, it) } ?: out.remove(k)
+        for (k in listOf("paper", "meta", "annots", "canvas")) pick(b, l, r, k)?.let { out.put(k, it) } ?: out.remove(k)
         out.put("pageCount", count)
 
         out.remove("saved")
@@ -164,7 +164,9 @@ object NoteMerge {
     /** Wert für [k]: hat nur das andere Gerät ihn geändert, dessen; sonst der von diesem Gerät (null = fehlt). */
     private fun pick(b: JSONObject?, l: JSONObject, r: JSONObject, k: String): Any? {
         val lv = l.opt(k); val rv = r.opt(k); val bv = b?.opt(k)
-        return if (b != null && same(lv, bv) && !same(rv, bv)) rv else lv
+        // ohne gemeinsamen Stand: was hier fehlt, kommt vom anderen Gerät – sonst ginge z. B. ein dort gesetzter Rand verloren
+        if (b == null) return lv ?: rv
+        return if (same(lv, bv) && !same(rv, bv)) rv else lv
     }
 
     private fun same(a: Any?, b: Any?) = (a?.toString() ?: "") == (b?.toString() ?: "")

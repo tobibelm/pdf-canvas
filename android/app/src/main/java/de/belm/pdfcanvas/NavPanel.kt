@@ -555,8 +555,12 @@ class NavPanel(
             }
             run(lastQuery)
         } else run(lastQuery)
+        val debounce = Runnable { run(input.text.toString()) }
         input.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) { run(s.toString()) }
+            override fun afterTextChanged(s: Editable?) {
+                // kurz warten: sonst durchsucht jedes Zeichen sofort alle Seiten (Tastatur ruckelt bei großen Skripten)
+                input.removeCallbacks(debounce); input.postDelayed(debounce, 180)
+            }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })

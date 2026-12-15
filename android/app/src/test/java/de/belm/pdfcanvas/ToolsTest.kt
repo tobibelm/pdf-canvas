@@ -70,6 +70,66 @@ class ToolsTest {
         assertTrue(wrong)
     }
 
+    /** Gedrehte Seite (/Rotate 90): die Ränder gelten für die Anzeige – links ist im Original unten. */
+    @Test fun cropAndNumbersOnRotatedPage() {
+        val rot = File(dir, "rot.pdf")
+        PDDocument().use { d ->
+            d.addPage(PDPage(PDRectangle(0f, 0f, 200f, 400f)).apply { rotation = 90 })
+            d.save(rot)
+        }
+        val before = PDDocument.load(rot).use { it.getPage(0).cropBox }
+        val c = out("rotc.pdf"); PdfTools.crop(ctx, rot, c, 10f, 0f, 0f, 0f, setOf(0))
+        PDDocument.load(c).use { d ->
+            val b = d.getPage(0).cropBox
+            assertEquals("links (Anzeige) = unten (Original)", before.lowerLeftY + 10 * MM, b.lowerLeftY, 0.5f)
+            assertEquals(before.lowerLeftX, b.lowerLeftX, 0.5f)
+            assertEquals(before.upperRightX, b.upperRightX, 0.5f)
+            assertEquals(before.height - 10 * MM, b.height, 0.5f)
+        }
+        // Seitenzahl auf der gedrehten Seite: kommt an und ist waagerecht gesetzt
+        val n = out("rotn.pdf"); PdfTools.pageNumbers(ctx, rot, n, "{n}", 2, false, 1)
+        PDDocument.load(n).use { d ->
+            assertTrue(PDFTextStripper().getText(d).contains("1"))
+        }
+    }
+
+    /** Formular: Auswahlfeld mit Anzeigetext ≠ Exportwert – angezeigt wird der Anzeigetext, geschrieben der Exportwert. */
+    @Test fun formChoiceShowsDisplayValueAndWritesExportValue() {
+        val f = File(dir, "form.pdf")
+        PDDocument().use { d ->
+            d.addPage(PDPage(PDRectangle.A4))
+            val form = com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm(d)
+            d.documentCatalog.acroForm = form
+            // Aussehen wie in einem echten Formular: Standardschrift + /DA (sonst kann PDFBox keine Darstellung bauen)
+            form.defaultResources = com.tom_roush.pdfbox.pdmodel.PDResources().apply {
+                put(com.tom_roush.pdfbox.cos.COSName.getPDFName("Helv"), com.tom_roush.pdfbox.pdmodel.font.PDType1Font.HELVETICA)
+            }
+            form.defaultAppearance = "/Helv 12 Tf 0 g"
+            val fld = com.tom_roush.pdfbox.pdmodel.interactive.form.PDComboBox(form)
+            fld.partialName = "land"
+            // Opt-Paare als [Exportwert, Anzeigetext] (so schreibt es der PDF-Standard vor)
+            fun pair(export: String, display: String) = com.tom_roush.pdfbox.cos.COSArray().apply {
+                add(com.tom_roush.pdfbox.cos.COSString(export)); add(com.tom_roush.pdfbox.cos.COSString(display))
+            }
+            fld.cosObject.setItem(com.tom_roush.pdfbox.cos.COSName.OPT, com.tom_roush.pdfbox.cos.COSArray().apply {
+                add(pair("de", "Deutschland")); add(pair("fr", "Frankreich"))
+            })
+            fld.setValue("fr")
+            form.fields.add(fld)
+            d.save(f)
+        }
+        val land = PdfTools.formFields(ctx, f).first { it.name == "land" }
+        assertEquals(listOf("Deutschland", "Frankreich"), land.options)
+        assertEquals("Frankreich", land.value)                          // Anzeigetext, nicht "fr"
+        assertTrue("Auswahl muss in der Liste stehen", land.options.indexOf(land.value) >= 0)
+        val out = out("form-out.pdf")
+        PdfTools.fillForm(ctx, f, out, mapOf("land" to "Deutschland"), false)
+        PDDocument.load(out).use { d ->
+            val ch = d.documentCatalog.acroForm.getField("land") as com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice
+            assertEquals(listOf("de"), ch.value)
+        }
+    }
+
     @Test fun cropWatermarkNumbersMeta() {
         val before = PDDocument.load(src).use { it.getPage(0).cropBox }
         val c = out("c.pdf"); PdfTools.crop(ctx, src, c, 10f, 10f, 10f, 10f, setOf(0))

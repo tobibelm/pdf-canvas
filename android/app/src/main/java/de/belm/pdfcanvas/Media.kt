@@ -51,11 +51,23 @@ object ImageIn {
         val rot = runCatching {
             cr.openInputStream(uri).use { ExifInterface(it!!).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
         }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-        val deg = when (rot) { ExifInterface.ORIENTATION_ROTATE_90 -> 90f; ExifInterface.ORIENTATION_ROTATE_180 -> 180f; ExifInterface.ORIENTATION_ROTATE_270 -> 270f; else -> 0f }
+        // alle 8 EXIF-Lagen: Drehung und Spiegelung (Frontkamera-Selfies sind gespiegelt)
+        val m = Matrix()
+        when (rot) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> m.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> m.postRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> m.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { m.postRotate(90f); m.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_ROTATE_90 -> m.postRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> { m.postRotate(90f); m.postScale(1f, -1f) }
+            ExifInterface.ORIENTATION_ROTATE_270 -> m.postRotate(270f)
+        }
         val k = min(1f, maxPx.toFloat() / max(bmp.width, bmp.height))
-        if (deg != 0f || k < 1f) {
-            val m = Matrix().apply { postScale(k, k); postRotate(deg) }
-            bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        if (k < 1f) m.postScale(k, k)
+        if (!m.isIdentity) {
+            val old = bmp
+            bmp = Bitmap.createBitmap(old, 0, 0, old.width, old.height, m, true)
+            if (bmp !== old) old.recycle()
         }
         return bmp
     }

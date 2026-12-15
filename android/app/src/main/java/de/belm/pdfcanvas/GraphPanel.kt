@@ -27,7 +27,7 @@ class GraphPanel(
     private fun px(v: Float) = (v * d).toInt()
 
     // Bearbeiten: eigene Kopie (das neue Fenster soll nicht die Sitzungs-Funktionen überschreiben)
-    private val fns: MutableList<GraphFn> = edit?.fns?.map { GraphFn(it.text, it.color) }?.toMutableList() ?: sessionFns
+    private val fns: MutableList<GraphFn> = (edit?.fns ?: sessionFns).map { GraphFn(it.text, it.color) }.toMutableList()
     private var deg = edit?.deg ?: sessionDeg
 
     fun build(width: Int): View {
@@ -130,6 +130,10 @@ class GraphPanel(
         act("Einpassen", false) { gv.fit() }
         act(if (isEdit) "Übernehmen" else "Auf Seite", true) {
             if (fns.none { it.text.isNotBlank() }) return@act
+            // mit Fehler in einer Funktion nichts einsetzen (sonst stünde ein leerer Graph auf der Seite)
+            if (fns.any { it.text.isNotBlank() && mathNow().valid(it.text) != null }) return@act
+            // neue Funktionen gelten erst, wenn der Graph eingesetzt ist (Schließen ohne „Auf Seite“ lässt die Sitzung, wie sie war)
+            if (edit == null) { sessionFns.clear(); sessionFns.addAll(fns.map { GraphFn(it.text, it.color) }) }
             onPlace(gv.spec())
         }
         root.addView(acts)

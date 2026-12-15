@@ -268,9 +268,10 @@ class ToolButton(context: Context, iconRes: Int, label: String) : View(context) 
             mark.setBounds(l, t, l + s, t + s); base.setBounds(l, t, l + s, t + s)
             withHalo(c, iconColor) { halo -> mark.colorFilter = if (halo) haloTint else tint; mark.draw(c) }
             if (iconId == R.drawable.ic_hilite) {
-                // „A“ im Feld: je nach Feldfarbe schwarz oder weiß, damit es immer lesbar ist (helles Gelb → schwarzes A)
+                // „A“ im Feld: je nach Feldfarbe schwarz oder weiß, damit es immer lesbar ist (helles Gelb → schwarzes A,
+                // E-Ink S/W: das helle Marker-Grau bekommt ein schwarzes A)
                 val field = if (iconColor != 0) iconColor else if (isSelected) Ui.TEXT else Ui.TEXT2
-                val fg = if (android.graphics.Color.luminance(field or 0xFF000000.toInt()) > 0.4f) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+                val fg = if (android.graphics.Color.luminance(field or 0xFF000000.toInt()) > 0.18f) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
                 base.colorFilter = android.graphics.PorterDuffColorFilter(fg, android.graphics.PorterDuff.Mode.SRC_IN)
             } else base.colorFilter = plain
             base.draw(c)
@@ -356,6 +357,7 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
     var onPlaced: ((Float) -> Unit)? = null
     private val items = ArrayList<View>()
     private var container: LinearLayout? = null
+    private var visible = true
     private lateinit var bar: LinearLayout
     private var tailSep: View? = null
 
@@ -555,6 +557,7 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
         // Länge ändert sich (eingeklappt/aufgeklappt, anderes Werkzeug): eigene Lage neu anwenden
         outer.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> applyAlong(v) }
         root.addView(outer)
+        if (!visible) outer.visibility = View.GONE   // ausgeblendet bleibt ausgeblendet (z. B. beim Neuaufbau)
         refreshCollapsed()
     }
 
@@ -574,6 +577,7 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
     }
 
     fun setVisible(visible: Boolean) {
+        this.visible = visible
         container?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
@@ -769,18 +773,22 @@ class FloatingToolbar(private val root: FrameLayout, private val onDockChanged: 
 
     private fun place(anchor: View, pw: Int, ph: Int): Pair<Int, Int> {
         val gap = (8 * d).toInt()
-        val a = IntArray(2); anchor.getLocationOnScreen(a)
+        // Knopf nicht mehr in der Leiste (Leiste neu aufgebaut, Seite im Panel gewechselt): die Leiste selbst als Bezug
+        val attached = anchor.isAttachedToWindow
+        val a = IntArray(2); if (attached) anchor.getLocationOnScreen(a) else barBox().getLocationOnScreen(a)
         val r = IntArray(2); root.getLocationOnScreen(r)
         val b = IntArray(2); barBox().getLocationOnScreen(b)
         val ax = a[0]; val ay = a[1]
+        val aw = if (attached) anchor.width else barBox().width
+        val ah = if (attached) anchor.height else barBox().height
         // oben/unten: Panel setzt die Leiste fort (überlappt ihren Rand um 1 dp, keine Fuge)
         val seam = -(1 * d).toInt()
         var x: Int; var y: Int
         when (dock) {
             Dock.TOP -> { x = b[0]; y = b[1] + barBox().height + seam }
             Dock.BOTTOM -> { x = b[0]; y = b[1] - ph - seam }
-            Dock.LEFT -> { x = ax + anchor.width + gap; y = ay + anchor.height / 2 - ph / 2 }
-            Dock.RIGHT -> { x = ax - pw - gap; y = ay + anchor.height / 2 - ph / 2 }
+            Dock.LEFT -> { x = ax + aw + gap; y = ay + ah / 2 - ph / 2 }
+            Dock.RIGHT -> { x = ax - pw - gap; y = ay + ah / 2 - ph / 2 }
         }
         x = x.coerceIn(r[0] + gap, max(r[0] + gap, r[0] + root.width - pw - gap))
         y = y.coerceIn(r[1] + gap, max(r[1] + gap, r[1] + root.height - ph - gap))

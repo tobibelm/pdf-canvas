@@ -30,14 +30,21 @@ internal fun EditorActivity.loadImage(name: String, now: Boolean = false): andro
     // sonst verdrängen sich die Bilder gegenseitig und es wird endlos nachgeladen und neu gezeichnet
     val recent = imgArrived[name]?.let { android.os.SystemClock.uptimeMillis() - it < 3000 } == true
     if (now || recent) return decodeImage(name)
-    if (imgLoading.add(name)) imgExec.execute {
-        val b = runCatching { decodeImage(name) }.getOrNull()
-        main.post {
-            imgLoading.remove(name)
-            if (b != null && !isDestroyed) {
-                imgArrived[name] = android.os.SystemClock.uptimeMillis()
-                panes.forEach { it.view.imageArrived(name) }
+    if (isDestroyed) return null
+    if (imgLoading.add(name)) {
+        try {
+            imgExec.execute {
+                val b = runCatching { decodeImage(name) }.getOrNull()
+                main.post {
+                    imgLoading.remove(name)
+                    if (b != null && !isDestroyed) {
+                        imgArrived[name] = android.os.SystemClock.uptimeMillis()
+                        panes.forEach { it.view.imageArrived(name) }
+                    }
+                }
             }
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            imgLoading.remove(name)   // Activity schon beendet (Bild steht nicht mehr im Fenster)
         }
     }
     return null
@@ -287,6 +294,7 @@ internal fun EditorActivity.contextMenu(pane: Pane, vx: Float, vy: Float, page: 
         if (onObject) setOnDismissListener { if (v.sel != null && v.sel!!.count > 0) { selBar.visibility = View.VISIBLE; selBar.post { placeSelBar() } } }
         showSoft(root, Gravity.NO_GRAVITY, x, y)
     }
+    popup = pw
     if (onObject) { selBar.visibility = View.GONE; selBar.post { if (pw?.isShowing == true) selBar.visibility = View.GONE } }
     // wächst aus der Stelle, an der der Finger lag
     card.growFrom((loc[0] + vx - x).coerceIn(0f, card.measuredWidth.toFloat()), (loc[1] + vy - y).coerceIn(0f, card.measuredHeight.toFloat()))
@@ -368,7 +376,7 @@ internal fun EditorActivity.textSelBar(pane: Pane, r: android.graphics.RectF?) {
     }
     fun btn(label: CharSequence, primary: Boolean, f: () -> Unit) = row.addView(TextView(this).apply {
         text = label; textSize = 14f
-        setTextColor(if (primary) Ui.ACCENT else Ui.TEXT)
+        setTextColor(if (primary) Ui.ACCENT_TEXT else Ui.TEXT)
         if (primary) paint.isFakeBoldText = true
         // „an“ als Kachel mit Rahmen: auch bei farbigen Symbolen (gelbes A) sichtbar, nicht nur über die Schriftfarbe
         if (primary) background = GradientDrawable().apply { setColor((Ui.ACCENT and 0xFFFFFF) or 0x33000000); cornerRadius = 8 * d; setStroke(px(1.5f), Ui.ACCENT) }
@@ -399,10 +407,10 @@ internal fun EditorActivity.textSelBar(pane: Pane, r: android.graphics.RectF?) {
         btn(styled("U", android.text.style.UnderlineSpan()), Highlight.HL_UNDER in has) { v.hiliteTextSel(Highlight.HL_UNDER) }
         btn(android.text.SpannableString("U").apply { setSpan(WavySpan(d), 0, 1, 0) }, Highlight.HL_WAVY in has) { v.hiliteTextSel(Highlight.HL_WAVY) }
         btn(styled("S", android.text.style.StrikethroughSpan()), Highlight.HL_STRIKE in has) { v.hiliteTextSel(Highlight.HL_STRIKE) }
-        // wie U und S ein Symbol: „A“ auf Marker-Gelb
+        // wie U und S ein Symbol: „A“ auf Marker-Gelb (E-Ink Schwarz-Weiß: neutrale Kachel statt Gelb)
         btn(android.text.SpannableString("A").apply {
-            setSpan(android.text.style.BackgroundColorSpan(0xFFFFE04D.toInt()), 0, 1, 0)
-            setSpan(android.text.style.ForegroundColorSpan(0xFF141415.toInt()), 0, 1, 0)
+            setSpan(android.text.style.BackgroundColorSpan(if (Ui.mono) Ui.RAISED else 0xFFFFE04D.toInt()), 0, 1, 0)
+            setSpan(android.text.style.ForegroundColorSpan(if (Ui.mono) Ui.TEXT else 0xFF141415.toInt()), 0, 1, 0)
             setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, 1, 0)
         }, Highlight.HL_MARK in has) { v.hiliteTextSel() }
     }

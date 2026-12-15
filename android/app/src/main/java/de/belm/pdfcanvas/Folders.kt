@@ -175,6 +175,24 @@ object Folders {
         }
     }
 
+    /** Wie [copyFileInto], aber die Quelle ist eine Content-URI (z. B. die zuletzt gespeicherte Fassung mit Notizen). */
+    fun copyFromUriInto(ctx: Context, srcUri: Uri, tree: Uri, parentDocId: String, name: String): Uri {
+        if (children(ctx, tree, parentDocId).any { !it.dir && it.name.equals(name, ignoreCase = true) })
+            throw IllegalStateException(L.t("„{0}“ gibt es dort schon", name))
+        val cr = ctx.contentResolver
+        val inp = cr.openInputStream(srcUri) ?: throw IllegalStateException(L.t("Quelle lässt sich nicht lesen"))
+        val dst = createPdfIn(ctx, tree, parentDocId, name)
+            ?: throw IllegalStateException(L.t("Datei-App hat das Anlegen abgelehnt"))
+        try {
+            cr.openOutputStream(dst, "w")?.use { out -> inp.use { it.copyTo(out) } }
+                ?: throw IllegalStateException(L.t("Ziel lässt sich nicht schreiben"))
+            return dst
+        } catch (t: Throwable) {
+            runCatching { DocumentsContract.deleteDocument(cr, dst) }
+            throw t
+        }
+    }
+
     /** Datei innerhalb eines verknüpften Ordners (oder zwischen seinen Unterordnern) verschieben. */
     fun move(ctx: Context, tree: Uri, docId: String, srcParentDocId: String, dstParentDocId: String, name: String): Uri {
         val srcUri = docUri(tree, docId)
@@ -201,7 +219,8 @@ object Folders {
             runCatching { DocumentsContract.deleteDocument(cr, dst) }
             throw t
         }
-        delete(ctx, srcUri)
+        // die Kopie steht (Größe geprüft): lässt sich die Quelle nicht löschen, bleibt sie liegen statt „fehlgeschlagen“
+        runCatching { delete(ctx, srcUri) }
         return dst
     }
 
@@ -224,7 +243,8 @@ object Folders {
             runCatching { DocumentsContract.deleteDocument(cr, dst) }
             throw t
         }
-        delete(ctx, srcUri)
+        // die Kopie steht (Größe geprüft): lässt sich die Quelle nicht löschen, bleibt sie liegen statt „fehlgeschlagen“
+        runCatching { delete(ctx, srcUri) }
         return dst
     }
 
@@ -233,7 +253,8 @@ object Folders {
 
     /** Datei umbenennen; liefert die neue Uri (kann sich ändern). Blockiert. */
     fun rename(ctx: Context, doc: Uri, name: String): Uri =
-        DocumentsContract.renameDocument(ctx.contentResolver, doc, name) ?: doc
+        DocumentsContract.renameDocument(ctx.contentResolver, doc, name)
+            ?: throw IllegalStateException(L.t("Datei-App hat das Umbenennen abgelehnt"))
 
     /** Datei löschen. Blockiert. */
     fun delete(ctx: Context, doc: Uri) {

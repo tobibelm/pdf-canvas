@@ -67,7 +67,7 @@ class ToolPreview(ctx: Context, src: File) : View(ctx) {
                             val s = 700f / max(w, h)
                             val b = Bitmap.createBitmap((w * s).toInt().coerceAtLeast(1), (h * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                             b.eraseColor(Color.WHITE)
-                            p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            p.render(b, null, android.graphics.Matrix().apply { setScale(s, s) }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                             main.post { pageW = w; pageH = h; pageCount = n; bmp = b; requestLayout(); invalidate() }
                         }
                     }
@@ -217,10 +217,11 @@ class ToolPreview(ctx: Context, src: File) : View(ctx) {
                 lastX = e.x; lastY = e.y
                 val n = v.copyOf()
                 val wMm = pageW / mm2pt; val hMm = pageH / mm2pt; val minMm = 20f
-                if (dragMask and 1 != 0) n[0] = (n[0] + dx).coerceIn(0f, wMm - n[2] - minMm)
-                if (dragMask and 4 != 0) n[2] = (n[2] - dx).coerceIn(0f, wMm - n[0] - minMm)
-                if (dragMask and 2 != 0) n[1] = (n[1] + dy).coerceIn(0f, hMm - n[3] - minMm)
-                if (dragMask and 8 != 0) n[3] = (n[3] - dy).coerceIn(0f, hMm - n[1] - minMm)
+                // obere Grenze kann bei zu groß eingetippten Rändern negativ werden – nicht in coerceIn werfen
+                if (dragMask and 1 != 0) n[0] = (n[0] + dx).coerceIn(0f, (wMm - n[2] - minMm).coerceAtLeast(0f))
+                if (dragMask and 4 != 0) n[2] = (n[2] - dx).coerceIn(0f, (wMm - n[0] - minMm).coerceAtLeast(0f))
+                if (dragMask and 2 != 0) n[1] = (n[1] + dy).coerceIn(0f, (hMm - n[3] - minMm).coerceAtLeast(0f))
+                if (dragMask and 8 != 0) n[3] = (n[3] - dy).coerceIn(0f, (hMm - n[1] - minMm).coerceAtLeast(0f))
                 crop = n
                 onCropChange?.invoke(n)
                 return true

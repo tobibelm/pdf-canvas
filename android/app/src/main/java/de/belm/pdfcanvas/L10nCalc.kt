@@ -183,6 +183,9 @@ internal val EN_CALC: Map<String, String> = mapOf(
     // ---- Umrechnen (QuickConvert) ----
     "{0} % von {1} = {2}" to "{0}% of {1} = {2}",
     "Kein Kurs für {0}" to "No rate for {0}",
+    "Währung und {0} lassen sich nicht umrechnen" to "Currency and {0} cannot be converted",
+    "{0} und Währung lassen sich nicht umrechnen" to "{0} and currency cannot be converted",
+    "{0} und {1} lassen sich nicht umrechnen" to "{0} and {1} cannot be converted",
 
     // ---- Schnelleingabe ----
     "Funktion – antippen und weitertippen" to "Function – tap and keep typing",

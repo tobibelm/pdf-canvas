@@ -106,7 +106,11 @@ internal fun EditorActivity.exportMarkdown() {
     if (!any) { toast(L.t("Nichts zu exportieren: keine Markierungen, Texte oder Notizen")); return }
     val name = s.name.removeSuffix(".pdf") + "-Notizen.md"
     ui.dialog(L.t("Notizen als Markdown"), sub = name, width = 380) { c, close ->
-        fun file(): File = File(cacheDir, "notes-${System.currentTimeMillis()}.md").also { it.writeText(md.toString()) }
+        fun file(): File = File(cacheDir, "notes-${System.currentTimeMillis()}.md").also { f ->
+            // frühere Exporte derselben Sitzung wegräumen (jeder Export legte bisher eine neue Datei an)
+            cacheDir.listFiles { _, n -> n.startsWith("notes-") && n.endsWith(".md") && n != f.name }?.forEach { it.delete() }
+            f.writeText(md.toString())
+        }
         ui.listRow(c, R.drawable.ic_export, L.t("Speichern unter …")) { close(); saveFileAs(name, file(), "text/markdown", L.t("Markdown gespeichert")) }
         ui.listRow(c, R.drawable.ic_c_share, L.t("Teilen")) { close(); shareFile(name, file(), "text/markdown") }
     }

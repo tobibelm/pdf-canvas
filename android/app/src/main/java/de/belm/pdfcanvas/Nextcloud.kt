@@ -467,6 +467,9 @@ object Nextcloud {
             when {
                 l.path == from -> {
                     val n = moved(l, to, sameDir = false)
+                    // alte Notizen lagen neben der Datei (<alter Ordner>/.pdfcanvas): in den zentralen Ordner mitnehmen,
+                    // sonst wären sie am neuen Ort nicht mehr auffindbar
+                    if (!l.central && n.central) runCatching { moveMetaToCentral(c, l.oldMeta, sha) }
                     // die „annotiert“-Kopie mitnehmen; ihren Stand nur behalten, wenn sie noch unsere war (ETag nach MOVE neu lesen)
                     if (l.mode == Mode.COPY && n.annoPath != l.annoPath) {
                         val pre = runCatching { stat(c, l.annoPath) }.getOrNull()
@@ -490,6 +493,22 @@ object Nextcloud {
      */
     internal fun moved(l: Link, to: String, sameDir: Boolean) = Link(to, l.mode, l.pdfEtag, l.inkEtag, l.syncedAt, l.origEtag, l.acc, l.central).also {
         if (!l.central && !sameDir && it.oldMeta != l.oldMeta) { it.central = true; it.inkEtag = null }
+    }
+
+    /** Notizen (samt Original und Bildern) aus einer alten Ablage `<Ordner>/.pdfcanvas` an den zentralen Ort mitnehmen. */
+    private fun moveMetaToCentral(c: Config, oldMeta: String, sha: String) {
+        if (oldMeta == CENTRAL) return
+        mkcol(c, CENTRAL)
+        if (stat(c, "$oldMeta/$sha.json") != null && stat(c, "$CENTRAL/$sha.json") == null) move(c, "$oldMeta/$sha.json", "$CENTRAL/$sha.json")
+        if (stat(c, "$oldMeta/src/$sha.pdf") != null) {
+            mkcol(c, "$CENTRAL/src")
+            if (stat(c, "$CENTRAL/src/$sha.pdf") == null) move(c, "$oldMeta/src/$sha.pdf", "$CENTRAL/src/$sha.pdf")
+        }
+        val imgs = runCatching { list(c, "$oldMeta/img").map { it.name } }.getOrDefault(emptyList())
+        if (imgs.isNotEmpty()) {
+            mkcol(c, "$CENTRAL/img")
+            for (n in imgs) runCatching { if (stat(c, "$CENTRAL/img/$n") == null) move(c, "$oldMeta/img/$n", "$CENTRAL/img/$n") }
+        }
     }
 
     /**
@@ -557,6 +576,7 @@ object Nextcloud {
         try {
             l.pdfEtag = upload(c, target, pdf, if (force) null else l.pdfEtag, mustBeNew = !force && l.pdfEtag == null)
                 ?: stat(c, target)
+            if (l.mode == Mode.ORIGINAL) l.origEtag = l.pdfEtag   // sonst führt ein späteres „Original wählen“ zum Konflikt mit der eigenen Datei
         } catch (e: Conflict) {
             throw Clash(0, pdfOnly = true)
         }
@@ -573,8 +593,15 @@ object Nextcloud {
             l.inkEtag = upload(c, l.inkPath(sha), tmp, if (force) null else l.inkEtag, mustBeNew = !force && l.inkEtag == null)
                 ?: stat(c, l.inkPath(sha))
         } catch (e: Conflict) {
+            // Antwort auf das letzte Hochladen ging verloren: liegt dort genau unser Stand, nur den neuen ETag übernehmen
+            val got = File(ctx.cacheDir, "ink-chk-$sha.json")
+            val same = runCatching {
+                val et = download(c, l.inkPath(sha), got, quick)
+                if (got.exists() && got.readText() == inkJson) { l.inkEtag = et ?: stat(c, l.inkPath(sha)); true } else false
+            }.getOrDefault(false)
+            got.delete()
             setLink(ctx, sha, l)
-            throw Clash(0, pdfOnly = false)
+            if (!same) throw Clash(0, pdfOnly = false)
         } finally { tmp.delete() }
         l.syncedAt = inkSavedIn(inkJson)
         setLink(ctx, sha, l)
@@ -652,6 +679,10 @@ object Nextcloud {
         // ab sofort gilt der zentrale Ort – bricht danach etwas ab, stimmt der bekannte Stand trotzdem
         l.central = true; l.inkEtag = etag
         setLink(ctx, sha, l)
+        // der Merker „welche PDF stammt von einem Gerät“ lag am alten Ort – mitnehmen, sonst bliebe der alte Ordner stehen
+        runCatching {
+            if (stat(c, "$old/$sha.pdfetag") != null && stat(c, "$CENTRAL/$sha.pdfetag") == null) move(c, "$old/$sha.pdfetag", "$CENTRAL/$sha.pdfetag")
+        }
         // sauberes Original und Bilder mitnehmen (bevor der alte Ort aufgeräumt wird); was nicht klappt, bleibt einfach liegen
         runCatching {
             if (stat(c, "$old/src/$sha.pdf") != null) {

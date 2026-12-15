@@ -60,11 +60,12 @@ class RecogMemory {
             if (s.isNullOrBlank()) return@apply
             runCatching {
                 val o = JSONObject(s)
-                o.optJSONObject("seen")?.let { j -> j.keys().forEach { k -> seen[k] = j.getDouble(k) } }
-                o.optJSONObject("vocab")?.let { j -> j.keys().forEach { k -> vocab[k] = j.getDouble(k) } }
-                o.optJSONObject("fixes")?.let { j -> j.keys().forEach { k ->
-                    val m = HashMap<String, Double>(); val jj = j.getJSONObject(k); jj.keys().forEach { t -> m[t] = jj.getDouble(t) }; fixes[k] = m
-                } }
+                o.optJSONObject("seen")?.let { j -> j.keys().forEach { k -> runCatching { seen[k] = j.getDouble(k) } } }
+                o.optJSONObject("vocab")?.let { j -> j.keys().forEach { k -> runCatching { vocab[k] = j.getDouble(k) } } }
+                o.optJSONObject("fixes")?.let { j -> j.keys().forEach { k -> runCatching {
+                    val m = HashMap<String, Double>(); val jj = j.getJSONObject(k); jj.keys().forEach { t -> runCatching { m[t] = jj.getDouble(t) } }
+                    if (m.isNotEmpty()) fixes[k] = m
+                } } }
             }
         }
     }

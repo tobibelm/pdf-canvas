@@ -43,7 +43,8 @@ object L {
 
     fun t(de: String, vararg args: Any?): String {
         var s = t(de)
-        args.forEachIndexed { i, a -> s = s.replace("{$i}", a.toString()) }
+        // von hinten nach vorn: {10} vor {1}, und ein „{1}“ im Text eines Arguments wird nicht noch einmal ersetzt
+        for (i in args.indices.reversed()) s = s.replace("{$i}", args[i].toString())
         return s
     }
 

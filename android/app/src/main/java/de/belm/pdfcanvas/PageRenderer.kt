@@ -85,6 +85,8 @@ class PageRenderer private constructor(
     }
     private val pendingThumb = HashSet<Int>()
 
+    private val thumbPx = HashMap<Int, Int>()
+
     fun thumb(i: Int): Bitmap? = thumbs.get(i)
 
     /** Auftrag an den Render-Thread; nach [close] (Dokument zu, View zeichnet noch einmal) still verwerfen. */
@@ -94,13 +96,14 @@ class PageRenderer private constructor(
     }
 
     fun requestThumb(i: Int, widthPx: Int, done: (Int, Bitmap) -> Unit) {
-        thumbs.get(i)?.let { done(i, it); return }
+        // vorhandenes Bild nur nehmen, wenn es mindestens so breit ist (sonst unscharf hochskaliert)
+        thumbs.get(i)?.takeIf { (thumbPx[i] ?: 0) >= (widthPx * 0.95f).toInt() }?.let { done(i, it); return }
         if (closed || !pendingThumb.add(i)) return
         if (!run(PRIO_THUMB) {
             val b = runCatching { renderBase(i, widthPx / sizes[i].width)?.bmp }.getOrNull()
             main.post {
                 pendingThumb.remove(i)
-                if (b != null && !closed) { thumbs.put(i, b); done(i, b) }
+                if (b != null && !closed) { thumbs.put(i, b); thumbPx[i] = widthPx; done(i, b) }
             }
         }) pendingThumb.remove(i)
     }

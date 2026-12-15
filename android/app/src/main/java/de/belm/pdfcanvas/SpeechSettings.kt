@@ -106,7 +106,20 @@ internal fun buildSpeechSettings(act: Activity, ui: PopupUi, card: LinearLayout,
     ui.label(card, L.t("Sprachausgabe"))
     ui.listRow(card, R.drawable.ic_settings, L.t("Engine wählen"), enginePkg?.split('.')?.takeLast(2)?.joinToString(".") ?: L.t("Standard des Geräts")) {
         val list = runCatching { engine?.engines }.getOrNull().orEmpty()
-        if (!ready || list.isEmpty()) { Toast.makeText(act, L.t("Engines werden noch geladen – gleich nochmal"), Toast.LENGTH_SHORT).show(); return@listRow }
+        if (!ready || list.isEmpty()) {
+            // gemerkte Engine startet nicht mehr (z. B. deinstalliert): Weg zurück auf die Standard-Engine anbieten,
+            // sonst käme man hier nie wieder heraus (ready bleibt dann für immer false)
+            if (!ready && enginePkg != null) {
+                ui.dialog(L.t("Sprachausgabe-Engine"), width = 360) { c, close ->
+                    ui.hint(c, L.t("Die gespeicherte Sprachausgabe startet nicht mehr – vermutlich wurde sie deinstalliert."))
+                    ui.listRow(c, R.drawable.ic_check, L.t("Standard des Geräts"), L.t("aktiv")) {
+                        prefs.edit().remove("ttsEngine").apply(); resetSpeech(act); close(); reopen()
+                    }
+                }
+                return@listRow
+            }
+            Toast.makeText(act, L.t("Engines werden noch geladen – gleich nochmal"), Toast.LENGTH_SHORT).show(); return@listRow
+        }
         ui.dialog(L.t("Sprachausgabe-Engine"), width = 360) { c, close ->
             ui.listRow(c, R.drawable.ic_check, L.t("Standard des Geräts"), if (enginePkg == null) L.t("aktiv") else null) {
                 prefs.edit().remove("ttsEngine").apply(); resetSpeech(act); close(); reopen()

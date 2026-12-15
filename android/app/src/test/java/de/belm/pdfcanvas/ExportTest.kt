@@ -123,6 +123,22 @@ class ExportTest {
         }
     }
 
+    @Test fun partialExportKeepsBookmarksAndPageCount() {
+        // nur Seiten 2–3 schreiben: die Datei hat 2 Seiten, die gemeldete Seitenzahl stimmt,
+        // und das Lesezeichen springt auf die neue Seitenposition
+        state.bookmarks[state.layout[2].id] = "Merken"
+        val out = File(dir, "part.pdf")
+        val r = PdfExporter.export(ctx, src, state, out, PdfExporter.Options(gridInMargin = false, annots = false, onlyPages = setOf(1, 2)))
+        assertEquals(2, r.pageCount)
+        PDDocument.load(out).use { d ->
+            assertEquals(2, d.numberOfPages)
+            val first = d.documentCatalog.documentOutline?.firstChild
+            assertEquals("Merken", first?.title)
+            assertEquals(1, d.pages.indexOf(first!!.findDestinationPage(d)))
+        }
+        assertNotNull(PdfExporter.readEmbedded(ctx, out, dir, null).notes)
+    }
+
     @Test fun existingTableOfContentsStays() {
         // Skript mit eigenem Inhaltsverzeichnis
         PDDocument.load(src).use { d ->

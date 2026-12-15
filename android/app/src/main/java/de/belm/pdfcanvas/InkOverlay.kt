@@ -150,6 +150,8 @@ class InkOverlay(context: Context) : SurfaceView(context) {
     /** Strich fertig: aus dem Front-Buffer in die bleibende Ebene übernehmen. */
     fun endStroke() {
         if (strokeOps.isEmpty()) return
+        // kein Front-Buffer: nichts hängt im Grafiksystem, das der DocumentView übernehmen müsste
+        if (renderer == null || !available) { strokeOps.clear(); waiting.clear(); multiSnapshot = emptyList(); return }
         waiting.add(ArrayList(strokeOps)); strokeOps.clear()
         multiSnapshot = waiting.flatten()
         runCatching { renderer?.commit() }

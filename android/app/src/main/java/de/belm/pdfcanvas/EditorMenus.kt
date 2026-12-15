@@ -113,6 +113,7 @@ internal fun EditorActivity.showProperties(s: EditorActivity.Session) {
     val pd = ui.busy(L.t("Lese Eigenschaften …"))
     s.index.loadInfo { info ->
         pd.dismiss()
+        if (isDestroyed || isFinishing) return@loadInfo   // kam erst nach dem Schließen zurück
         val m = s.doc.meta
         fun cur(k: String) = m?.get(k) ?: info[k].orEmpty()
         ui.dialog(L.t("Eigenschaften"), sub = s.name.removeSuffix(".pdf")) { c, close ->
@@ -396,8 +397,12 @@ internal fun EditorActivity.showDocMenu() {
                             done = true
                             if (txt.isNullOrBlank()) fetch(skipped + 1) else cb(txt)
                         }
+                        if (v.refs[page].blank) { finish(v.pageReadText(page)); return }
                         val r = v.pageChars(page, quiet = true) { finish(v.pageReadText(page)) }
-                        if (r != null) finish(v.pageReadText(page)) else main.postDelayed({ finish(null) }, 1500)
+                        if (r != null) finish(v.pageReadText(page)) else main.postDelayed({
+                            // Notnagel: kommt gar keine Antwort (Seite nicht lesbar), weiter zur nächsten
+                            finish(null)
+                        }, 6000)
                     }
                     fetch(0)
                 }
@@ -409,7 +414,8 @@ internal fun EditorActivity.showDocMenu() {
         popup?.dismiss(); if (panes.size > 1) closeSplit(active) else openSplit()
     }
     ui.listRow(card, R.drawable.ic_export, L.t("Exportieren …")) { popup?.dismiss(); showExportMenu() }
-    if (store.versions(s.sha).isNotEmpty()) ui.listRow(card, R.drawable.ic_undo, L.t("Frühere Fassungen …"), L.t("{0} Sicherungen", store.versions(s.sha).size)) { popup?.dismiss(); showVersions(s) }
+    if (store.versions(s.sha).isNotEmpty()) ui.listRow(card, R.drawable.ic_undo, L.t("Frühere Fassungen …"),
+        if (store.versions(s.sha).size == 1) L.t("1 Sicherung") else L.t("{0} Sicherungen", store.versions(s.sha).size)) { popup?.dismiss(); showVersions(s) }
     ui.listRow(card, R.drawable.ic_tools, L.t("PDF-Werkzeuge …"), L.t("Schützen, Seitenzahlen …")) { popup?.dismiss(); showPdfTools(s) }
     // nur anbieten, wenn es ein Konto gibt und die PDF nicht schon über die Nextcloud-App synchronisiert wird (sonst doppelt)
     val inNcApp = target(s.sha)?.authority?.contains("nextcloud", ignoreCase = true) == true
@@ -496,9 +502,12 @@ internal fun EditorActivity.newPageDialog(after: Int? = null, pick: String? = nu
         var count = 1
         ui.slider(c, L.t("Anzahl"), 1f, 50f, 1f, log = false, fmt = { it.toInt().toString() }) { count = it.toInt().coerceIn(1, 50) }
         val cur0 = after ?: v.currentPage()
-        var where = prefs.getInt("newPageWhere", 0).coerceIn(0, 2)
-        ui.label(c, L.t("Wohin"))
-        ui.segmented(c, listOf(L.t("Nach Seite {0}", cur0 + 1), L.t("Davor"), L.t("Ans Ende")), where) { where = it; prefs.edit().putInt("newPageWhere", it).apply() }
+        // aus dem Kontextmenü einer Seite („Neue Seite danach“): Stelle steht fest, die gemerkte Wahl gilt hier nicht
+        var where = if (after != null) 0 else prefs.getInt("newPageWhere", 0).coerceIn(0, 2)
+        if (after == null) {
+            ui.label(c, L.t("Wohin"))
+            ui.segmented(c, listOf(L.t("Nach Seite {0}", cur0 + 1), L.t("Davor"), L.t("Ans Ende")), where) { where = it; prefs.edit().putInt("newPageWhere", it).apply() }
+        }
         fun insert(remember: Boolean) {
             close()
             if (remember) rememberPaper(picker.plain, picker.template)
@@ -814,7 +823,7 @@ internal fun EditorActivity.showSettings(start: Int = settingsPage) {
         "snip" to "Ausschnitt", "text" to "Text", "shape" to "Formen", "tape" to "Abdeckband",
         "last" to "Letztes Werkzeug", "night" to "Seite hell/dunkel (diese PDF)", "nightAll" to "Design hell/dunkel (alle)", "fit" to "Seite einpassen")
     fun tapChoice(card: LinearLayout, fingers: Int) {
-        ui.choice(card, taps.map { L.t(it.second) }, taps.indexOfFirst { it.first == tapCmd(fingers) }.coerceAtLeast(0)) { i ->
+        ui.choice(card, taps.map { L.t(it.second) }, taps.indexOfFirst { it.first == tapCmd(fingers) }.coerceAtLeast(0), perRow = 2) { i ->
             val cmd = taps[i].first
             prefs.edit().putString("fingerTap$fingers", cmd).apply()
             panes.forEach { if (fingers == 3) it.view.tap3 = cmd != "none" else it.view.tap4 = cmd != "none" }
@@ -917,10 +926,10 @@ internal fun EditorActivity.showSettings(start: Int = settingsPage) {
             times = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (nightMode() == "time") View.VISIBLE else View.GONE }
             card.addView(times)
             // halbe Stunden: 0–24 h
-            ui.slider(times, L.t("Dunkel ab"), 0f, 47.5f, prefs.getInt("nightFrom", 20 * 60) / 30f, false, { hhmm((it.roundToInt()) * 30) }) {
+            ui.slider(times, L.t("Dunkel ab"), 0f, 47.5f, prefs.getInt("nightFrom", 20 * 60) / 30f, false, { hhmm((it.roundToInt()) * 30) }, ::halfHours) {
                 prefs.edit().putInt("nightFrom", it.roundToInt() * 30).apply(); applyNight(force = true)
             }
-            ui.slider(times, L.t("Hell ab"), 0f, 47.5f, prefs.getInt("nightTo", 7 * 60) / 30f, false, { hhmm((it.roundToInt()) * 30) }) {
+            ui.slider(times, L.t("Hell ab"), 0f, 47.5f, prefs.getInt("nightTo", 7 * 60) / 30f, false, { hhmm((it.roundToInt()) * 30) }, ::halfHours) {
                 prefs.edit().putInt("nightTo", it.roundToInt() * 30).apply(); applyNight(force = true)
             }
             ui.label(card, L.t("Farbe der PDF-Seiten"))
@@ -1025,7 +1034,7 @@ internal fun EditorActivity.showSettings(start: Int = settingsPage) {
 
 internal fun EditorActivity.showDefaultPaper() {
     val host = PanelHost(this)
-    paperEditor(host, active.view.defaultPaper, L.t("Standard-Papier"), onBack = { popup?.dismiss(); showSettings() }) { p ->
+    paperEditor(host, active.view.defaultPaper, L.t("Standard-Papier"), onBack = { popup?.dismiss(); showSettings() }, standard = true) { p ->
         rememberPaper(p)
         popup?.dismiss(); toast(L.t("Neue Ränder und Seiten nutzen dieses Papier"))
     }
@@ -1090,8 +1099,8 @@ internal fun EditorActivity.showMarginPanel(page: Int, anchor: View?) {
     popup = if (anchor != null) bar.showPopup(anchor, host) else bar.showPopupBelow(menuPane().label, host, cover = true)
 }
 
-/** Papier bearbeiten: Muster, Abstand, Linienfarbe (+Deckkraft), Papierfarbe. [onDone] mit dem neuen Papier. */
-internal fun EditorActivity.paperEditor(host: PanelHost, start: Paper, title: String, onBack: () -> Unit, onDone: (Paper) -> Unit) {
+/** Papier bearbeiten: Muster, Abstand, Linienfarbe (+Deckkraft), Papierfarbe. [onDone] mit dem neuen Papier. [standard]: es ist schon das Standard-Papier – „als Standard merken“ entfällt dann. */
+internal fun EditorActivity.paperEditor(host: PanelHost, start: Paper, title: String, onBack: () -> Unit, standard: Boolean = false, onDone: (Paper) -> Unit) {
     var p = start
     lateinit var show: () -> Unit
     show = {
@@ -1119,7 +1128,7 @@ internal fun EditorActivity.paperEditor(host: PanelHost, start: Paper, title: St
             host.show(c2)
         }
         ui.button(card, L.t("Übernehmen"), primary = true) { onDone(p) }
-        ui.button(card, L.t("Übernehmen und als Standard merken")) {
+        if (!standard) ui.button(card, L.t("Übernehmen und als Standard merken")) {
             rememberPaper(p)
             toast(L.t("Neue Ränder und Seiten nutzen dieses Papier"))
             onDone(p)

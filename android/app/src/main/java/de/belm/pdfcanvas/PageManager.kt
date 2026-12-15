@@ -306,11 +306,11 @@ internal class PageManager(
                 tint.visibility = if (on) View.VISIBLE else View.GONE
                 bm.visibility = if (view.doc?.bookmarks?.containsKey(ref.id) == true) View.VISIBLE else View.GONE
                 num.text = "${p + 1}"
-                num.setTextColor(if (cur) Ui.PRIMARY_TEXT else 0xFFFFFFFF.toInt())
+                num.setTextColor(if (cur) Ui.onAccent() else 0xFFFFFFFF.toInt())
                 num.background = GradientDrawable().apply { setColor(if (cur) Ui.ACCENT else 0xCC2A2A2E.toInt()); cornerRadius = 8 * d }
                 box.visibility = if (selecting) View.VISIBLE else View.GONE
                 box.text = if (on) "✓" else ""
-                box.setTextColor(Ui.PRIMARY_TEXT)
+                box.setTextColor(if (on) Ui.onAccent() else Ui.ACCENT_TEXT)
                 box.background = GradientDrawable().apply {
                     cornerRadius = 6 * d
                     if (on) setColor(Ui.ACCENT) else { setColor(0xCCFFFFFF.toInt()); setStroke(px(2f), Ui.ACCENT) }
@@ -358,14 +358,18 @@ internal class PageManager(
                 DragEvent.ACTION_DRAG_LOCATION -> {
                     val edge = px(90f)
                     val dir = if (e.y < edge) -1 else if (e.y > grid.height - edge) 1 else 0
-                    if (dir != scrollDir) { scrollDir = dir; if (dir != 0) grid.post(autoScroll) }
+                    if (dir != scrollDir) {
+                        scrollDir = dir
+                        grid.removeCallbacks(autoScroll)   // sonst laufen zwei Ketten und scrollen doppelt so schnell
+                        if (dir != 0) grid.post(autoScroll)
+                    }
                     val t = grid.pointToPosition(e.x.toInt(), e.y.toInt())
                     if (t in 0 until n && t != dropTarget) { dropTarget = t; adapter.notifyDataSetChanged() }
                     true
                 }
                 DragEvent.ACTION_DROP -> {
                     val from = dragFrom; val t = dropTarget
-                    scrollDir = 0; dragFrom = -1; dropTarget = -1
+                    scrollDir = 0; grid.removeCallbacks(autoScroll); dragFrom = -1; dropTarget = -1
                     // mehrere gewählt und eine davon gezogen: alle gewählten gemeinsam verschieben
                     val group = if (from in 0 until n && view.pid(from) in selected && selected.size > 1) selIndices() else null
                     if (group != null && t in 0 until n && t !in group) { view.movePages(group, t); afterEdit() }
@@ -376,7 +380,7 @@ internal class PageManager(
                     true
                 }
                 DragEvent.ACTION_DRAG_ENDED -> {
-                    scrollDir = 0
+                    scrollDir = 0; grid.removeCallbacks(autoScroll)
                     if (dragFrom >= 0) { dragFrom = -1; dropTarget = -1; adapter.notifyDataSetChanged() }
                     true
                 }

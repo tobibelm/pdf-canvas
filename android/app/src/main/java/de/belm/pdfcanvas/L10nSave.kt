@@ -92,6 +92,7 @@ internal val EN_SAVE: Map<String, String> = mapOf(
     "Die vom Server öffnen" to "Open the server's version",
     "Die vom Server" to "The server's version",
     "Diese PDF kommt nicht vom WebDAV-Server" to "This PDF doesn't come from the WebDAV server",
+    "Kein Ziel auf dem WebDAV-Server" to "No target on the WebDAV server",
     "Diese PDF stammt nicht aus der App – nichts zu übernehmen" to "This PDF wasn't made by the app – nothing to apply",
     "Diese hier behalten" to "Keep this one",
     "Dieses Dokument liegt in der Nextcloud-App und ist per WebDAV verknüpft – gespeichert wird nur per WebDAV" to "This document is in the Nextcloud app and linked via WebDAV – it is saved via WebDAV only",

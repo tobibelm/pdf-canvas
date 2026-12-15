@@ -69,6 +69,12 @@ object QuickConvert {
             if (out.isNaN() || out.isInfinite()) return Answer.Fail("Math ERROR")
             return Answer.Done("${fmt(v)} ${f.first} = ${fmt(out)} ${t.first}")
         }
+        // beide Seiten sind bekannt, passen aber nicht zusammen („5 km in kg“): sagen, warum (statt „nichts gefunden“)
+        val gFrom = CONVERSIONS.firstOrNull { unit(it, fromName) != null }
+        val gTo = CONVERSIONS.firstOrNull { unit(it, toName) != null }
+        if (fc != null && gTo != null) return Answer.Fail(L.t("Währung und {0} lassen sich nicht umrechnen", L.t(gTo.label)))
+        if (gFrom != null && tc != null) return Answer.Fail(L.t("{0} und Währung lassen sich nicht umrechnen", L.t(gFrom.label)))
+        if (gFrom != null && gTo != null) return Answer.Fail(L.t("{0} und {1} lassen sich nicht umrechnen", L.t(gFrom.label), L.t(gTo.label)))
         return null
     }
 
@@ -77,32 +83,45 @@ object QuickConvert {
     /** Betrag als kleine Rechnung („10:4“, „2*3,5“, „(1+2)/3“); null = keine Zahl. */
     private fun amount(s: String): Double? = EtCalc().peek(s.trim())?.takeIf { it.isReal && it.re.isFinite() }?.re
 
-    /** „12“, „12,5“, „1.234,5“, „1,234.5“, „1.500“ (Tausender) – deutsch und englisch. */
+    /** „12“, „12,5“, „1.234,5“, „1,234.5“, „1.500“ (Tausender) – deutsch und englisch; bei Mehrdeutigem gilt die App-Sprache. */
     internal fun num(s: String): Double? {
         val t = s.trim().replace(" ", "")
         if (t.isEmpty()) return null
         val c = t.lastIndexOf(','); val d = t.lastIndexOf('.')
         val norm = when {
             c >= 0 && d >= 0 -> if (c > d) t.replace(".", "").replace(',', '.') else t.replace(",", "")
-            c >= 0 -> if (Regex("""-?\d{1,3}(,\d{3})+""").matches(t) && t.count { it == ',' } > 1) t.replace(",", "") else t.replace(',', '.')
-            // „1.500“ = 1500 (deutsch), „1.5“ = 1,5
-            d >= 0 && Regex("""-?\d{1,3}(\.\d{3})+""").matches(t) -> t.replace(".", "")
+            // nur Komma: im Deutschen das Dezimalzeichen, im Englischen der Tausendertrenner („1,500“ = 1500)
+            c >= 0 -> if (L.en && Regex("""-?\d{1,3}(,\d{3})+""").matches(t)) t.replace(",", "") else t.replace(',', '.')
+            // nur Punkt: „1.500“ = 1500 (deutsch), „1.5“ = 1,5 – im Englischen ist „1.500“ die 1,5
+            d >= 0 -> if (!L.en && Regex("""-?\d{1,3}(\.\d{3})+""").matches(t)) t.replace(".", "") else t
             else -> t
         }
         return norm.toDoubleOrNull()
     }
 
-    /** Ergebnis lesbar: bis 6 gültige Stellen, deutsches Komma, ohne überflüssige Nullen. */
+    /** Ergebnis lesbar: bis 6 gültige Stellen, Komma/Punkt je Sprache, ohne überflüssige Nullen; sehr groß/klein als „1,5 × 10⁻⁹“. */
     internal fun fmt(v: Double): String {
         if (v == 0.0) return "0"
         val mag = floor(log10(abs(v))).toInt()
         if (mag >= 12 || mag < -6) {
-            val m = v / 10.0.pow(mag)
-            val ms = String.format(L.locale, "%.5f", m).trimEnd('0').trimEnd(L.dec)
-            return (if (ms == "1") "" else "$ms × ") + "10" + EtCalc.sup(mag)
+            var ex = mag
+            var ms = String.format(L.locale, "%.5f", v / 10.0.pow(ex)).trimEnd('0').trimEnd(L.dec)
+            // Runden kann aus 9,999999 eine 10 machen – dann eine Zehnerpotenz weiter
+            if (ms.replace("-", "") == "10") { ex += 1; ms = String.format(L.locale, "%.5f", v / 10.0.pow(ex)).trimEnd('0').trimEnd(L.dec) }
+            return (if (ms == "1") "" else "$ms × ") + "10" + EtCalc.sup(ex)
         }
         val dec = max(0, 5 - mag)
         return String.format(L.locale, "%,.${dec}f", v).let { if (it.contains(L.dec)) it.trimEnd('0').trimEnd(L.dec) else it }
+    }
+
+    /**
+     * Letztes Rechner-Ergebnis als Eingabetext für den Umrechner: „1,2345 × 10⁻⁹“ → „1,2345e-9“.
+     * (Vorher fiel die Zahl bei Zehnerpotenzen weg und im Feld stand wieder „1“.)
+     */
+    internal fun plainText(x: Double): String {
+        val s = EtCalc.fmt(x)
+        val m = Regex("""^(.*) × 10(.+)$""").matchEntire(s) ?: return s
+        return m.groupValues[1] + "e" + EtCalc.unsup(m.groupValues[2])
     }
 
     private fun fmtMoney(v: Double) = String.format(L.locale, "%,.2f", v)
@@ -336,7 +355,10 @@ object Fx {
     private const val URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
     private const val URL2 = "https://api.frankfurter.dev/v1/latest"
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("fx", Context.MODE_PRIVATE)
-    private val loading = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** Läuft gerade ein Abruf? Nur unter [waiting] ändern. */
+    private var loading = false
+    /** Angestellte Aufrufer, solange ein Abruf läuft. */
+    private val waiting = ArrayList<(Boolean) -> Unit>()
 
     /** Gespeicherte Kurse (auch ältere), null = noch nie geladen. */
     fun rates(ctx: Context): Map<String, Double>? = prefs(ctx).getString("map", null)?.let { parseJson(it) }?.takeIf { it.isNotEmpty() }
@@ -348,17 +370,25 @@ object Fx {
     /** Älter als 12 Stunden (oder nie geladen)? */
     fun stale(ctx: Context) = System.currentTimeMillis() - prefs(ctx).getLong("at", 0) > 12 * 3600_000L
 
-    /** Im Hintergrund laden; [done] auf dem Haupt-Thread mit Erfolg ja/nein (läuft schon ein Abruf: nur warten lassen = false). */
+    /**
+     * Im Hintergrund laden; [done] auf dem Haupt-Thread mit Erfolg ja/nein. Läuft schon ein Abruf, wird [done]
+     * angestellt und bekommt dasselbe Ergebnis – vorher ging ein zweiter Aufruf still verloren, seine Anzeige
+     * („Wechselkurse werden geladen …“) blieb für immer stehen.
+     */
     fun load(ctx: Context, done: (Boolean) -> Unit) {
         val app = ctx.applicationContext
         val main = android.os.Handler(android.os.Looper.getMainLooper())
-        if (!loading.compareAndSet(false, true)) return
+        synchronized(waiting) {
+            if (loading) { waiting.add(done); return }
+            loading = true
+        }
         Thread({
             fun get(u: String): String {
                 val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
                 c.connectTimeout = 8000; c.readTimeout = 8000
                 return try { c.inputStream.bufferedReader().readText() } finally { c.disconnect() }
             }
+            var cbs: List<(Boolean) -> Unit> = emptyList()
             val ok = try {
                 runCatching {
                     val xml = get(URL)
@@ -371,8 +401,10 @@ object Fx {
                     val map = org.json.JSONObject().apply { r.forEach { (k, v) -> put(k, v) } }
                     prefs(app).edit().putString("map", map.toString()).putString("date", day).putLong("at", System.currentTimeMillis()).apply()
                 }.onFailure { android.util.Log.w("PdfCanvas", "Wechselkurse", it) }.isSuccess
-            } finally { loading.set(false) }
-            main.post { done(ok) }
+            } finally {
+                cbs = synchronized(waiting) { loading = false; (listOf(done) + waiting).also { waiting.clear() } }
+            }
+            main.post { cbs.forEach { it(ok) } }
         }, "fx-load").start()
     }
 

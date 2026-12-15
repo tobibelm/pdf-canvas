@@ -546,7 +546,7 @@ internal fun DocumentView.drawSelection(c: Canvas, s: Selection) {
     if (!s.movable) return
     if (mode == Mode.MOVE_SEL || mode == Mode.RESIZE_SEL || mode == Mode.END_SEL || mode == Mode.CROP_SEL) return
     val r = 5f * density / scale
-    handleFill.color = Ui.ACCENT
+    handleFill.color = paperAccent
     handleRing.color = 0xE6FFFFFF.toInt()
     handleRing.strokeWidth = 1f * density / scale
     handlePoints(s).forEachIndexed { i, (hx, hy) ->
@@ -751,10 +751,20 @@ internal fun DocumentView.pageChars(p: Int, quiet: Boolean = false, then: (() ->
             if (gen != docGen) return@invoke
             charLoading.remove(ref.src)
             // nicht lesbar (z. B. Speicher knapp): nicht merken, beim nächsten Markieren neu versuchen
-            if (b != null) { charCache[ref.src] = b; then?.invoke() } else if (!quiet) listener?.onMessage(L.t("Seitentext ließ sich nicht lesen – bitte noch einmal"))
+            if (b != null) {
+                charCache[ref.src] = b; then?.invoke()
+                // wer auf dieselbe Seite gewartet hat (anderes Fenster, Vorlesen), bekommt jetzt auch Bescheid
+                charWaiters.remove(ref.src)?.toList()?.forEach { it() }
+            } else {
+                charWaiters.remove(ref.src)
+                if (!quiet) listener?.onMessage(L.t("Seitentext ließ sich nicht lesen – bitte noch einmal"))
+            }
         }
         boxes = charCache[ref.src]
         if (boxes == null && !quiet) listener?.onMessage(L.t("Seitentext wird gelesen …"))
+    } else if (boxes == null && then != null) {
+        // Seite ist schon im Lesen: anstellen statt ins Leere warten
+        charWaiters.getOrPut(ref.src) { ArrayList() }.add(then)
     }
     // getippte Textfelder gehen schon, während der PDF-Text noch gelesen wird
     if (boxes == null) return typed.takeIf { it.first.isNotEmpty() }
@@ -893,6 +903,8 @@ internal fun DocumentView.finishHilite() {
         if (hiChars[lo].ch.isWhitespace()) return
         hiRects = hiliteRects(lo, hi)
     }
+    // Tipp auf ein Leerzeichen (z. B. zwischen zwei Wörtern) ergibt keine Rechtecke: keine unsichtbare Markierung anlegen
+    if (hiRects.isEmpty()) return
     val text = buildString { for (i in lo..hi) append(hiChars[i].ch) }.trim()
     val id = pid(inkPage)
     history.touch(d, id)
@@ -1327,7 +1339,7 @@ internal fun DocumentView.drawDraft(c: Canvas, t: TextBox) {
     c.drawRect(b, lassoPaint)
     // Auswahl: Fläche je Zeichen (gleiche Zeile)
     if (draftSelFrom >= 0 && draftCursor >= 0) {
-        dotPaint.color = (Ui.ACCENT_ON_PAPER and 0xFFFFFF) or 0x50000000
+        dotPaint.color = (paperAccent and 0xFFFFFF) or 0x50000000
         val src = if (t.kind == TextKind.NOTE) t.noteBody() else t
         for (i in min(draftSelFrom, draftCursor) until max(draftSelFrom, draftCursor).coerceAtMost(src.text.length)) {
             val (x0, y0) = caretAt(src, i); val (x1, y1) = caretAt(src, i + 1)
@@ -1337,7 +1349,7 @@ internal fun DocumentView.drawDraft(c: Canvas, t: TextBox) {
     }
     if (caretOn) {
         val (cx, base) = caretAt(t, draftCursor)
-        dotPaint.color = Ui.ACCENT_ON_PAPER
+        dotPaint.color = paperAccent
         val w = max(1f / scale, t.size * 0.06f)
         c.drawRect(cx + w, base - t.size * 0.85f, cx + 2.5f * w, base + t.size * 0.2f, dotPaint)
     }
@@ -1522,7 +1534,7 @@ internal fun DocumentView.draftWidthRect(t: TextBox): RectF {
 
 internal fun DocumentView.drawWidthHandle(c: Canvas, t: TextBox) {
     val r = draftWidthRect(t)
-    dotPaint.color = Ui.ACCENT_ON_PAPER
+    dotPaint.color = paperAccent
     val rad = (r.width() / 2f)
     c.drawRoundRect(r, rad, rad, dotPaint)
 }
@@ -1586,9 +1598,9 @@ internal fun DocumentView.cellDragTouch(e: MotionEvent): Boolean {
 /** Griff zum Verschieben zeichnen: Kreis mit Kreuz (vier Richtungen). */
 internal fun DocumentView.drawMoveHandle(c: Canvas, t: TextBox) {
     val r = draftMoveRect(t)
-    dotPaint.color = Ui.ACCENT_ON_PAPER
+    dotPaint.color = paperAccent
     c.drawCircle(r.centerX(), r.centerY(), r.width() / 2, dotPaint)
-    dotPaint.color = 0xFFFFFFFF.toInt()
+    dotPaint.color = onPaperAccent
     val cx = r.centerX(); val cy = r.centerY()
     val k = r.width() * 0.34f; val w = r.width() * 0.05f; val a = r.width() * 0.12f
     c.drawRect(cx - k + a, cy - w, cx + k - a, cy + w, dotPaint)
@@ -1628,7 +1640,7 @@ internal fun DocumentView.tableHandleAt(sx: Float, sy: Float): Int {
 internal fun DocumentView.drawColHandles(c: Canvas, t: TextBox) {
     val xs = t.layout().cols ?: return
     val r = 6f * density / scale
-    val acc = Ui.ACCENT_ON_PAPER
+    val acc = paperAccent
     // markierte Zellen
     val ys = t.layout().rows
     cellSel?.let { s ->
@@ -1649,14 +1661,14 @@ internal fun DocumentView.drawColHandles(c: Canvas, t: TextBox) {
         if (what <= 1) c.drawRoundRect(h, r, r, dotPaint)
         else {
             c.drawCircle(h.centerX(), h.centerY(), h.width() / 2, dotPaint)
-            dotPaint.color = 0xFFFFFFFF.toInt()
+            dotPaint.color = onPaperAccent
             val k = h.width() * 0.28f; val w = h.width() * 0.07f
             c.drawRect(h.centerX() - k, h.centerY() - w, h.centerX() + k, h.centerY() + w, dotPaint)
             c.drawRect(h.centerX() - w, h.centerY() - k, h.centerX() + w, h.centerY() + k, dotPaint)
         }
     }
     for (j in 1 until xs.size) {
-        dotPaint.color = if (colDrag == j - 1) Ui.ACCENT_ON_PAPER else (Ui.ACCENT_ON_PAPER and 0xFFFFFF) or 0x99000000.toInt()
+        dotPaint.color = if (colDrag == j - 1) paperAccent else (paperAccent and 0xFFFFFF) or 0x99000000.toInt()
         c.drawCircle(t.x + xs[j], t.y - r * 2.2f, r, dotPaint)
         c.drawRect(t.x + xs[j] - r * 0.25f, t.y - r * 1.4f, t.x + xs[j] + r * 0.25f, t.y, dotPaint)
     }

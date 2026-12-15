@@ -37,7 +37,8 @@ internal object MathLayout {
         if (f != null) return parse(f.left) + f.build() + parse(f.right)
         val dot = mulDot(strokes) ?: return scripts(strokes)
         val rest = strokes.filter { it !== dot }
-        return parse(rest.filter { cx(it) < cx(dot) }) + Dot + parse(rest.filter { cx(it) > cx(dot) })
+        // „<=“: ein Strich genau über dem Punkt zählt links – vorher fiel er aus beiden Hälften und war weg
+        return parse(rest.filter { cx(it) <= cx(dot) }) + Dot + parse(rest.filter { cx(it) > cx(dot) })
     }
 
     /**
