@@ -4,7 +4,7 @@
 **und daneben/daneben-fließend Aufgaben rechnen** — Ergebnis bleibt ein PDF, das
 auf dem PC in jedem Viewer aufgeht.
 
-Status: **Android-App 0.41.2 (2026-12-15)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
+Status: **Android-App 0.41.3 (2026-12-16)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
 offene Punkte und Bauen/Testen: **[docs/08-STAND-UEBERGABE.md](docs/08-STAND-UEBERGABE.md)** (Einstieg für
 Menschen und andere KIs). Änderungen je Version: Abschnitte „Neu in …“ unten.
 
@@ -114,12 +114,18 @@ dahinter** (Xournal++-Stil). Danach Android-MVP gegen `~/toolchains/apkbuild`.
 
 ---
 
-## Android-App – Stand 0.41.2 (2026-12-15)
+## Android-App – Stand 0.41.3 (2026-12-16)
 
 **APK:** im Ordner [`apk/`](apk/) liegt immer genau eine, die neueste, mit Version im Namen (z. B. `pdf-canvas-0.25.0-72.apk`,
 R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über die vorhandene App). `gradlew assembleRelease`
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
+
+### Neu in 0.41.3
+- Blättern (↔ und ↕) zeigt immer nur eine Seite – auch auf hohen Handy-Bildschirmen, wo bisher Nachbarseiten mit im Bild waren.
+- Ein Finger quer zur Blätterrichtung schiebt die Seite (↔: hoch/runter, ↕: links/rechts), zwei Finger schieben sie frei zum Schreiben.
+- Gezoomt schiebt ein Finger bis zum Seitenrand, weiterziehen blättert um; die neue Seite kommt ganz. Rauszoomen springt zurück auf die ganze Seite (bisher blieb die Ansicht zwischen zwei Seiten hängen).
+- „Blättern ↕“ gleitet jetzt wie ↔ Seite für Seite; Pfeiltasten blättern um.
 
 ### Neu in 0.41.2
 - Lernmodus: Der Markdown-Export verrät zugedeckte Markierungen nicht mehr („[verdeckt]“); eine andere Farbe wählen deckt schon Aufgedecktes nicht wieder zu.

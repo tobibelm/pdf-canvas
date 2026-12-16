@@ -884,7 +884,7 @@ internal fun EditorActivity.showSettings(start: Int = settingsPage) {
                 L.t("Scrollen: die Seiten hängen untereinander, du scrollst frei hindurch."),
                 L.t("Blättern ↕: nach oben oder unten wischen springt genau eine Seite weiter – die Seite steht immer ganz im Bild."),
                 L.t("Blättern ↔: nach links oder rechts wischen blättert um wie bei Folien. Hoch und runter scrollt nicht."))
-            fun showTurn(i: Int) { turnHint.removeAllViews(); ui.hint(turnHint, turnText[i] + if (i > 0) " " + L.t("Hineingezoomt schiebst du frei; die unendliche Leinwand blättert nie.") else "") }
+            fun showTurn(i: Int) { turnHint.removeAllViews(); ui.hint(turnHint, turnText[i] + if (i > 0) " " + L.t("Immer nur eine Seite im Bild. Quer zur Blätterrichtung schiebt ein Finger, zwei Finger schieben frei zum Schreiben; gezoomt schiebt ein Finger bis zum Seitenrand, weiterziehen blättert um. Die unendliche Leinwand blättert nie.") else "") }
             ui.segmented(card, listOf(L.t("Scrollen"), L.t("Blättern ↕"), L.t("Blättern ↔")), prefs.getInt("pageTurn", TURN_SCROLL).coerceIn(0, 2)) { i ->
                 prefs.edit().putInt("pageTurn", i).apply()
                 panes.forEach { it.view.setPageTurn(i) }

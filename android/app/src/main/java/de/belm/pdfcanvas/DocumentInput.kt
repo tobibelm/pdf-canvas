@@ -718,7 +718,6 @@ internal fun DocumentView.pan(e: MotionEvent) {
     focus(e, -1)
     val ty0 = ty
     val txIn = tx
-    val scaleIn = scale
     if (span > 0f && lastSpan > 0f) {
         val ns = (scale * span / lastSpan).coerceIn(minScale, maxScale)
         val wx = (lastFx - tx) / scale
@@ -727,7 +726,7 @@ internal fun DocumentView.pan(e: MotionEvent) {
         scale = ns
         tx = fx - wx * scale
         ty = fy - wy * scale
-        if (abs(scale - scaleIn) < scaleIn * 0.02f) turnMove(txIn, ty0, fx - lastFx)
+        turnCancel()
     } else {
         // Blättern läuft gerade: die Richtung der ersten Bewegung entscheidet, ob die Seite nur senkrecht
         // läuft oder frei geschoben wird; deutlich seitliches Ziehen löst sie auch später noch
@@ -742,7 +741,7 @@ internal fun DocumentView.pan(e: MotionEvent) {
             } else if (abs(panAccX) > 48 * density && abs(panAccX) > abs(panAccY)) panFreeX = true
         } else tx += fx - lastFx
         ty += fy - lastFy
-        turnMove(txIn, ty0, fx - lastFx)
+        turnMove(txIn, ty0, fx - lastFx, fy - lastFy)
     }
     lastFx = fx; lastFy = fy; lastSpan = span
     // zurückschieben nimmt zuerst den Zug am Heftende zurück
@@ -750,7 +749,8 @@ internal fun DocumentView.pan(e: MotionEvent) {
     val want = ty
     growCanvas()
     clamp(); reportPage(); scheduleSettle()
-    if (want < ty && canAppend()) {
+    // Blättern: neue Seite nur von der letzten aus heranziehen
+    if (want < ty && canAppend() && (!pagedOn() || rowFrom(homeRow(), 1) == homeRow())) {
         val thr = PULL_DP * density
         val was = pull
         pull += ty - want
@@ -764,12 +764,15 @@ internal fun DocumentView.fling(vx: Float, vy: Float) {
     if (hypot(vx, vy) < 300f) return
     val pad = (24 * density).toInt()
     val cw = (contentW * scale).toInt()
-    val ch = (contentH * scale).toInt()
+    // Blättern: nur die gezeigte Seite zählt
+    val paged = pagedOn() && starts.isNotEmpty()
+    val ch = ((if (paged) rowH(homeRow()) else contentH) * scale).toInt()
+    val y0 = if (paged) (starts[homeRow()] * scale).toInt() else 0
     // Schwung endet am Blattrand; was von Hand weiter hinausgeschoben wurde, bleibt dort
     val minX = if (cw <= width) tx.toInt() else min(tx.toInt(), width - cw - pad)
     val maxX = if (cw <= width) tx.toInt() else max(tx.toInt(), pad)
-    val minY = if (ch <= height) ty.toInt() else min(ty.toInt(), height - ch - pad)
-    val maxY = if (ch <= height) ty.toInt() else max(ty.toInt(), pad)
+    val minY = if (ch <= height) ty.toInt() else min(ty.toInt(), height - ch - y0 - (if (paged) 0 else pad))
+    val maxY = if (ch <= height) ty.toInt() else max(ty.toInt(), (if (paged) 0 else pad) - y0)
     scroller.fling(tx.toInt(), ty.toInt(), vx.toInt(), vy.toInt(), minX, maxX, minY, maxY)
     postInvalidateOnAnimation()
 }

@@ -275,7 +275,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     internal val tiles = HashMap<Int, PageRenderer.Tile>()
     internal var tileGen = 0
     internal val mainHandler = Handler(Looper.getMainLooper())
-    internal val settle = Runnable { growCanvas(); requestTiles(); invalidate() }
+    internal val settle = Runnable { snapWhole(); growCanvas(); requestTiles(); invalidate() }
 
     // ---- Eingabe ----
     internal enum class Mode { NONE, DRAW, ERASE, SHAPE, LASSO, MOVE_SEL, RESIZE_SEL, END_SEL, CROP_SEL, TEXT_TAP, HILITE }
@@ -416,8 +416,13 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     /** Blättern: fortlaufend, seitenweise senkrecht oder waagerecht (siehe PageTurn.kt); [turnPage] = Seite beim Wischbeginn. */
     internal var pageTurn = TURN_SCROLL
     internal var turnPage = -1
-    internal var turnTy0 = 0f
     internal var turnDx = 0f
+    internal var turnDy = 0f
+    /** Blättern: Wischen begann hineingezoomt; Lage (tx bzw. ty) beim Wischbeginn. */
+    internal var turnZoomed = false
+    internal var turnPos0 = 0f
+    /** Blättern: die gezeigte Seite (erste ihrer Reihe); nur sie wird gezeichnet, die Ansicht bleibt auf ihr. */
+    internal var turnHome = 0
     internal var lastFx = 0f
     internal var lastFy = 0f
     internal var lastSpan = 0f
@@ -550,7 +555,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         lastReportedPage = -1
         reportPage()
         // seitenweise blättern: gleich die ganze Startseite
-        if (pageTurn != TURN_SCROLL && doc?.canvas != true && listener?.endless() != true) showWholePage(startPage)
+        if (pagedOn()) showWholePage(startPage)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -561,6 +566,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
             if (w > 0 && h > 0) { scale = scale.coerceIn(minScale, maxScale); tiles.clear(); scheduleSettle() }
             return
         }
+        // Blättern: war die ganze Seite zu sehen, bleibt sie das (z. B. beim Drehen)
+        if (pagedOn() && scale <= wholeScale(turnHome, oldw, oldh) * 1.08f) { tiles.clear(); showWholePage(turnHome); return }
         val (p, off) = anchorAt(oldh / 2f)
         val midX = (oldw / 2f - tx) / scale
         scale *= w.toFloat() / max(oldw, 1)
@@ -588,7 +595,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     fun hasInk(i: Int) = doc?.peek(pid(i))?.hasContent == true
     fun pageRef(i: Int) = refs[i]
 
-    fun currentPage(): Int = if (sizes.isEmpty()) 0 else pageAtY((height / 2f - ty) / scale).coerceAtLeast(0)
+    fun currentPage(): Int = if (sizes.isEmpty()) 0 else if (pagedOn()) homeRow() else pageAtY((height / 2f - ty) / scale).coerceAtLeast(0)
 
     internal fun pageAtY(wy: Float): Int {
         if (starts.isEmpty()) return -1
@@ -604,7 +611,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
 
     /** Seite in der Reihe auf Höhe [sy], die dem Bildschirmpunkt seitlich am nächsten liegt (auch daneben). */
     internal fun pageNear(sx: Float, sy: Float): Int {
-        val p = pageAtY((sy - ty) / scale)
+        // Blättern: nur die gezeigte Reihe ist da
+        val p = if (pagedOn() && starts.isNotEmpty()) homeRow() else pageAtY((sy - ty) / scale)
         if (p < 0) return -1
         val wx = (sx - tx) / scale
         var best = p; var bestD = Float.MAX_VALUE
@@ -655,6 +663,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
      * jede Stelle dorthin holen kann, wo man schreiben will. Die halbe Breite/Höhe (von Inhalt oder Bildschirm) bleibt sichtbar.
      */
     internal fun clamp() {
+        if (pagedOn() && starts.isNotEmpty()) { clampHome(); return }
         val cw = contentW * scale
         val keepX = min(cw, width.toFloat()) / 2
         tx = tx.coerceIn(keepX - cw, width - keepX)
@@ -787,6 +796,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         val wx = (cx - tx) / scale; val wy = (cy - ty) / scale
         scale = (scale * f).coerceIn(minScale, maxScale)
         tx = cx - wx * scale; ty = cy - wy * scale
+        clamp()
         zoomT = android.os.SystemClock.uptimeMillis()
         scheduleSettle(); invalidate()
     }
@@ -805,6 +815,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     /** Ein Stück weiter (Tastatur): [dy] Bildschirm-Pixel nach unten. */
     fun scrollStep(dy: Float) {
         if (sizes.isEmpty()) return
+        // Blättern: Pfeiltasten blättern um (hineingezoomt schieben sie innerhalb der Seite)
+        if (turnActive()) { goToPage(rowFrom(homeRow(), if (dy > 0) 1 else -1)); return }
         ty -= dy
         clamp(); reportPage(); scheduleSettle(); invalidate()
         listener?.onScrolled()
@@ -828,7 +840,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     fun goToPage(p: Int) {
         if (sizes.isEmpty()) return
         val idx = p.coerceIn(0, sizes.size - 1)
-        if (pageTurn != TURN_SCROLL && doc?.canvas != true && listener?.endless() != true && width > 0) { showWholePage(idx); return }
+        if (pagedOn() && width > 0) { showWholePage(idx); return }
         val pageH = sizes[idx].height + mT(idx) + mB(idx)
         ty = if (pageH * scale < height - 2 * GAP_PT * scale) {
             height / 2f - (starts[idx] + pageH / 2f) * scale
@@ -864,6 +876,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
             if (x0 <= x1) {
                 val cy = (y0 + y1) / 2f
                 val cx = (x0 + x1) / 2f
+                if (pagedOn()) turnHome = rowStart(page)
                 val wantY = height / 2f - (tops[page] + cy) * scale
                 // nur scrollen, wenn der Treffer nicht schon gut sichtbar in der Mitte liegt, bzw. immer sauber zentrieren
                 ty = wantY
@@ -1015,11 +1028,9 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         // dürfen sie aus der schnellen Ebene verschwinden
         overlay?.let { ov -> val w = ov.waitingNow(); if (w.isNotEmpty()) viewTreeObserver.registerFrameCommitCallback { ov.markShown(w) } }
 
-        val wy0 = (0 - ty) / scale
-        val wy1 = (height - ty) / scale
-        val first = pageAtY(wy0).coerceAtLeast(0)
-        var last = first
-        while (last + 1 < sizes.size && starts[last + 1] < wy1) last++
+        val vis = visibleRange()
+        val first = vis.first
+        val last = vis.last
         // höchstens eine Seiten-Ebene pro Bild nur der Schärfe wegen neu rastern, den Rest in den nächsten Bildern
         cellBudget = CELL_BUDGET; rebuildLater = false; frameNo++
 

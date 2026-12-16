@@ -179,7 +179,7 @@ internal val EN_MENUS: Map<String, String> = mapOf(
     "Scrollen: die Seiten hängen untereinander, du scrollst frei hindurch." to "Scroll: pages are stacked vertically and you scroll freely through them.",
     "Blättern ↕: nach oben oder unten wischen springt genau eine Seite weiter – die Seite steht immer ganz im Bild." to "Page turn ↕: swiping up or down jumps exactly one page – the page always fits the screen.",
     "Blättern ↔: nach links oder rechts wischen blättert um wie bei Folien. Hoch und runter scrollt nicht." to "Page turn ↔: swiping left or right turns the page like slides. Up and down does not scroll.",
-    "Hineingezoomt schiebst du frei; die unendliche Leinwand blättert nie." to "When zoomed in you pan freely; the infinite canvas never turns pages.",
+    "Immer nur eine Seite im Bild. Quer zur Blätterrichtung schiebt ein Finger, zwei Finger schieben frei zum Schreiben; gezoomt schiebt ein Finger bis zum Seitenrand, weiterziehen blättert um. Die unendliche Leinwand blättert nie." to "Only one page on screen. One finger moves it across the turning direction, two fingers move it freely for writing; when zoomed in, one finger pans to the page edge and pulling further turns the page. The infinite canvas never turns pages.",
     "Scrollen" to "Scroll",
     "Blättern ↕" to "Page turn ↕",
     "Blättern ↔" to "Page turn ↔",
