@@ -632,9 +632,9 @@ internal fun DocumentView.requestTiles() {
     val wy1 = (height - ty) / scale
     val wx0 = (0 - tx) / scale
     val wx1 = (width - tx) / scale
-    val first = pageAtY(wy0).coerceAtLeast(0)
-    var last = first
-    while (last + 1 < sizes.size && starts[last + 1] < wy1) last++
+    val vis = visibleRange()
+    val first = vis.first
+    val last = vis.last
     r.dropBases(refs.subList(max(0, first - 6), min(refs.size, last + 7)).map { it.src }.toSet())
     tiles.keys.retainAll { it in first..last }
     // Display-Listen nur für sichtbare Seiten ± 2 behalten (Speicher)
