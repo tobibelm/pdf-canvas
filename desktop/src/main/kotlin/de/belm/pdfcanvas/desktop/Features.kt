@@ -1,0 +1,385 @@
+package de.belm.pdfcanvas.desktop
+
+import android.content.Context
+import de.belm.pdfcanvas.DocState
+import de.belm.pdfcanvas.FormatExport
+import de.belm.pdfcanvas.GraphFn
+import de.belm.pdfcanvas.GraphSpec
+import de.belm.pdfcanvas.Highlight
+import de.belm.pdfcanvas.L
+import de.belm.pdfcanvas.Paper
+import de.belm.pdfcanvas.Pattern
+import de.belm.pdfcanvas.PdfExporter
+import de.belm.pdfcanvas.TextBox
+import de.belm.pdfcanvas.TextKind
+import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.printing.PDFPageable
+import org.apache.pdfbox.rendering.ImageType
+import org.apache.pdfbox.rendering.PDFRenderer
+import java.awt.BorderLayout
+import java.awt.Component
+import java.awt.Dimension
+import java.awt.GridLayout
+import java.awt.print.PrinterJob
+import java.io.File
+import javax.imageio.ImageIO
+import javax.swing.BorderFactory
+import javax.swing.DefaultListModel
+import javax.swing.JButton
+import javax.swing.JCheckBox
+import javax.swing.JComboBox
+import javax.swing.JDialog
+import javax.swing.JFileChooser
+import javax.swing.JLabel
+import javax.swing.JList
+import javax.swing.JOptionPane
+import javax.swing.JPanel
+import javax.swing.JScrollPane
+import javax.swing.JSpinner
+import javax.swing.JTextField
+import javax.swing.SpinnerNumberModel
+import javax.swing.SwingUtilities
+import javax.swing.SwingWorker
+import javax.swing.filechooser.FileNameExtensionFilter
+
+/** Dialoge und Aktionen der Menüs (Suche, Inhaltsverzeichnis, Graph, Tabelle, Export, Drucken, Lernen, Fassungen). */
+object Features {
+
+    // ---------------------------------------------------------------- Navigation
+
+    /** Gehe zu Seite (1-basiert). */
+    fun goTo(parent: Component, v: PageView) {
+        val s = JOptionPane.showInputDialog(parent, L.t("Seite (1–{0})", v.pageCount), L.t("Gehe zu Seite"), JOptionPane.PLAIN_MESSAGE) ?: return
+        s.trim().toIntOrNull()?.let { v.goToPage(it - 1) }
+    }
+
+    /**
+     * Suche im PDF-Text und in den eigenen Notizen (Textfelder, Markierungen): Liste der Treffer, Klick springt hin,
+     * Treffer werden auf der Seite hervorgehoben.
+     */
+    fun search(parent: Component, v: PageView) {
+        val dlg = JDialog(SwingUtilities.getWindowAncestor(parent), L.t("Suchen"), java.awt.Dialog.ModalityType.MODELESS)
+        val field = JTextField(24)
+        val model = DefaultListModel<Hit>()
+        val list = JList(model)
+        val info = JLabel(" ")
+        var worker: SwingWorker<*, *>? = null
+        fun run() {
+            val q = field.text.trim().lowercase()
+            worker?.cancel(true); model.clear(); v.searchRects = emptyMap()
+            if (q.length < 2) { info.text = " "; return }
+            info.text = L.t("Suche …")
+            val found = HashMap<Int, ArrayList<FloatArray>>()
+            // eigene Notizen zuerst (sofort)
+            for (p in 0 until v.pageCount) {
+                val pg = v.doc.peek(v.pid(p)) ?: continue
+                pg.texts.filter { it.kind != TextKind.GRAPH && it.text.lowercase().contains(q) }.forEach { t ->
+                    val b = t.bounds(); model.addElement(Hit(p, b.top, L.t("Notiz") + ": " + t.text.replace('\n', ' ').take(80)))
+                    found.getOrPut(p) { ArrayList() }.add(floatArrayOf(b.left, b.top, b.right, b.bottom))
+                }
+                pg.highlights.filter { it.text.lowercase().contains(q) }.forEach { h -> model.addElement(Hit(p, h.rects.getOrElse(1) { 0f }, L.t("Markierung") + ": " + h.text.take(80))) }
+            }
+            // dann der PDF-Text, Seite für Seite im Hintergrund
+            val w = object : SwingWorker<Unit, Pair<Int, List<Pair<String, FloatArray>>>>() {
+                override fun doInBackground() {
+                    for (p in 0 until v.pageCount) {
+                        if (isCancelled) return
+                        val lock = Object(); var chars: List<Pair<Char, java.awt.geom.Rectangle2D.Float>>? = null
+                        SwingUtilities.invokeAndWait { v.pageChars(p) { c -> synchronized(lock) { chars = c; lock.notifyAll() } } }
+                        synchronized(lock) { while (chars == null && !isCancelled) lock.wait(200) }
+                        val cs = chars ?: continue
+                        val text = String(CharArray(cs.size) { cs[it].first }).lowercase()
+                        val hits = ArrayList<Pair<String, FloatArray>>()
+                        var i = text.indexOf(q)
+                        while (i >= 0 && hits.size < 200) {
+                            val rs = (i until i + q.length).map { cs[it].second }.filter { it.width > 0f }
+                            if (rs.isNotEmpty()) {
+                                val r = floatArrayOf(rs.minOf { it.x }, rs.minOf { it.y }, rs.maxOf { it.x + it.width }, rs.maxOf { it.y + it.height })
+                                val ctx = text.substring((i - 30).coerceAtLeast(0), (i + q.length + 40).coerceAtMost(text.length)).replace('\n', ' ')
+                                hits.add(ctx to r)
+                            }
+                            i = text.indexOf(q, i + 1)
+                        }
+                        if (hits.isNotEmpty()) publish(p to hits)
+                    }
+                }
+                override fun process(chunks: List<Pair<Int, List<Pair<String, FloatArray>>>>) {
+                    for ((p, hits) in chunks) for ((c, r) in hits) {
+                        model.addElement(Hit(p, r[1], "… $c …", found.getOrPut(p) { ArrayList() }.size))
+                        found.getOrPut(p) { ArrayList() }.add(r)
+                    }
+                    v.searchRects = found.mapValues { it.value.toList() }
+                    info.text = L.t("{0} Treffer", model.size)
+                }
+                override fun done() { if (!isCancelled) info.text = if (model.isEmpty) L.t("Nichts gefunden") else L.t("{0} Treffer", model.size) }
+            }
+            worker = w; w.execute()
+            v.searchRects = found.mapValues { it.value.toList() }
+        }
+        field.addActionListener {
+            // Enter: erst suchen, dann zum nächsten Treffer
+            if (model.isEmpty) run() else { list.selectedIndex = (list.selectedIndex + 1) % model.size }
+        }
+        list.addListSelectionListener { list.selectedValue?.let { h -> v.searchFocus = h.page to h.idx; v.showSpot(h.page, h.y) } }
+        list.cellRenderer = object : javax.swing.DefaultListCellRenderer() {
+            override fun getListCellRendererComponent(l: JList<*>?, value: Any?, i: Int, sel: Boolean, foc: Boolean): Component {
+                val h = value as Hit
+                return super.getListCellRendererComponent(l, L.t("S. {0}", h.page + 1) + "   " + h.text, i, sel, foc)
+                    .also { (it as? javax.swing.JComponent)?.putClientProperty("html.disable", true) }
+            }
+        }
+        dlg.contentPane.add(JPanel(BorderLayout(6, 6)).apply {
+            border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
+            add(JPanel(BorderLayout(6, 0)).apply { add(field, BorderLayout.CENTER); add(JButton(L.t("Suchen")).apply { addActionListener { run() } }, BorderLayout.EAST) }, BorderLayout.NORTH)
+            add(JScrollPane(list), BorderLayout.CENTER); add(info, BorderLayout.SOUTH)
+        })
+        dlg.addWindowListener(object : java.awt.event.WindowAdapter() { override fun windowClosed(e: java.awt.event.WindowEvent) { worker?.cancel(true); v.searchRects = emptyMap() } })
+        dlg.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
+        dlg.size = Dimension(520, 460); dlg.setLocationRelativeTo(parent); dlg.isVisible = true
+    }
+
+    class Hit(val page: Int, val y: Float, val text: String, val idx: Int = -1)
+
+    /** Inhaltsverzeichnis der PDF und eigene Lesezeichen; Klick springt hin. Lesezeichen anlegen/umbenennen/entfernen. */
+    fun outline(parent: Component, v: PageView, changed: () -> Unit) {
+        val dlg = JDialog(SwingUtilities.getWindowAncestor(parent), L.t("Inhalt und Lesezeichen"), java.awt.Dialog.ModalityType.MODELESS)
+        val model = DefaultListModel<Pair<String, Int>>()
+        fun fill() {
+            model.clear()
+            for ((id, name) in v.doc.bookmarks) v.doc.indexOf(id).takeIf { it >= 0 }?.let { model.addElement("★ $name" to it) }
+            v.pdf.outline().forEach { (title, src, depth) -> v.doc.displayOfSrc(src).takeIf { it >= 0 }?.let { model.addElement("  ".repeat(depth) + title to it) } }
+            if (model.isEmpty) model.addElement(L.t("Kein Inhaltsverzeichnis und keine Lesezeichen") to -1)
+        }
+        val list = JList(model).apply {
+            cellRenderer = object : javax.swing.DefaultListCellRenderer() {
+                override fun getListCellRendererComponent(l: JList<*>?, value: Any?, i: Int, sel: Boolean, foc: Boolean): Component {
+                    @Suppress("UNCHECKED_CAST") val e = value as Pair<String, Int>
+                    // Titel stammen aus der PDF: nie als HTML deuten (sonst könnte eine präparierte PDF z. B. Bilder nachladen)
+                    return super.getListCellRendererComponent(l, if (e.second >= 0) "${e.first}   ·  ${e.second + 1}" else e.first, i, sel, foc)
+                        .also { (it as? javax.swing.JComponent)?.putClientProperty("html.disable", true) }
+                }
+            }
+            addListSelectionListener { selectedValue?.second?.takeIf { it >= 0 }?.let { v.goToPage(it) } }
+        }
+        val add = JButton(L.t("Lesezeichen hier")).apply {
+            addActionListener {
+                val p = v.currentPage(); val id = v.pid(p)
+                val name = JOptionPane.showInputDialog(dlg, L.t("Name"), v.doc.bookmarks[id] ?: L.t("Seite {0}", p + 1)) ?: return@addActionListener
+                if (name.isBlank()) v.doc.bookmarks.remove(id) else v.doc.bookmarks[id] = name.trim()
+                changed(); fill()
+            }
+        }
+        val del = JButton(L.t("Lesezeichen entfernen")).apply {
+            addActionListener {
+                val e = list.selectedValue ?: return@addActionListener
+                if (!e.first.startsWith("★")) return@addActionListener
+                v.doc.bookmarks.remove(v.pid(e.second)); changed(); fill()
+            }
+        }
+        fill()
+        dlg.contentPane.add(JPanel(BorderLayout(6, 6)).apply {
+            border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
+            add(JScrollPane(list), BorderLayout.CENTER)
+            add(JPanel().apply { add(add); add(del) }, BorderLayout.SOUTH)
+        })
+        dlg.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
+        dlg.size = Dimension(440, 520); dlg.setLocationRelativeTo(parent); dlg.isVisible = true
+    }
+
+    // ---------------------------------------------------------------- Graph, Tabelle
+
+    private val GRAPH_COLORS = intArrayOf(0xFF0D33BF.toInt(), 0xFFD32F2F.toInt(), 0xFF2E7D32.toInt())
+
+    /** Graph anlegen bzw. bearbeiten (bis zu 3 Funktionen, Bereich); wird als Graph-Objekt auf die Seite gesetzt wie in der App. */
+    fun graph(parent: Component, v: PageView, old: Pair<Int, TextBox>? = null, preset: String? = null) {
+        val spec = old?.second?.let { GraphSpec.of(it.text) }
+        val fns = List(3) { JTextField(spec?.fns?.getOrNull(it)?.text ?: if (it == 0) preset ?: "" else "", 22) }
+        val nums = listOf(spec?.x0 ?: -5.0, spec?.x1 ?: 5.0, spec?.y0 ?: -5.0, spec?.y1 ?: 5.0).map { JTextField(fmt(it), 6) }
+        val deg = JCheckBox(L.t("Winkel in Grad"), spec?.deg ?: false)
+        val p = JPanel(GridLayout(0, 2, 6, 4)).apply {
+            fns.forEachIndexed { i, f -> add(JLabel("${"fgh"[i]}(x) =")); add(f) }
+            add(JLabel("x " + L.t("von"))); add(nums[0]); add(JLabel("x " + L.t("bis"))); add(nums[1])
+            add(JLabel("y " + L.t("von"))); add(nums[2]); add(JLabel("y " + L.t("bis"))); add(nums[3])
+            add(deg)
+        }
+        if (JOptionPane.showConfirmDialog(parent, p, L.t("Graph"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+        val r = nums.map { it.text.replace(',', '.').trim().toDoubleOrNull() }
+        if (r.any { it == null } || r[0]!! >= r[1]!! || r[2]!! >= r[3]!!) { JOptionPane.showMessageDialog(parent, L.t("Bereich ungültig")); return }
+        val list = fns.mapIndexedNotNull { i, f -> f.text.trim().takeIf { it.isNotEmpty() }?.let { GraphFn(it, GRAPH_COLORS[i]) } }
+        if (list.isEmpty()) return
+        val json = GraphSpec(list, r[0]!!, r[1]!!, r[2]!!, r[3]!!, spec?.show ?: BooleanArray(4) { it != 2 }, deg.isSelected, spec?.w ?: 300f, spec?.h ?: 200f, spec?.vars ?: emptyMap()).toJson()
+        if (old != null) v.replaceText(old.first, old.second, old.second.with(text = json)) else v.insertText(json, TextKind.GRAPH)
+    }
+
+    private fun fmt(d: Double) = if (d == Math.floor(d)) d.toLong().toString() else d.toString().replace('.', L.dec)
+
+    /** Tabelle anlegen: Zeilen × Spalten, gleich zum Ausfüllen offen (Tab = nächste Zelle). */
+    fun table(parent: Component, v: PageView) {
+        val rows = JSpinner(SpinnerNumberModel(3, 1, 40, 1)); val cols = JSpinner(SpinnerNumberModel(3, 1, 12, 1))
+        val p = JPanel(GridLayout(0, 2, 6, 4)).apply { add(JLabel(L.t("Zeilen"))); add(rows); add(JLabel(L.t("Spalten"))); add(cols) }
+        if (JOptionPane.showConfirmDialog(parent, p, L.t("Tabelle"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+        val c = (cols.value as Int); val r = (rows.value as Int)
+        v.tool = PcTool.TEXT
+        v.beginTextWith(TextKind.TABLE, List(r) { "\t".repeat(c - 1) }.joinToString("\n"))
+    }
+
+    // ---------------------------------------------------------------- Papier
+
+    /** Papier wählen (Muster, Abstand): für neue Seiten und Ränder. */
+    fun pickPaper(parent: Component, current: Paper = Paper.DEFAULT): Paper? {
+        val kinds = Pattern.entries
+        val kind = JComboBox(kinds.map { L.t(it.label) }.toTypedArray()).apply { selectedIndex = kinds.indexOf(current.pattern) }
+        val sp = JSpinner(SpinnerNumberModel(current.spacingMm.toDouble(), 2.0, 20.0, 0.5))
+        val p = JPanel(GridLayout(0, 2, 6, 4)).apply { add(JLabel(L.t("Muster"))); add(kind); add(JLabel(L.t("Abstand (mm)"))); add(sp) }
+        if (JOptionPane.showConfirmDialog(parent, p, L.t("Papier"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return null
+        return current.copy(pattern = kinds[kind.selectedIndex], spacingMm = (sp.value as Number).toFloat())
+    }
+
+    // ---------------------------------------------------------------- Export, Drucken
+
+    enum class Variant(val label: String) { BURNED("Eingebrannt"), EDITABLE("Bearbeitbar"), NONE("Ohne Notizen") }
+
+    /** Fassung als PDF in eine Temp-Datei (wie exportTemp der App). */
+    fun exportTemp(ctx: Context, s: DocSession, variant: Variant): File {
+        val snap = s.doc.snapshot()
+        if (variant == Variant.NONE) for (pg in snap.layout.mapNotNull { snap.peek(it.id) }) {
+            pg.strokes.clear(); pg.texts.clear(); pg.highlights.clear(); pg.images.clear(); pg.links.clear()
+            pg.marginPt = 0f; pg.marginL = 0f; pg.marginT = 0f; pg.marginB = 0f
+        }
+        val f = File(ctx.cacheDir, "export-${s.sha}-${variant.name}.pdf")
+        PdfExporter.export(ctx, s.store.pdfFile(s.sha), snap, f, PdfExporter.Options(true, snap.paper?.copy(template = null) ?: Paper.DEFAULT, s.imgDir,
+            embed = false, flatten = variant != Variant.EDITABLE, annots = variant == Variant.EDITABLE, canvas = snap.canvas))
+        return f
+    }
+
+    /** Seiten als Bilder (für ZIP, Word/ODT/Webseite mit Seitenbildern). */
+    internal fun renderPages(ctx: Context, pdf: File, png: Boolean, dpi: Float): List<FormatExport.RenderedPage> = PDDocument.load(pdf).use { d ->
+        val r = PDFRenderer(d)
+        (0 until d.numberOfPages).map { i ->
+            val pg = d.getPage(i); val b = pg.cropBox
+            val img = r.renderImageWithDPI(i, dpi, ImageType.RGB)
+            val f = File.createTempFile("page", if (png) ".png" else ".jpg", ctx.cacheDir)
+            ImageIO.write(img, if (png) "png" else "jpg", f)
+            val rot = pg.rotation % 180 != 0
+            FormatExport.RenderedPage(f, img.width, img.height, (if (rot) b.height else b.width).toInt(), (if (rot) b.width else b.height).toInt())
+        }
+    }
+
+    /** Exportieren: Format wählen, Datei wählen, schreiben (im Hintergrund). */
+    fun export(parent: Component, ctx: Context, s: DocSession, name: String, status: (String) -> Unit) {
+        val choices = listOf(
+            "PDF – " + L.t("Eingebrannt") to "pdf-b", "PDF – " + L.t("Bearbeitbar") to "pdf-e", "PDF – " + L.t("Ohne Notizen") to "pdf-n",
+            L.t("Bilder") + " (PNG, ZIP)" to "png", "Word (.docx)" to "docx", "OpenDocument (.odt)" to "odt", L.t("Webseite") + " (.html)" to "html",
+            "Text (.txt)" to "txt", L.t("Notizen als Markdown") + " (.md)" to "md")
+        val box = JComboBox(choices.map { it.first }.toTypedArray())
+        val asImages = JCheckBox(L.t("Seiten als Bilder (Handschrift bleibt sichtbar)"), true)
+        val p = JPanel(GridLayout(0, 1, 4, 4)).apply { add(box); add(asImages) }
+        if (JOptionPane.showConfirmDialog(parent, p, L.t("Exportieren"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+        val key = choices[box.selectedIndex].second
+        val ext = when (key) { "pdf-b", "pdf-e", "pdf-n" -> "pdf"; "png" -> "zip"; else -> key }
+        val base = name.removeSuffix(".pdf").removeSuffix(".PDF")
+        val suffix = when (key) { "pdf-b" -> " (eingebrannt)"; "pdf-e" -> " (bearbeitbar)"; "pdf-n" -> " (ohne Notizen)"; "md" -> "-Notizen"; else -> "" }
+        val fc = JFileChooser().apply { selectedFile = File("$base$suffix.$ext"); fileFilter = FileNameExtensionFilter(ext.uppercase(), ext) }
+        if (fc.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return
+        val out = fc.selectedFile.let { if (it.extension.equals(ext, true)) it else File(it.path + ".$ext") }
+        if (out.exists() && JOptionPane.showConfirmDialog(parent, L.t("„{0}“ ersetzen?", out.name), L.t("Exportieren"), JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return
+        status(L.t("Exportiere …"))
+        val r = CloudDialogs.busy(parent, L.t("Exportiere …")) {
+            val tmp = File(out.parentFile, "." + out.name + ".part")
+            try {
+                when (key) {
+                    "md" -> tmp.writeText(markdown(s.doc, base))
+                    "pdf-b", "pdf-e", "pdf-n" -> exportTemp(ctx, s, when (key) { "pdf-e" -> Variant.EDITABLE; "pdf-n" -> Variant.NONE; else -> Variant.BURNED }).let { it.copyTo(tmp, true); it.delete() }
+                    else -> {
+                        val pdf = exportTemp(ctx, s, Variant.BURNED)
+                        try {
+                            val imgs = if (key == "png") renderPages(ctx, pdf, true, 200f) else if (asImages.isSelected && key != "txt") renderPages(ctx, pdf, false, 150f) else null
+                            try {
+                                tmp.outputStream().buffered().use { os ->
+                                    when (key) {
+                                        "png" -> FormatExport.zipImages(os, base, "png", imgs!!, imgs.indices.toList())
+                                        "txt" -> FormatExport.writeTxt(os, base, FormatExport.pageTexts(ctx, pdf))
+                                        "html" -> FormatExport.writeHtml(os, base, if (imgs != null) emptyList() else FormatExport.pageTexts(ctx, pdf), imgs)
+                                        "docx" -> FormatExport.writeDocx(os, base, if (imgs != null) emptyList() else FormatExport.pageTexts(ctx, pdf), imgs)
+                                        "odt" -> FormatExport.writeOdt(os, base, if (imgs != null) emptyList() else FormatExport.pageTexts(ctx, pdf), imgs)
+                                    }
+                                }
+                            } finally { imgs?.forEach { it.file.delete() } }
+                        } finally { pdf.delete() }
+                    }
+                }
+                java.nio.file.Files.move(tmp.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally { tmp.delete() }
+        }
+        r.onSuccess { status(L.t("Exportiert: {0}", out.name)) }.onFailure { status(L.t("Export fehlgeschlagen: {0}", it.message ?: it.javaClass.simpleName)) }
+    }
+
+    /** Markierungen, Textfelder, Notizen und Lesezeichen je Seite als Markdown (wie exportMarkdown der App). */
+    fun markdown(doc: DocState, title: String): String {
+        val md = StringBuilder("# ").append(title).append("\n\n")
+        for ((p, ref) in doc.layout.withIndex()) {
+            val pg = doc.peek(ref.id) ?: continue
+            val part = StringBuilder()
+            doc.bookmarks[ref.id]?.let { part.append(L.t("**Lesezeichen:** {0}", it)).append("\n\n") }
+            for (h in pg.highlights.sortedBy { it.rects.getOrElse(1) { 0f } }) {
+                val t = if (Learn.hides(h) && h !in Learn.open) L.t("[verdeckt]") else h.text.replace(Regex("\\s+"), " ").trim()
+                if (t.isEmpty()) continue
+                part.append(when (h.kind) { Highlight.HL_UNDER, Highlight.HL_WAVY -> "- _${t}_\n"; Highlight.HL_STRIKE -> "- ~~$t~~\n"; else -> "- **$t**\n" })
+            }
+            if (pg.highlights.isNotEmpty()) part.append('\n')
+            for (t in pg.texts.sortedBy { it.y }) {
+                val x = t.text.trim(); if (x.isEmpty()) continue
+                part.append(when (t.kind) {
+                    TextKind.NOTE -> L.t("> Notiz: {0}", x.replace("\n", "\n> "))
+                    TextKind.FORMULA -> "\$\$ $x \$\$"
+                    TextKind.CODE, TextKind.TABLE -> "```\n$x\n```"
+                    TextKind.GRAPH -> "Graph: " + (GraphSpec.of(t.text)?.fns?.joinToString(", ") { it.text } ?: "")
+                    else -> x
+                }).append("\n\n")
+            }
+            if (part.isNotBlank()) md.append(L.t("## Seite {0}", p + 1)).append("\n\n").append(part)
+        }
+        return md.toString()
+    }
+
+    /** Drucken: eingebrannte Fassung an den Druckdialog des Systems. */
+    fun print(parent: Component, ctx: Context, s: DocSession, status: (String) -> Unit) {
+        val job = PrinterJob.getPrinterJob()
+        val pdf = CloudDialogs.busy(parent, L.t("Bereite Druck vor …")) { exportTemp(ctx, s, Variant.BURNED) }.getOrElse { status(it.message ?: ""); return }
+        try {
+            PDDocument.load(pdf).use { d ->
+                job.setPageable(PDFPageable(d))
+                if (job.printDialog()) { job.print(); status(L.t("An den Drucker geschickt")) }
+            }
+        } catch (e: Exception) { status(L.t("Drucken fehlgeschlagen: {0}", e.message ?: "")) } finally { pdf.delete() }
+    }
+
+    // ---------------------------------------------------------------- Fassungen
+
+    /**
+     * Frühere Fassungen der Notizen (Sicherungen): wählen und wiederherstellen. Der jetzige Stand wird vorher gesichert;
+     * die wiederhergestellte Fassung bekommt einen neuen Stempel, damit ein Abgleich sie nicht für veraltet hält.
+     */
+    fun versions(parent: Component, s: DocSession, restored: () -> Unit) {
+        val list = s.store.versions(s.sha)
+        if (list.isEmpty()) { JOptionPane.showMessageDialog(parent, L.t("Keine Sicherungen vorhanden.")); return }
+        val fmt = java.text.SimpleDateFormat("d. MMM yyyy, HH:mm", L.locale)
+        val labels = list.map { (ts, f) ->
+            val n = runCatching { DocState.fromJson(org.json.JSONObject(f.readText()), s.pageCount).let { d -> d.touched().sumOf { id -> d.page(id).let { it.strokes.size + it.texts.size + it.highlights.size } } } }.getOrNull()
+            fmt.format(java.util.Date(ts)) + "   ·   " + (n?.let { L.t("{0} Elemente", it) } ?: L.t("nicht lesbar"))
+        }
+        val pick = JOptionPane.showInputDialog(parent, L.t("Diese Fassung wiederherstellen (der jetzige Stand wird vorher gesichert):"),
+            L.t("Frühere Fassungen"), JOptionPane.PLAIN_MESSAGE, null, labels.toTypedArray(), labels[0]) ?: return
+        val (_, f) = list[labels.indexOf(pick)]
+        val d = runCatching { DocState.fromJson(org.json.JSONObject(f.readText()), s.pageCount) }.getOrElse { JOptionPane.showMessageDialog(parent, L.t("Sicherung nicht lesbar")); return }
+        s.replaceNotes { s.store.backupInk(s.sha); s.store.saveInk(d.toJsonText(s.nextStamp()), s.sha) }
+        restored()
+    }
+}
+
+/** Lernen: Markierungen verdecken (Klick mit Strg deckt eine auf), Abdeckband auf-/zudecken. Wie Learn.kt der App. */
+object Learn {
+    @Volatile var hideMarks = false
+    val open: MutableSet<Highlight> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
+    fun hides(h: Highlight) = hideMarks && h.kind == Highlight.HL_MARK
+}

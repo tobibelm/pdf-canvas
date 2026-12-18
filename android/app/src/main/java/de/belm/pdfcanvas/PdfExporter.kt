@@ -109,6 +109,9 @@ object PdfExporter {
                   val failedImages: java.util.concurrent.atomic.AtomicInteger = java.util.concurrent.atomic.AtomicInteger(),
                   /** Unendliche Leinwand: Papier über Seite und Rand in einem Stück. */ val canvas: Boolean = false)
 
+    /** Kennung aus einer fremden Datei: nur genau eine SHA-256 (sie wird zum Dateinamen). */
+    private val SHA_RE = Regex("[0-9a-f]{64}")
+
     const val ATT_ORIGINAL = "PDF Canvas - Original.pdf"
     const val ATT_NOTES = "PDF Canvas - Notizen.json"
     private const val ATT_IMG = "PDF Canvas - Bild "
@@ -118,7 +121,10 @@ object PdfExporter {
 
     /** Was eine von PDF Canvas gespeicherte PDF mitbringt. [source]: SHA des Originals, aus dem sie entstand (null bei fremden PDFs). */
     /** [changes]: was ein anderes Programm seit dem Speichern an den Anmerkungen geändert hat. */
-    class Embedded(val original: File?, val notes: String?, val source: String? = null, val changes: AnnotSync.Changes? = null)
+    /** [unsafe]: Notizen und Zuordnung liegen bei, passen aber nicht mehr sicher zur Datei (anderes Programm hat Seiten gedreht,
+     *  umsortiert, Anmerkungen eingebrannt …) – nichts übernehmen und die Datei nicht ungefragt überschreiben. */
+    class Embedded(val original: File?, val notes: String?, val source: String? = null, val changes: AnnotSync.Changes? = null,
+                   val unsafe: Boolean = false)
 
     /**
      * Herkunft und Anhänge in einem Durchgang lesen (die Datei nur einmal mit PDFBox laden – bei großen Skripten Sekunden):
@@ -127,7 +133,7 @@ object PdfExporter {
     fun readEmbedded(ctx: Context, f: File, tmpDir: File, imgDir: File?, wantOriginal: (String?) -> Boolean = { true }): Embedded = runCatching {
         PDFBoxResourceLoader.init(ctx.applicationContext)
         PDDocument.load(f, MemoryUsageSetting.setupMixed(32L shl 20)).use { doc ->
-            val source = doc.documentInformation.getCustomMetadataValue(SOURCE_KEY)?.takeIf { it.length == 64 }
+            val source = doc.documentInformation.getCustomMetadataValue(SOURCE_KEY)?.takeIf { SHA_RE.matches(it) }
             val tree = doc.documentCatalog.names?.embeddedFiles ?: return@use Embedded(null, null, source)
             val all = attachments(tree)
             var orig: File? = null; var notes: String? = null; var manifest: String? = null
@@ -161,7 +167,7 @@ object PdfExporter {
                 Fonts.init(ctx.applicationContext)
                 AnnotSync.diff(doc, n, man)
             }.getOrNull()
-            Embedded(orig, notes, source, changes)
+            Embedded(orig, notes, source, changes, unsafe = n != null && man != null && changes == null)
         }
     }.getOrElse { Embedded(null, null) }
 

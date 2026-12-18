@@ -438,7 +438,7 @@ object AnnotImport {
                     if (keep.isNotEmpty()) runCatching { keepFile(ctx, sha).writeText(keep.joinToString("\n")) }
                     else runCatching { keepFile(ctx, sha).delete() }   // sonst blieben alte Einträge stehen (Notiz + Anmerkung doppelt in der PDF)
                     store.backupInk(sha)
-                    store.saveInk(state.toJsonText(maxOf(System.currentTimeMillis(), store.inkSavedAt(sha) + 1)), sha)
+                    store.saveInk(state.toJsonText(store.stampAfter(sha)), sha)
                     wrote = true
                 }
                 if (seen == null) {

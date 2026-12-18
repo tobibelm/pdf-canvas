@@ -420,6 +420,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     internal var turnDy = 0f
     /** Blättern: Wischen begann hineingezoomt; Lage (tx bzw. ty) beim Wischbeginn. */
     internal var turnZoomed = false
+    /** Blättern: Ziel einer noch laufenden Umblätter-Animation (-1 = keine) – wird sie abgebrochen, gilt das Ziel trotzdem. */
+    internal var turnPending = -1
     internal var turnPos0 = 0f
     /** Blättern: die gezeigte Seite (erste ihrer Reihe); nur sie wird gezeichnet, die Ansicht bleibt auf ihr. */
     internal var turnHome = 0
@@ -442,6 +444,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         mainHandler.removeCallbacks(straighten); mainHandler.removeCallbacks(longPress); stopEdgeScroll()
         if (frontActive) overlay?.cancelStroke()
         resetInk(); panning = false; rulerDrag = false
+        // laufendes Umblättern des alten Dokuments: nicht auf dem neuen zu Ende führen
+        animate().cancel(); translationX = 0f; translationY = 0f; turnPage = -1; turnPending = -1
         // Leinwand: gewachsener Platz gehört zum Dokument (wird beim ersten Wachsen aus seinen Rändern übernommen)
         canvasMax.fill(0f)
         clearSelection()
@@ -1286,7 +1290,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
                     if (!penNear) {
                         penNear = true
                         // Stift kommt, während der Handballen schon liegt: dessen Schieben/Antippen/Menü abbrechen
-                        if (panning && !fingerDraws) { panning = false; tapMoved = true; mtOn = false; mainHandler.removeCallbacks(longPress) }
+                        if (panning && !fingerDraws) { panning = false; turnCancel(); tapMoved = true; mtOn = false; mainHandler.removeCallbacks(longPress) }
                     }
                 }
                 MotionEvent.ACTION_HOVER_EXIT -> { penNear = false; penAwayT = e.eventTime }
@@ -1375,7 +1379,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
                         cancelInk(); startPan(e)
                     }
                     inkPointer != -1 -> Unit // Handballen während der Stift schreibt: ignorieren
-                    isPen(e, idx) && wantsInk(e, idx) -> { panning = false; startInk(e, idx) }
+                    isPen(e, idx) && wantsInk(e, idx) -> { panning = false; turnCancel(); startInk(e, idx) }
                     panning -> resetPanAnchor(e, -1)
                 }
                 tapMoved = true
@@ -1418,7 +1422,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
                 // kurz mit dem Finger angetippt (nicht geschoben): Objekt darunter auswählen bzw. Auswahl aufheben
                 mainHandler.removeCallbacks(longPress)
                 if (panning && !tapMoved && e.eventTime - tapT < 350 && (isFinger(e, 0) || panPen)) {
-                    panning = false
+                    panning = false; turnCancel()
                     clearSearchHighlight()
                     if (hideMarks && toggleMarkAt(e.x, e.y)) { if (tsPage >= 0) clearTextSel() }
                     else if (tsPage >= 0) { if (tsEdit == null || !editHighlightAt(e.x, e.y)) clearTextSel() }
@@ -1447,7 +1451,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
                 mtOn = false
                 if (taps == 3 && tap3 || taps == 4 && tap4) {
                     // kein Schwung, kein Blättern: nur der Befehl
-                    panning = false
+                    panning = false; turnCancel()
                     if (pull > 0f) { pull = 0f; invalidate() }
                     listener?.onFingerTap(taps)
                 }
@@ -1469,7 +1473,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
                 scheduleSettle()
             }
             MotionEvent.ACTION_CANCEL -> {
-                cancelInk(); panning = false; mtOn = false
+                cancelInk(); panning = false; turnCancel(); mtOn = false
                 velocity?.recycle(); velocity = null
             }
         }
@@ -1502,7 +1506,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         clearSearchHighlight()
         // Finger lange im gerade getippten Text: ab hier zieht er eine Auswahl auf (kurz ziehen bleibt Schieben)
         if (draft != null && draftHit(tapX, tapY)) {
-            panning = false; tapMoved = true
+            panning = false; turnCancel(); tapMoved = true
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
             // Tabelle: Menü der Zelle (einfügen, verschieben, löschen); sonst Auswahl aufziehen
             // Tabelle: Zelle markieren, weiter ziehen = mehrere Zellen
@@ -1511,7 +1515,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
             return@Runnable
         }
         // Finger lange gehalten: Schieben abbrechen, Objekt darunter auswählen, Menü zeigen
-        panning = false; tapMoved = true
+        panning = false; turnCancel(); tapMoved = true
         performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
         // auf einem Link: Menü (öffnen, Ziel ändern, entfernen)
         linkAt(tapX, tapY)?.let { (lp, l) -> listener?.onLinkMenu(lp, l); return@Runnable }

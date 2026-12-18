@@ -219,16 +219,6 @@ internal fun DocumentView.hiliteKind() = when {
     else -> Highlight.HL_UNDER
 }
 
-/** Wellenlinie unter einem Zeilen-Rechteck (x0, x1, Unterkante y1, Zeilenhöhe h) – gleich in App und Export. */
-internal inline fun wavyPoints(x0: Float, x1: Float, y1: Float, h: Float, pt: (Float, Float) -> Unit) {
-    val amp = max(h * 0.06f, 0.6f)
-    val y = y1 - amp
-    // runde Welle (Sinus, 10 Punkte je Welle) statt Zickzack
-    val period = amp * 5f
-    val steps = max(10, kotlin.math.ceil((x1 - x0) / period * 10f).toInt())
-    for (i in 0..steps) { val x = x0 + (x1 - x0) * i / steps; pt(x, y - amp * kotlin.math.sin((x - x0) / period * 2f * Math.PI.toFloat())) }
-}
-
 internal fun DocumentView.drawHiRects(c: Canvas, r: FloatArray, color: Int, kind: Int = Highlight.HL_MARK) {
     if (kind == Highlight.HL_WAVY) {
         hiPaint.color = if (Ui.eink) shownColor(color) else color; hiPaint.blendMode = null
@@ -542,8 +532,6 @@ internal fun DocumentView.drawText(c: Canvas, t: TextBox) {
 private val dashPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
     style = android.graphics.Paint.Style.STROKE; strokeCap = android.graphics.Paint.Cap.BUTT; strokeJoin = android.graphics.Paint.Join.ROUND
 }
-/** Strich- und Lückenlänge (Seiten-Punkte) für gestrichelte Formen – gleich in App und Export. */
-internal fun dashIntervals(w: Float) = floatArrayOf(maxOf(4f * w, 3f), maxOf(3f * w, 2f))
 private val shapeFillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.FILL }
 
 internal fun DocumentView.drawStroke(c: Canvas, s: Stroke) {

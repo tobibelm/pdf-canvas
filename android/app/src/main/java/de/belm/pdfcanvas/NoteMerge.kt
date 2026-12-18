@@ -111,7 +111,11 @@ object NoteMerge {
         val lb = l.optJSONObject("bookmarks") ?: JSONObject()
         val bb = b?.optJSONObject("bookmarks")
         val bm = JSONObject()
-        for (k in lb.keys()) if (rb.has(k) || bb?.has(k) != true) bm.put(k, lb.get(k))
+        for (k in lb.keys()) if (rb.has(k) || bb?.has(k) != true) {
+            // beide haben es: hier unverändert, dort umbenannt → der neue Name; sonst gewinnt dieses Gerät
+            val renamedThere = rb.has(k) && bb?.has(k) == true && lb.opt(k) == bb.opt(k) && rb.opt(k) != bb.opt(k)
+            bm.put(k, if (renamedThere) rb.get(k) else lb.get(k))
+        }
         for (k in rb.keys()) if (!bm.has(k) && !lb.has(k) && bb?.has(k) != true) bm.put(k, rb.get(k))
         out.put("bookmarks", bm)
 

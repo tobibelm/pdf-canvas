@@ -284,7 +284,9 @@ internal fun EditorActivity.pushNotes(s: Session) {
             val json = store.inkJson(s.sha) ?: return@execute
             // nicht angenommen: auf dem Server liegt inzwischen eine andere Fassung (anderes Gerät) – gleich abgleichen
             val ok = runCatching { Nextcloud.pushInk(app, s.sha, json, imgDir) }.getOrElse {
-                // Netz weg / Serverfehler: später nochmal (sonst blieben die Notizen auf dem Server alt)
+                // Netz weg / Serverfehler: später nochmal (sonst blieben die Notizen auf dem Server alt); kein Netzproblem
+                // (Anmeldung abgelehnt, Speicher voll …): einmal sagen – sonst glaubte man, sie wären oben
+                if (!Nextcloud.isOffline(it)) main.post { if (!isDestroyed && ncInkFailTold.add(s.sha)) toast(L.t("Notizen nicht hochgeladen: {0} – wird wiederholt", it.deutsch()), long = true) }
                 main.post { if (!isDestroyed && sessions.contains(s)) { notesUpPending.add(s.sha); main.postDelayed({ pushNotes(s) }, tok(NC_TOKEN, s.sha), NOTES_UP_MS) } }
                 true
             }
@@ -656,7 +658,13 @@ internal fun EditorActivity.showClash(sha: String, c: Nextcloud.Clash, mergeable
             picked = true; close(); clashPending.remove(sha); mergeRemote(s)
         }
         ui.button(card, L.t("Diese hier behalten"), primary = c.pdfOnly && !mergeable) {
-            picked = true; close(); clashPending.remove(sha); runExport(s, quiet = false, force = true)
+            picked = true; close(); clashPending.remove(sha)
+            if (c.pdfOnly) runExport(s, quiet = false, force = true)
+            else io.execute {
+                // die Fassung vom Server wird gleich überschrieben: vorher als „frühere Fassung“ hier aufheben
+                runCatching { synchronized(Nextcloud.ioLock) { Nextcloud.pullInk(this, sha, null) }?.let { r -> store.backupText(sha, r.json) } }
+                main.post { if (!isDestroyed) runExport(s, quiet = false, force = true) }
+            }
         }
         ui.button(card, if (c.pdfOnly) L.t("Die vom Server öffnen") else L.t("Die vom Server")) {
             picked = true; close(); clashPending.remove(sha); keepRemote(s, c.pdfOnly)
@@ -686,7 +694,7 @@ internal fun EditorActivity.mergeRemote(s: Session, auto: Boolean = false) {
             val remote = Nextcloud.pullInk(this, s.sha, imgDir) ?: throw IllegalStateException(L.t("Keine Notizen auf dem Server"))
             inkIo.submit(Runnable {
                 val local = store.inkJson(s.sha) ?: remote.json
-                val stamp = maxOf(System.currentTimeMillis(), remote.saved + 1, store.inkSavedAt(s.sha) + 1)
+                val stamp = store.stampAfter(s.sha, remote.saved)
                 val merged = NoteMerge.merge(NoteMerge.base(this, s.sha), local, remote.json, stamp)
                 store.backupInk(s.sha)
                 store.saveInk(merged, s.sha)
@@ -731,7 +739,7 @@ internal fun EditorActivity.mergeFileNotes(s: Session, fileNotes: String, then: 
         val r = runCatching {
             inkIo.submit(Runnable {
                 val local = store.inkJson(s.sha) ?: fileNotes
-                val stamp = maxOf(System.currentTimeMillis(), inkSavedIn(fileNotes) + 1, store.inkSavedAt(s.sha) + 1)
+                val stamp = store.stampAfter(s.sha, inkSavedIn(fileNotes))
                 val merged = NoteMerge.merge(NoteMerge.base(this, NoteMerge.fileKey(s.sha)), local, fileNotes, stamp)
                 store.backupInk(s.sha)
                 store.saveInk(merged, s.sha)
@@ -919,6 +927,12 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                 // (Rest eines eigenen, abgebrochenen Schreibversuchs ist kein fremdes Speichern)
                 if (!overwrite && known != null && before != null && before != known &&
                     !(PendingWrites.unfinished(app, sha) && PendingWrites.ownLeftover(app, sha, saf))) throw TargetChanged()
+                // Anbieter ohne lesbares Dateiende: wenigstens dessen Angaben (Größe, Änderungszeit) mit dem letzten Speichern vergleichen
+                if (!overwrite && before == null) {
+                    val ex = prefs.getString("exStamp_$sha", null)
+                    val nowSt = fileStamp(saf)
+                    if (ex != null && nowSt != null && nowSt != ex) throw TargetChanged()
+                }
                 // erst prüfen, dann als fertige Kopie ablegen, dann das Ziel anfassen (siehe PendingWrites)
                 PendingWrites.check(tmp)
                 PendingWrites.begin(app, sha, saf, tmp, before, saved, snapshot.layout.size)

@@ -125,29 +125,6 @@ object Nextcloud {
 
     // ---------------------------------------------------------------- Zugangsdaten
 
-    private const val KEY_ALIAS = "pdfcanvas-nextcloud"
-
-    private fun key(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
-        val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        kg.init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
-        return kg.generateKey()
-    }
-
-    private fun encrypt(s: String): String {
-        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
-        val out = c.iv + c.doFinal(s.toByteArray())
-        return Base64.encodeToString(out, Base64.NO_WRAP)
-    }
-
-    private fun decrypt(s: String): String {
-        val b = Base64.decode(s, Base64.NO_WRAP)
-        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, b, 0, 12)) }
-        return String(c.doFinal(b, 12, b.size - 12))
-    }
-
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("nextcloud", Context.MODE_PRIVATE)
 
     /** Zuletzt entschlüsselter Zugang – der Schlüsselspeicher ist zu langsam, um ihn nach jedem Strich zu fragen. */
@@ -189,7 +166,7 @@ object Nextcloud {
         val user = p.getString(k(acc, "user"), "")!!; val folder = p.getString(k(acc, "folder"), "/")!!; val raw = p.getBoolean(k(acc, "raw"), false)
         val sig = listOf(url, user, enc, folder, raw.toString()).joinToString("|")
         known[acc]?.takeIf { it.first == sig }?.let { return it.second }
-        val pass = runCatching { decrypt(enc) }.getOrNull() ?: return null
+        val pass = runCatching { NcSecrets.decrypt(enc) }.getOrNull() ?: return null
         return Config(url, user, pass, folder, raw, acc).also { known[acc] = sig to it }
     }
 
@@ -201,7 +178,7 @@ object Nextcloud {
 
     fun save(ctx: Context, c: Config) {
         val e = prefs(ctx).edit().putString(k(c.acc, "url"), c.url.trim().trimEnd('/')).putString(k(c.acc, "user"), c.user.trim())
-            .putString(k(c.acc, "pass"), encrypt(c.pass)).putString(k(c.acc, "folder"), normFolder(c.folder)).putBoolean(k(c.acc, "raw"), c.raw)
+            .putString(k(c.acc, "pass"), NcSecrets.encrypt(c.pass)).putString(k(c.acc, "folder"), normFolder(c.folder)).putBoolean(k(c.acc, "raw"), c.raw)
         val ids = extraIds(ctx)
         if (c.acc.isNotEmpty() && c.acc !in ids) e.putString("accounts", JSONArray(ids + c.acc).toString())
         // früher abgemeldetes Konto mit demselben Server und Benutzer: dessen Dokumente sind wieder verknüpft
@@ -842,6 +819,8 @@ object Nextcloud {
     /** Alle in den Notizen verwendeten Bilddateien. */
     private fun imageNames(inkJson: String): Set<String> =
         // nur das Feld „f“ der Bilder heraussuchen – den ganzen Baum zu bauen kostet bei vollen Skripten Hunderte MB
-        IMG_FIELD.findAll(inkJson).map { it.groupValues[1].substringAfterLast('/') }.filter { it.isNotBlank() }.toSet()
+        // Namen kommen vom Server: nur schlichte Dateinamen (kein Pfad, kein \ wie unter Windows, kein „..“)
+        IMG_FIELD.findAll(inkJson).map { it.groupValues[1].substringAfterLast('/') }.filter { SAFE_NAME.matches(it) }.toSet()
+    private val SAFE_NAME = Regex("[A-Za-z0-9_-][A-Za-z0-9._-]*")
     private val IMG_FIELD = Regex("""(?<!\\)"f"\s*:\s*"((?:[^"\\]|\\.)*)"""")
 }

@@ -142,6 +142,8 @@ internal fun DocumentView.setPageTurn(mode: Int) {
 
 /** Beginn eines Wischens (Finger zum Schieben). */
 internal fun DocumentView.turnStart() {
+    // schnelles zweites Wischen bricht die laufende Animation ab, ohne deren Ende – das Ziel gilt trotzdem
+    if (turnPending >= 0) { animate().cancel(); val p = turnPending; turnPending = -1; showWholePage(p) }
     if (translationX != 0f || translationY != 0f) { animate().cancel(); translationX = 0f; translationY = 0f }
     turnPage = if (pagedOn() && sizes.isNotEmpty() && initialized) homeRow() else -1
     turnZoomed = turnPage >= 0 && scale > wholeScale(turnPage) * 1.08f
@@ -215,7 +217,10 @@ internal fun DocumentView.turnEnd(vx: Float, vy: Float): Boolean {
     // Seite gleitet hinaus, die nächste kommt von der anderen Seite herein
     val out = if (dir > 0) -size.toFloat() else size.toFloat()
     val a = animate().setDuration(130)
+    turnPending = target
     (if (vert) a.translationY(out) else a.translationX(out)).withEndAction {
+        if (turnPending != target) return@withEndAction
+        turnPending = -1
         showWholePage(target)
         if (vert) translationY = -out else translationX = -out
         animate().translationX(0f).translationY(0f).setDuration(170).start()

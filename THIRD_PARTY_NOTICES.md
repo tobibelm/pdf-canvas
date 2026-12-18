@@ -14,6 +14,17 @@ unverändert weiter; die PolyForm-Lizenz von PDF Canvas ersetzt sie nicht.
 | [ML Kit Digital Ink Recognition](https://developers.google.com/ml-kit) 18.1 | Handschrift erkennen (auf dem Gerät) | Google ML Kit Terms of Service (proprietär, kostenlos nutzbar) |
 | Huawei Pen Engine (`com.huawei.stylus:penengine`) | Stift-Vorhersage auf EMUI/HarmonyOS | Huawei Developer-Bedingungen (proprietär) |
 
+**PC-Version** (Windows/Linux) zusätzlich bzw. stattdessen:
+
+| Bestandteil | Verwendung | Lizenz |
+|---|---|---|
+| [Apache PDFBox](https://pdfbox.apache.org) 2.0.27 (mit FontBox, Commons Logging) | PDF anzeigen, lesen, schreiben | Apache License 2.0 |
+| [FlatLaf](https://www.formdev.com/flatlaf/) 3.5 | Aussehen der Oberfläche | Apache License 2.0 |
+| [kXML2](https://kxml.sourceforge.net) 2.3 | WebDAV-Antworten lesen | MIT/BSD-artig (kXML-Lizenz) |
+| org.json aus dem [Android Open Source Project](https://android.googlesource.com/platform/libcore/) (`desktop/src/main/java/org/json`, leicht angepasst) | Notizen lesen/schreiben wie auf Android | Apache License 2.0 |
+| [Kotlin-Standardbibliothek](https://kotlinlang.org) | Programmiersprache | Apache License 2.0 |
+| [Eclipse Temurin](https://adoptium.net) 25 (OpenJDK, verkleinert, im Paket enthalten) | Java-Laufzeit | GPLv2 mit Classpath Exception (Lizenztexte im Paket unter `runtime/legal`) |
+
 Der Apache-2.0-Lizenztext steht unter <https://www.apache.org/licenses/LICENSE-2.0>. Die Bibliotheken werden unverändert eingebunden.
 
 ## Schriftarten (`android/app/src/main/assets/fonts/`)

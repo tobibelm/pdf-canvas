@@ -5,6 +5,7 @@ internal val EN_CALC: Map<String, String> = mapOf(
     // ---- Rechenfehler (CalcError) – „Math ERROR“ bleibt vorn (Graph.valid prüft darauf) ----
     "Division durch 0" to "Division by 0",
     "Leerer Ausdruck" to "Empty expression",
+    "„{0}“ ist reserviert – bitte einen anderen Namen wählen" to "“{0}” is reserved – please choose another name",
     "Unerwartet: „{0}“" to "Unexpected: “{0}”",
     "Ausdruck zu verschachtelt" to "Expression nested too deeply",
     "Ausdruck unvollständig" to "Expression incomplete",
