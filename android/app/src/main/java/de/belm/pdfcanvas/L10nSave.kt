@@ -4,6 +4,7 @@ package de.belm.pdfcanvas
 internal val EN_SAVE: Map<String, String> = mapOf(
     "Teilen" to "Share",
     "Speichern" to "Save",
+    "Notizen nicht hochgeladen: {0} – wird wiederholt" to "Notes not uploaded: {0} – will retry",
     "Eingebrannt" to "Flattened",
     "Notizen fest in den Seiten – sieht überall gleich aus, nicht mehr änderbar. Gut zum Abgeben und Drucken." to "Notes baked into the pages – look the same everywhere, no longer editable. Good for handing in and printing.",
     "Bearbeitbar" to "Editable",

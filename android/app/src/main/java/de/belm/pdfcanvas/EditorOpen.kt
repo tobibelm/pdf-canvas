@@ -172,6 +172,8 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                 step("Notizen holen")
                 runCatching {
                     Nextcloud.pullInk(this, s, imgDir)?.let { remote ->
+                        // eine fast leere Datei (Papier, Leinwand …) kann es schon geben: vorher sichern
+                        if (store.inkJson(s) != null) store.backupInk(s)
                         store.saveInk(remote.json, s)
                         Nextcloud.markSynced(this, s, remote.etag, remote.saved, json = remote.json)
                     }
@@ -298,7 +300,12 @@ internal fun EditorActivity.openFailed(pane: Pane, prevSha: String?, msg: String
                 pane.setLoading(true)
                 Thread({
                     // die jetzige Datei vorher sichern – vielleicht war sie gar nicht kaputt (dann bleibt sie in „Frühere Fassungen“)
-                    val ok = runCatching { val text = f.readText(); store.backupInk(e.sha); store.saveInk(text, e.sha) }.isSuccess  // erst lesen: das Sichern räumt alte Fassungen auf
+                    // erst lesen und prüfen (eine halb geschriebene Sicherung wäre wieder unlesbar); neuer Stempel, sonst hielte
+                    // der Abgleich die geladene Fassung für alt und ersetzte sie durch die vom Server
+                    val ok = runCatching {
+                        val text = store.restamped(f.readText(), e.sha)
+                        store.backupInk(e.sha); store.saveInk(text, e.sha)
+                    }.isSuccess  // erst lesen: das Sichern räumt alte Fassungen auf
                     main.post {
                         if (isDestroyed) return@post
                         if (ok) { toast(L.t("Frühere Fassung geladen")); open(pane, sha = e.sha) }
@@ -404,12 +411,14 @@ internal fun EditorActivity.adoptFileNotes(sha: String, json: String, trusted: B
     // maßgeblich ist, was dieses Gerät zuletzt in die Datei geschrieben hat – nicht der Stand hier: sonst überging ein hier
     // weitergeschriebener (aber nicht gespeicherter) Stand die Notizen eines anderen Geräts, und das nächste Speichern überschrieb sie
     if (local != null && (!trusted || fileSaved <= prefs.getLong("exSaved_$sha", 0L))) return
+    // kaputte/abgeschnittene Notizen aus der Datei nicht übernehmen – das Dokument ließe sich sonst nicht mehr öffnen
+    if (runCatching { store.parseInk(json) }.isFailure) return
     if (local != null) store.backupInk(sha)
     // hier seit dem letzten Speichern in die Datei auch weitergeschrieben (z. B. offline)? Dann beides zusammenführen,
     // sonst gingen diese Notizen verloren (lägen nur noch in der Sicherung)
     val changedHere = local != null && store.inkSavedAt(sha) > prefs.getLong("exSaved_$sha", 0L)
     val result = if (changedHere) NoteMerge.merge(NoteMerge.base(this, NoteMerge.fileKey(sha)), local!!, json,
-        maxOf(System.currentTimeMillis(), fileSaved + 1, store.inkSavedAt(sha) + 1)) else json
+        store.stampAfter(sha, fileSaved)) else json
     store.saveInk(result, sha)
     NoteMerge.saveBase(this, NoteMerge.fileKey(sha), json)
     if (changedHere) main.post { toast(L.t("Notizen aus der Datei mit deinen zusammengeführt"), long = true) }
@@ -435,7 +444,7 @@ internal fun EditorActivity.adoptAnnotChanges(sha: String, ch: AnnotSync.Changes
         val state = DocState.fromJson(o, o.optInt("pageCount"))
         if (!AnnotSync.apply(state, ch)) return
         store.backupInk(sha)
-        store.saveInk(state.toJsonText(maxOf(System.currentTimeMillis(), store.inkSavedAt(sha) + 1)), sha)
+        store.saveInk(state.toJsonText(store.stampAfter(sha)), sha)
     }
 }
 
@@ -687,6 +696,8 @@ internal fun EditorActivity.applyExternal(s: Session, emb: PdfExporter.Embedded,
     // gespeichert. Nur die Anmerkungen zu übernehmen und dann zu speichern, würde dessen Notizen überschreiben.
     val ours = prefs.getLong("exSaved_${s.sha}", 0L)
     if (ours > 0 && emb.notes != null && inkSavedIn(emb.notes) > ours) return Merge.NEWER_NOTES
+    // Datei passt nicht mehr sicher zu den Notizen: nicht „übernommen“ melden – sonst überschriebe das nächste Speichern sie ungefragt
+    if (emb.unsafe) return Merge.NOT_OURS
     val ch = emb.changes ?: return Merge.APPLIED
     noteForeignKept(s.sha, ch)
     val pane = panes.firstOrNull { it.s === s } ?: return Merge.NOT_OURS

@@ -973,6 +973,8 @@ class EditorActivity : Activity() {
 
     /** WebDAV-Upload im Hintergrund ging nicht: nur einmal melden, bis es wieder klappt. */
     internal var ncFailTold = false
+    /** Dokumente, bei denen schon gesagt wurde, dass die Notizen nicht hochgingen (kein Netzproblem) – einmal je Sitzung. */
+    internal val ncInkFailTold = HashSet<String>()
 
     /** „Zurück zur Bibliothek“ gewählt: auch bei einer von außen geöffneten PDF in die Bibliothek, nicht zur vorigen App. */
     internal var toLibrary = false

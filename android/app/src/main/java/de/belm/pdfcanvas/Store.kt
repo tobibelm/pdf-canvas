@@ -272,13 +272,43 @@ class Store(private val ctx: Context) {
         if (first || System.currentTimeMillis() - newest >= AUTO_EVERY) backupInk(sha)
     }
 
+    /**
+     * Nächster „saved“-Stempel ohne laufende Sitzung: nie älter als der Stand hier, der zuletzt abgeglichene ([Nextcloud.Link.syncedAt])
+     * und [more] (z. B. der einer fremden Fassung) – auch wenn die Uhr eines anderen Geräts vorgeht.
+     */
+    fun stampAfter(sha: String, vararg more: Long): Long =
+        maxOf(System.currentTimeMillis(), inkSavedAt(sha) + 1, (Nextcloud.link(ctx, sha)?.syncedAt ?: 0L) + 1, (more.maxOrNull() ?: 0L) + 1)
+
+    /** Fremde Fassung [json] als Sicherung ablegen (erscheint unter „Frühere Fassungen“); atomar wie [backupInk]. */
+    fun backupText(sha: String, json: String) {
+        val bak = File(inkDir, "$sha.json.bak-${System.currentTimeMillis()}")
+        val part = File(bak.path + ".part")
+        try { part.writeText(json); if (!part.renameTo(bak)) throw java.io.IOException("Sicherung nicht ablegbar") } finally { part.delete() }
+    }
+
+    /** Notizen-Text mit neuem Stempel (geprüft: wirft, wenn er sich nicht lesen lässt). */
+    fun restamped(json: String, sha: String): String {
+        parseInk(json)   // nur prüfen: lässt sich nicht lesen → Ausnahme, nichts wird ersetzt
+        // im Text ersetzen statt neu schreiben (gleiche Bytes wie vorher, nur „saved“ am Ende neu – wo [inkSavedAt] ihn sucht)
+        val st = stampAfter(sha)
+        val t = json.trimEnd()
+        val m = Regex(""",?\s*"saved"\s*:\s*-?\d+\s*}$""").find(t)
+        val body = if (m != null) t.substring(0, m.range.first) else t.removeSuffix("}").trimEnd()
+        return body + (if (body.trimEnd().endsWith("{")) "" else ",") + "\"saved\":" + st + "}"
+    }
+
     /** Notizen sichern, bevor sie durch eine andere Fassung ersetzt werden; welche bleiben, regelt [backupsToDrop]. */
     fun backupInk(sha: String) {
         val f = File(inkDir, "$sha.json")
         // gleiche Fassung wie die letzte Sicherung: nichts Neues (sonst verdrängen Auto-Merges die letzte gute)
         val last = versions(sha).firstOrNull()?.second
-        if (f.exists() && !(last != null && sameBytes(last, f)))
-            f.copyTo(File(inkDir, "$sha.json.bak-${System.currentTimeMillis()}"), overwrite = true)
+        if (f.exists() && !(last != null && sameBytes(last, f))) {
+            // erst ganz kopieren, dann umbenennen: eine halbe Sicherung (Speicher voll) darf nie als neueste Fassung erscheinen
+            val bak = File(inkDir, "$sha.json.bak-${System.currentTimeMillis()}")
+            val part = File(bak.path + ".part")
+            try { f.copyTo(part, overwrite = true); if (!part.renameTo(bak)) throw java.io.IOException("Sicherung nicht ablegbar") }
+            finally { part.delete() }
+        }
         val list = versions(sha)
         val drop = backupsToDrop(list.map { it.first to it.second.length() }, System.currentTimeMillis())
         list.filter { it.first in drop }.forEach { it.second.delete() }

@@ -119,6 +119,8 @@ class EtCalc {
         Regex("^([\\p{L}_][\\p{L}0-9_]*)\\s*=(?!=)(.*)$").find(src)?.let { m ->
             assign = m.groupValues[1]; src = m.groupValues[2]
         }
+        // i, j, e, π, ans haben feste Bedeutung – eine Zuweisung würde gespeichert, aber nie benutzt (stilles Falschergebnis)
+        assign?.let { if (it in RESERVED) throw CalcError(L.t("„{0}“ ist reserviert – bitte einen anderen Namen wählen", it)) }
         if (src.isBlank()) throw CalcError(L.t("Leerer Ausdruck"))
         val p = P(src)
         val v = fin(clean(p.sum()))
@@ -128,6 +130,8 @@ class EtCalc {
         ans = v
         return assign to v
     }
+
+    private val RESERVED = setOf("i", "j", "e", "pi", "π", "ans")
 
     /** Ausdruck einmal vorbereiten (für viele Auswertungen, z. B. Graph): Schreibweisen vereinheitlichen. */
     fun prepare(input: String): String =

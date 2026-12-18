@@ -1156,7 +1156,8 @@ internal fun EditorActivity.showVersions(s: EditorActivity.Session) {
                 s.superseded = true
                 Thread({
                     val ok = runCatching {
-                        inkIo.submit(Runnable { store.backupInk(s.sha); store.saveInk(json, s.sha) }).get()
+                        // neuer Stempel: sonst hielte der Abgleich die wiederhergestellte Fassung für alt und ersetzte sie
+                        inkIo.submit(Runnable { val j = store.restamped(json, s.sha); store.backupInk(s.sha); store.saveInk(j, s.sha) }).get()
                     }.isSuccess
                     main.post {
                         if (!ok) s.superseded = false
@@ -1164,6 +1165,8 @@ internal fun EditorActivity.showVersions(s: EditorActivity.Session) {
                         pane.setLoading(false); pane.view.inputLocked = false
                         if (!ok) { toast(L.t("Wiederherstellen fehlgeschlagen"), long = true); return@post }
                         setPdfDirty(s.sha, true)
+                        // gleich hochladen (wie nach dem Zusammenführen), damit die Fassung auch auf den anderen Geräten gilt
+                        pane.onLoaded.add { pane.s?.let { ns -> if (ns.sha == s.sha) pushNotes(ns) } }
                         reload(pane)
                         toast(L.t("Fassung wiederhergestellt"))
                     }

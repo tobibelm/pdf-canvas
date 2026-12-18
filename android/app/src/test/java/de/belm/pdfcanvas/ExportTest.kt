@@ -58,8 +58,8 @@ class ExportTest {
             // das saubere Original steckt mit drin und ist unverändert
             assertNotNull(emb.original)
             assertTrue(src.readBytes().contentEquals(emb.original!!.readBytes()))
-            // nichts von außen geändert
-            assertNull(emb.changes)
+            // nichts von außen geändert: leere Änderungen, und die Datei passt sicher zu den Notizen
+            assertTrue(emb.changes!!.pages.isEmpty()); assertTrue(!emb.unsafe)
             // inkrementell: die Datei beginnt mit dem unveränderten Original, eine zweite Kopie steckt nicht drin
             val bytes = out.readBytes(); val orig = src.readBytes()
             assertTrue(bytes.size > orig.size && bytes.copyOf(orig.size).contentEquals(orig))

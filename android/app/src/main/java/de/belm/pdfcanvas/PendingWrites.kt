@@ -23,8 +23,12 @@ object PendingWrites {
     private fun marker(ctx: Context, sha: String) = File(dir(ctx), "$sha.json")
 
     /** PDF lässt sich lesen und hat Seiten? */
-    fun valid(f: File): Boolean =
-        runCatching { PDDocument.load(f, MemoryUsageSetting.setupMixed(16L shl 20)).use { it.numberOfPages } }.getOrDefault(0) > 0
+    fun valid(f: File): Boolean = validOrNull(f) == true
+
+    /** Wie [valid], aber null, wenn sich das gerade nicht sagen lässt (zu wenig Speicher) – dann nichts wegwerfen. */
+    private fun validOrNull(f: File): Boolean? = try {
+        PDDocument.load(f, MemoryUsageSetting.setupMixed(16L shl 20)).use { it.numberOfPages } > 0
+    } catch (_: OutOfMemoryError) { null } catch (_: Throwable) { false }
 
     /** Fertig exportierte PDF prüfen – sonst nicht über das Ziel schreiben. */
     fun check(f: File) {
@@ -88,7 +92,10 @@ object PendingWrites {
             if (sha in active) continue
             val f = pdf(ctx, sha)
             runCatching {
-                if (!f.exists() || !valid(f)) { done(ctx, sha); return@runCatching }
+                // die fertige Kopie ist evtl. die einzige heile PDF: nur wegwerfen, wenn sie sicher kaputt ist
+                val ok = if (f.exists()) validOrNull(f) else false
+                if (ok == null) return@runCatching
+                if (!ok) { done(ctx, sha); return@runCatching }
                 val mj = JSONObject(m.readText())
                 val uri = Uri.parse(mj.getString("uri"))
                 val want = tailStamp(f)

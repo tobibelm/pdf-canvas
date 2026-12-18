@@ -77,7 +77,8 @@ object AnnotSync {
 
     /**
      * Was hat sich an den Anmerkungen von [doc] (eine von der App gespeicherte PDF) gegenüber den mitgereisten
-     * Notizen [notes] geändert? null: nichts, oder die Datei passt nicht mehr sicher zu den Notizen (dann bleibt alles, wie es ist).
+     * Notizen [notes] geändert? Leere Änderungen: nichts. null: die Datei passt nicht mehr sicher zu den Notizen (dann bleibt
+     * alles, wie es ist – und die Datei darf nicht ungefragt überschrieben werden, siehe [PdfExporter.Embedded.unsafe]).
      */
     fun diff(doc: PDDocument, notes: String, manifest: String): Changes? {
         val man = JSONObject(manifest)
@@ -165,7 +166,7 @@ object AnnotSync {
         // (auch bei wenigen: lieber eine von Hand gelöschte Anmerkung behalten als Notizen verlieren)
         // (nur wenn auch nichts Fremdes dazukam – sonst würde das Fremde nicht als „nicht überschreiben“ vermerkt)
         if (owned > 0 && missing == owned && fresh == 0 && kept == 0) return null
-        return if (out.isEmpty() && kept == 0) null else Changes(out, kept)
+        return Changes(out, kept)
     }
 
     private fun near(a: Int, b: Int) = abs(Color.red(a) - Color.red(b)) <= 1 && abs(Color.green(a) - Color.green(b)) <= 1 && abs(Color.blue(a) - Color.blue(b)) <= 1

@@ -4,7 +4,7 @@
 **und daneben/daneben-fließend Aufgaben rechnen** — Ergebnis bleibt ein PDF, das
 auf dem PC in jedem Viewer aufgeht.
 
-Status: **Android-App 0.41.3 (2026-12-16)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
+Status: **Android-App und PC-Version 0.42.0 (2026-12-18)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
 offene Punkte und Bauen/Testen: **[docs/08-STAND-UEBERGABE.md](docs/08-STAND-UEBERGABE.md)** (Einstieg für
 Menschen und andere KIs). Änderungen je Version: Abschnitte „Neu in …“ unten.
 
@@ -120,6 +120,43 @@ dahinter** (Xournal++-Stil). Danach Android-MVP gegen `~/toolchains/apkbuild`.
 R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über die vorhandene App). `gradlew assembleRelease`
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
+
+### Neu in 0.42.0
+
+**PC-Version für Windows und Linux** (erste Fassung, `desktop/`):
+- PDF öffnen (Datei oder Nextcloud/WebDAV), zuletzt geöffnete Dokumente auf der Startseite.
+- Alles Wesentliche der App: Stift/Textmarker (Breite), Text markieren/unterstreichen/durchstreichen/Welle, Formen und Schaltzeichen,
+  Radierer, Lasso (verschieben, skalieren, kopieren, umfärben, löschen), Textfelder/Formeln/Code/Tabellen/Notizen (Formatierung aus
+  der App bleibt beim Weitertippen), Graphen, Bilder, Ränder, Seiten einfügen/drehen/verschieben/entfernen, leeres Heft, Suche,
+  Inhalt und Lesezeichen, Nachtmodus, Rechner wie in der App mit `plot`, Export in alle Formate der App, Drucken, Abdeckband und
+  Markierungen verdecken, frühere Fassungen. Nicht am PC: Handschrift erkennen und Übersetzer (ML Kit nur Android).
+- Speichern und Abgleich wie in der App – dieselben Programmdateien: Notizen in der PDF (inkrementell, Original bleibt),
+  Notizen eines anderen Geräts werden eingearbeitet, fremd geänderte Dateien nie ungefragt überschrieben, WebDAV mit
+  If-Match und Zusammenführen; ein Dokument kann nur in einem Fenster offen sein.
+- Dunkles Aussehen wie die App, Symbole statt Text, Werkzeugfarben bleiben gespeichert.
+- Pakete: Windows-MSI (für den eigenen Benutzer, Startmenü, „Öffnen mit“) und -ZIP (entpacken, starten), Linux `.deb` (Menü + „Öffnen mit“) und `.tar.gz`; Java ist enthalten.
+- Geprüft mit echten App-PDFs (bytegleiche Notizen nach Hin und Zurück) und zwei/drei Geräten gegen einen WebDAV-Server.
+
+**Android:**
+- Sicherheit: Bildnamen aus Notizen vom Server werden nur als schlichte Dateinamen angenommen, die Herkunft einer PDF nur als
+  echte SHA-256 – eine präparierte Datei kann nichts außerhalb des App-Ordners schreiben.
+- Intern: ein paar Klassen in eigene Dateien verschoben, damit die PC-Version sie mitbenutzt (keine Verhaltensänderung).
+- Große Fehlersuche (App und PC), behoben:
+  - Frühere Fassung wiederherstellen: bekommt jetzt einen neuen Stand und wird hochgeladen – vorher konnte der nächste Abgleich
+    sie durch die Fassung vom Server ersetzen.
+  - Wurde die PDF in einem anderen Programm so geändert, dass sie nicht mehr sicher zu den Notizen passt (Seiten gedreht,
+    umsortiert, Anmerkungen eingebrannt), fragt die App jetzt, statt beim nächsten Speichern still zu überschreiben.
+  - Speicherorte ohne lesbares Dateiende: Änderungen von außen werden über Größe/Änderungszeit erkannt.
+  - Vor dem ersten Holen der Notizen vom Server, vor „Diese hier behalten“ und vor dem Laden einer Sicherung wird gesichert;
+    Sicherungen werden ganz geschrieben, bevor sie erscheinen; kaputte Notizen aus einer Datei werden nicht übernommen.
+  - Zusammenführen: auf dem anderen Gerät umbenannte Lesezeichen bleiben umbenannt; neue Stände liegen nie hinter dem zuletzt
+    abgeglichenen.
+  - Hochladen der Notizen scheitert nicht nur am Netz (z. B. Anmeldung, Speicher voll): wird jetzt gemeldet.
+  - Blättern: Seite blieb nach Stift/Tippen/Langdrücken verschoben; schnelles zweimaliges Wischen blätterte nur einmal;
+    Dokumentwechsel während des Umblätterns öffnete die falsche Seite.
+  - Formel antippen setzte den Cursor unsichtbar an den Anfang; Textbreite am linken Griff änderte die falsche Kante;
+    gelöschte Auswahl ließ ihren Link zurück; ENG-Tasten sammelten unsichtbare Schritte.
+  - Rechner: i, j, e, π, ans lassen sich nicht mehr belegen (die Belegung wurde still ignoriert – falsches Ergebnis).
 
 ### Neu in 0.41.3
 - Blättern (↔ und ↕) zeigt immer nur eine Seite – auch auf hohen Handy-Bildschirmen, wo bisher Nachbarseiten mit im Bild waren.

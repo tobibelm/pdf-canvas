@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -52,7 +53,9 @@ class AnnotSyncTest {
                 annotationName = "pdfcanvas-link-0-1"
                 rectangle = PDRectangle(50f, 50f, 100f, 20f)
             })
-            assertEquals(null, AnnotSync.diff(d, notes, manifest()))
+            // nichts geändert = leere Änderungen (null hieße „passt nicht mehr sicher“)
+            val ch = AnnotSync.diff(d, notes, manifest())!!
+            assertTrue(ch.pages.isEmpty() && ch.kept == 0)
         }
     }
 }

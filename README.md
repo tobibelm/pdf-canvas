@@ -4,7 +4,8 @@ Eigener PDF-Annotator für Android – gebaut, um **Uni-Skripte direkt zu beschr
 Skript-PDF laden, mit dem Stift draufschreiben, Rand dazu, Aufgaben nebenher rechnen. Das Ergebnis bleibt ein
 **normales PDF**, das auf dem PC in jedem Viewer aufgeht (Xodo, Okular, Acrobat …). Kein Konto, keine Cloud-Pflicht.
 
-Entwickelt für ein Huawei MatePad Pro (Android 10, **ohne Google-Dienste**), läuft auch auf dem Handy.
+Entwickelt für ein Huawei MatePad Pro (Android 10, **ohne Google-Dienste**), läuft auch auf dem Handy –
+und seit 0.42.0 auch auf **Windows und Linux** (siehe [PC-Version](#pc-version-windows-und-linux)).
 
 ## Was es kann
 
@@ -66,6 +67,39 @@ Details je Version: [CHANGELOG.md](CHANGELOG.md).
 **Updates in der App:** *Bibliothek → Einstellungen → Update* prüft die neueste Release auf GitHub
 (einmal am Tag im Hintergrund, oder per Knopf) und installiert sie über die vorhandene App. Alle Daten bleiben erhalten,
 weil jede APK mit demselben Schlüssel signiert ist.
+
+## PC-Version (Windows und Linux)
+
+Dieselben Notizen auf Tablet und PC: die PC-Version benutzt das Notiz-Format, das Speichern in die PDF und den
+WebDAV-Abgleich **derselben Programmdateien** wie die App – was das Tablet schreibt, liest der PC und umgekehrt.
+
+**Installieren** (Java ist dabei, sonst nichts nötig):
+- **Windows:** `PDF Canvas-<Version>.msi` laden und doppelklicken – installiert für den eigenen Benutzer (ohne Admin-Rechte),
+  mit Startmenü, Desktop-Verknüpfung und „Öffnen mit“ für PDFs; eine neuere MSI ersetzt die alte, Notizen bleiben.
+  Ohne Installation: `pdf-canvas-<Version>-windows.zip` entpacken und `PDF Canvas.exe` starten.
+- **Linux (Debian/Ubuntu):** `pdf-canvas_<Version>_amd64.deb` laden, `sudo apt install ./pdf-canvas_<Version>_amd64.deb`;
+  danach im Menü unter *Büro* und bei PDFs unter „Öffnen mit“. Andere Linux: `pdf-canvas-<Version>-linux.tar.gz` entpacken, `PDF Canvas/bin/PDF Canvas` starten.
+
+**Was geht – wie in der App:** PDF öffnen (Datei oder Nextcloud/WebDAV), leeres Heft, Stift und Textmarker (Breite einstellbar),
+Text markieren/unterstreichen/durchstreichen/Wellenlinie, Formen und Schaltzeichen (gefüllt, gestrichelt), Radierer, Lasso
+(verschieben, Ecke = skalieren, kopieren/ausschneiden/einfügen, umfärben, löschen), Textfelder, Formeln, Code, Tabellen, Notizen,
+Graphen, Bilder einfügen, Rand anbauen (Strg+M) und Ränder einstellen, Seiten einfügen/drehen/verschieben/entfernen, Papier,
+Suche im Text und in den Notizen, Inhaltsverzeichnis und Lesezeichen, Nachtmodus, Rechner mit Einheiten/Währungen und `plot`,
+Export (PDF eingebrannt/bearbeitbar/ohne Notizen, Bilder, Word, OpenDocument, Webseite, Text, Markdown), Drucken,
+Abdeckband und Markierungen verdecken (Strg+Klick deckt auf), frühere Fassungen wiederherstellen.
+Speichern wie in der App: Notizen kommen in die PDF (Original bleibt drin), gleichzeitige Änderungen von Tablet und PC
+werden zusammengeführt, eine inzwischen anders geänderte Datei wird nie ungefragt überschrieben.
+
+**Nur in der App:** Handschrift erkennen und Offline-Übersetzer (Google ML Kit gibt es nur für Android), Stift-Druck und
+-Kalibrierung, E-Ink-Modus, Blättern wie Folien, unendliche Leinwand, Teilen, Vorlesen.
+
+**Tasten:** Strg+O öffnen · Strg+Umschalt+O Nextcloud · Strg+S speichern · Strg+E exportieren · Strg+P drucken ·
+Strg+Z/Y rückgängig/wiederholen · Strg+X/C/V Auswahl · Strg+A alles auf der Seite · Entf löschen ·
+P Stift · M Textmarker · H Text markieren · F Formen · E Radierer · L Lasso · T Text · Leertaste schieben ·
+Strg+M Rand · Strg+N neue Seite · Strg+F suchen · Strg+B Inhalt/Lesezeichen · Strg+J gehe zu Seite · Strg+D Nachtmodus ·
+Strg+R Rechner · Strg+G Graph · Strg+Mausrad zoomen · Bild auf/ab blättern. Beim Tippen: Enter neue Zeile, Esc oder Strg+Enter fertig.
+
+Notizen und Einstellungen liegen unter `%APPDATA%\PDF Canvas` (Windows) bzw. `~/.local/share/pdf-canvas` (Linux).
 
 ## Kurzanleitung
 
@@ -178,6 +212,21 @@ export JAVA_HOME="<Android Studio>/jbr"
 - `gradlew` muss ausführbar sein (`chmod +x gradlew`; in Git als 100755 eingecheckt) – sonst `sh ./gradlew …`.
 - Die Unit-Tests brauchen beim ersten Lauf Netz (ML Kit wird geladen); `--offline` schlägt fehl.
 
+### PC-Version bauen
+
+Voraussetzung: JDK 25 mit `jpackage` (z. B. Eclipse Temurin); für die MSI zusätzlich [WiX 3](https://github.com/wixtoolset/wix3/releases) im `PATH`.
+
+```bash
+cd desktop
+export JAVA_HOME="<JDK 25>"
+./gradlew test installDist           # Tests, dann das Programm nach build/install
+bash packaging/package.sh windows    # unter Windows (Git-Bash): build/dist/pdf-canvas-<v>-windows.zip
+bash packaging/package.sh linux      # unter Linux (z. B. WSL-Ubuntu): .deb und .tar.gz
+```
+
+Die mitbenutzten App-Dateien stehen in `desktop/build.gradle.kts` (`shared`); fehlende Android-Teile sind in
+`desktop/src/main/kotlin/android` nachgebaut. Benutzt eine geteilte Datei etwas, das es am PC nicht gibt, scheitert der Build.
+
 ## Release veröffentlichen
 
 1. `versionName`/`versionCode` in `android/app/build.gradle.kts` erhöhen, `./gradlew assembleRelease`.
@@ -189,6 +238,7 @@ export JAVA_HOME="<Android Studio>/jbr"
 | Pfad | Inhalt |
 |---|---|
 | `android/` | die App (Kotlin, ohne Compose; PDF über pdfium, Handschrift über ML Kit) |
+| `desktop/` | die PC-Version (Kotlin + Swing; benutzt Notiz-, Export- und Sync-Dateien der App mit) |
 | `apk/` | die jeweils neueste fertige APK |
 | `docs/screenshots/` | Bilder für diese Seite |
 | `poc/` | frühe Python-Versuche (Seite verbreitern, Rand) |

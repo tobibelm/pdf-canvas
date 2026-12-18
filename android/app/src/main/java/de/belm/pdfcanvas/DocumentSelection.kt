@@ -106,6 +106,9 @@ fun DocumentView.deleteSelection(keepHighlights: Boolean = false) {
     pg.highlights.removeAll(highlightsIn(pg, s.texts).toSet())
     if (!keepHighlights) pg.highlights.removeAll(s.highlights.toSet())
     pg.strokes.removeAll(s.strokes.toSet()); pg.texts.removeAll(s.texts.toSet()); pg.images.removeAll(s.images.toSet())
+    // Links über dem Gelöschten (ganz in der Auswahl, wie beim Verschieben) gehören dazu – sonst bliebe eine tippbare leere Fläche
+    // (nicht beim Ausschneiden: die Zwischenablage nimmt keine Links mit – dort bleiben sie lieber stehen)
+    if (!keepHighlights) { val area = RectF(s.bounds).apply { inset(-4f, -4f) }; pg.links.removeAll { area.contains(it.rect) } }
     sel = null
     listener?.onSelectionChanged(0)
     changed(listOf(id))
@@ -369,7 +372,8 @@ internal fun DocumentView.stretchSelection(cx: Float, cy: Float, k: Float, axis:
             history.touch(d, id)
             val nt = s.texts.map { t ->
                 val w = (t.layout().width * k).coerceAtLeast(t.size * 2f)
-                val nb = t.withWrap(w)
+                // um den Anker wie in der Vorschau: Griff links → rechte Kante bleibt stehen
+                val nb = t.at(cx + (t.x - cx) * k, t.y).withWrap(w)
                 val idx = pg.texts.indexOf(t)
                 if (idx >= 0) pg.texts[idx] = nb
                 nb
@@ -1429,6 +1433,8 @@ internal fun DocumentView.draftTap(sx: Float, sy: Float): Boolean {
 
 /** Nächste Cursor-Stelle im Entwurf zu einem Punkt auf der Seite. */
 internal fun DocumentView.draftIndexAt(t: TextBox, x: Float, y: Float): Int {
+    // Formel: der Cursor steht immer am Ende (siehe caretAt) – ein Tipp darf ihn nicht unsichtbar an den Anfang setzen
+    if (t.kind == TextKind.FORMULA) return t.text.length
     var best = t.text.length; var bd = Float.MAX_VALUE
     for (k in 0..t.text.length) {
         val (cx, base) = caretAt(t, k)

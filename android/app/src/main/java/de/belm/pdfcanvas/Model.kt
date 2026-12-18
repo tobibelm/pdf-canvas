@@ -392,7 +392,10 @@ class ImageItem(val file: String, val x: Float, val y: Float, val w: Float, val 
     }
 
     companion object {
-        fun fromJson(o: JSONObject) = ImageItem(o.getString("f"), o.getDouble("x").toFloat(), o.getDouble("y").toFloat(),
+        /** Bildname aus fremden Notizen (PDF, Server): nur ein schlichter Dateiname – kein Pfad (auch nicht mit \ wie unter Windows), kein „..“. */
+        fun safeName(n: String) = n.substringAfterLast('/').substringAfterLast('\\').let { if (it.startsWith(".") || it.isEmpty()) "_$it" else it }
+
+        fun fromJson(o: JSONObject) = ImageItem(safeName(o.getString("f")), o.getDouble("x").toFloat(), o.getDouble("y").toFloat(),
             o.getDouble("w").toFloat(), o.getDouble("h").toFloat(),
             o.optDouble("cl", 0.0).toFloat(), o.optDouble("ct", 0.0).toFloat(), o.optDouble("cr", 1.0).toFloat(), o.optDouble("cb", 1.0).toFloat())
     }
