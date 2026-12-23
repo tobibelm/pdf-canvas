@@ -340,7 +340,9 @@ class LibraryGrid(
 
     fun openCloud(acc: String) { go(Loc.Cloud(acc, Nextcloud.folder(act, acc))) }
 
-    private fun go(l: Loc) { loc = l; build() }
+    /** Ordner geöffnet: die Suche galt der alten Ansicht und muss zu (sonst wäre der gefundene Ordner „Mathe“ innen leer). */
+    var onGo: () -> Unit = {}
+    private fun go(l: Loc) { onGo(); loc = l; build() }
 
     private fun key(l: Loc) = when (l) {
         is Loc.Home -> "home"

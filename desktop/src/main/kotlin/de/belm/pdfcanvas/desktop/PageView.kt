@@ -7,7 +7,6 @@ import de.belm.pdfcanvas.ImageItem
 import de.belm.pdfcanvas.PageInk
 import de.belm.pdfcanvas.PageRef
 import de.belm.pdfcanvas.Paper
-import de.belm.pdfcanvas.Pattern
 import de.belm.pdfcanvas.Shape
 import de.belm.pdfcanvas.Shapes
 import de.belm.pdfcanvas.Stroke
@@ -61,44 +60,44 @@ class Selection(val pageId: Int, val strokes: List<Stroke>, val texts: List<Text
 /**
  * Seiten untereinander wie in der App (Spalte, 10 pt Abstand, linke Ränder ragen nach links). Zeichnet PDF + Notizen,
  * nimmt Maus-Eingaben an. Jede Änderung läuft über [History] (Rückgängig) und meldet sich bei [onChange].
- * [imgDir]: eingefügte Bilder (files/img, wie in der App).
+ * [imgDir]: eingefügte Bilder (files/img, wie in der App). [tools]: Farben, Breiten, Arten – für alle offenen Dokumente dieselben.
  */
-class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, private val onChange: () -> Unit) : JComponent() {
+class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, val tools: Tools = Tools(), private val onChange: () -> Unit) : JComponent() {
     var history = History(); private set
 
     /** Notizen wurden von außen ersetzt (Abgleich, Fassung): alter Rückgängig-Verlauf passt nicht mehr – sonst holte Strg+Z den alten Stand zurück. */
-    fun notesReplaced() { edit = null; onEditChanged?.invoke(null); clearSelection(); history = History(); relayout() }
+    fun notesReplaced() { endGesture(); edit = null; onEditChanged?.invoke(null); clearSelection(); history = History(); relayout() }
     var tool = PcTool.PEN
         set(v) {
+            endGesture()
             if (v != PcTool.TEXT) commitText()
             if (v != PcTool.LASSO) clearSelection()
             field = v
             cursor = Cursor.getPredefinedCursor(when (v) { PcTool.HAND -> Cursor.HAND_CURSOR; PcTool.TEXT -> Cursor.TEXT_CURSOR; PcTool.LASSO -> Cursor.DEFAULT_CURSOR; else -> Cursor.CROSSHAIR_CURSOR })
             repaint()
         }
-    var pen = ToolStyle(0xFF0D33BF.toInt(), 0.5f)
-    var marker = ToolStyle(0xFFFFE14D.toInt(), 5f)
-    var hilite = ToolStyle(0xFFFFE14D.toInt(), 5f)
-    /** Unterstreichen/Durchstreichen/Wellenlinie: eigene Farbe (wie die Presets der App: rot). */
-    var underline = ToolStyle(0xFFD32F2F.toInt(), 1f)
-    /** Art von „Text markieren“: [Highlight.HL_MARK], HL_UNDER, HL_STRIKE, HL_WAVY. */
-    var hiliteKind = Highlight.HL_MARK
-    /** Formen: Art, Stil, Füllung, gestrichelt. */
-    var shape = ToolStyle(0xFF0D33BF.toInt(), 0.5f)
-    var shapeKind = Shape.LINE
-    var shapeFill = 0
-    var shapeDash = false
-    /** Abdeckband (Lernen): Farbe und Höhe wie in der App. */
-    var tape = ToolStyle(0xFF8AB4E8.toInt(), 6f)
+    val pen get() = tools.pen
+    val marker get() = tools.marker
+    val hilite get() = tools.hilite
+    val underline get() = tools.underline
+    var hiliteKind by tools::hiliteKind
+    val shape get() = tools.shape
+    var shapeKind by tools::shapeKind
+    var shapeFill by tools::shapeFill
+    var shapeDash by tools::shapeDash
+    val tape get() = tools.tape
     /** Graph angeklickt (Text-Werkzeug): bearbeiten (Index, Feld). */
     var onGraph: ((Int, TextBox) -> Unit)? = null
     /** Textfelder: Farbe, Größe (pt) und Art (Text, Formel, Code) für neue Felder und das gerade getippte. */
-    var textColor = 0xFF1A1A1A.toInt()
-        set(v) { field = v; edit?.let { it.color = v; repaint() } }
-    var textSize = 12f
-        set(v) { field = v; edit?.let { it.size = v; repaint() } }
-    var textKind = TextKind.TEXT
-        set(v) { field = v; edit?.let { it.kind = v; repaint() } }
+    var textColor
+        get() = tools.textColor
+        set(v) { tools.textColor = v; edit?.let { it.color = v; repaint() } }
+    var textSize
+        get() = tools.textSize
+        set(v) { tools.textSize = v; edit?.let { it.size = v; repaint() } }
+    var textKind
+        get() = tools.textKind
+        set(v) { tools.textKind = v; edit?.let { it.kind = v; repaint() } }
     /** Gerade getipptes Textfeld (null = keins). */
     var edit: TextEdit? = null; private set
     /** Meldet, ob gerade getippt wird (die Leiste zeigt dann Art/Größe des Felds). */
@@ -125,6 +124,32 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
     private var contentW = 0f
     private var contentH = 0f
     private var fitted = false
+    /** Oben/unten von schwebenden Leisten verdeckt: Anfang und Ende des Dokuments bleiben daneben sichtbar (Seiten laufen darunter durch). */
+    private var insetTop = 0f
+    private var insetBottom = 0f
+    fun setInsets(top: Float, bottom: Float) {
+        if (top == insetTop && bottom == insetBottom) return
+        // ganz oben im Dokument: mitgehen, wenn die Leiste höher wird (sonst verdeckte sie den Seitenanfang)
+        if (fitted && ty >= insetTop - 1f) ty = top
+        insetTop = top; insetBottom = bottom
+        if (fitted) { clamp(); repaint() }
+    }
+    private var lastW = 0
+    /** Zoom noch wie beim Öffnen: dann passt er sich dem Fenster an; wer selbst gezoomt hat, behält seinen Zoom. */
+    private var autoFit = false
+    internal fun resized() {
+        if (!fitted) return
+        if (lastW != width) {
+            if (autoFit) { val top = (insetTop - ty) / scale; fitStart(); ty = insetTop - top * scale } else tx += (width - lastW) / 2f
+        }
+        lastW = width; clamp(); repaint()
+    }
+    /** Seite, die beim ersten Zeichnen gezeigt wird (weiterlesen, wo man aufgehört hat). */
+    var startPage = 0
+    /** Seite zum Merken: ein Tab, den noch niemand angesehen hat, behält seine alte Stelle. */
+    val lastPage get() = if (fitted) currentPage() else startPage
+    /** Mausdruck, noch bevor das Werkzeug wirkt: im Splitscreen wird diese Seite die aktive. */
+    var onPress: (() -> Unit)? = null
 
     init {
         isOpaque = true
@@ -134,6 +159,10 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
         isFocusable = true
         focusTraversalKeysEnabled = false
         addKeyListener(Keys())
+        // Fenster größer/kleiner: Mitte bleibt Mitte (sonst klebte die Seite links, bis man scrollte)
+        addComponentListener(object : java.awt.event.ComponentAdapter() {
+            override fun componentResized(e: java.awt.event.ComponentEvent) = resized()
+        })
     }
 
     fun pid(i: Int) = refs[i].id
@@ -184,14 +213,24 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
 
     fun fitWidth() {
         if (width == 0) return
+        autoFit = false
         scale = (width / contentW).coerceIn(0.2f, 8f)
         tx = (width - contentW * scale) / 2
         clamp(); repaint()
     }
 
+    /** Erster Blick: Seitenbreite, auf großen Bildschirmen höchstens [START_W] Pixel – sonst sähe man nur ein Drittel der Seite. */
+    private fun fitStart() {
+        fitWidth()
+        if (width > START_W) { scale = min(scale, START_W / contentW); tx = (width - contentW * scale) / 2; clamp() }
+        autoFit = true
+    }
+    val zoomPercent get() = Math.round(scale / 1.3333f * 100)
+
     fun zoomAt(f: Float, x: Float, y: Float) {
         val ns = (scale * f).coerceIn(0.2f, 8f)
         tx = x - (x - tx) * ns / scale; ty = y - (y - ty) * ns / scale
+        autoFit = false
         scale = ns; clamp(); repaint()
     }
 
@@ -200,12 +239,16 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
     private fun clamp() {
         val cw = contentW * scale; val ch = contentH * scale
         tx = if (cw <= width) (width - cw) / 2 else tx.coerceIn(width - cw, 0f)
-        ty = if (ch <= height) (height - ch) / 2 else ty.coerceIn(height - ch, 0f)
+        val vh = height - insetTop - insetBottom
+        ty = if (ch <= vh) insetTop + (vh - ch) / 2 else ty.coerceIn(height - insetBottom - ch, insetTop)
     }
 
     fun currentPage(): Int = pageAt(height / 2f)
     val pageCount get() = refs.size
-    fun goToPage(i: Int) { ty = -(tops[i.coerceIn(0, refs.size - 1)] - mT(i.coerceIn(0, refs.size - 1)) - 10f) * scale; clamp(); repaint() }
+    fun goToPage(i: Int) { ty = insetTop - (tops[i.coerceIn(0, refs.size - 1)] - mT(i.coerceIn(0, refs.size - 1)) - 10f) * scale; clamp(); repaint() }
+
+    /** Blättern: von der Seite aus, die oben am Rand liegt – bei kleinen Seiten liegt in der Fenstermitte schon die nächste. */
+    fun turnPage(d: Int) = goToPage(pageAt(insetTop + 10f * scale + 2f) + d)
 
     /** Stelle (Seiten-Koordinaten) ins Bild holen, z. B. einen Suchtreffer. */
     fun showSpot(p: Int, y: Float) { ty = height / 3f - (tops[p] + y) * scale; clamp(); repaint() }
@@ -213,7 +256,7 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
     // ---------- Zeichnen ----------
 
     override fun paintComponent(g0: Graphics) {
-        if (!fitted && width > 0) { fitted = true; fitWidth() }
+        if (!fitted && width > 0) { fitted = true; lastW = width; fitStart(); goToPage(startPage) }
         val g = g0 as Graphics2D
         g.color = Theme.DESK; g.fillRect(0, 0, width, height)
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
@@ -248,7 +291,7 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
                 val sw = if (r.rot % 180 != 0) h else w; val sh = if (r.rot % 180 != 0) w else h
                 val o = g.transform
                 when (r.rot) { 90 -> { g.translate(w.toDouble(), 0.0); g.rotate(Math.PI / 2) }; 180 -> { g.translate(w.toDouble(), h.toDouble()); g.rotate(Math.PI) }; 270 -> { g.translate(0.0, h.toDouble()); g.rotate(-Math.PI / 2) } }
-                g.drawImage(img, 0, 0, sw.toInt().coerceAtLeast(1), sh.toInt().coerceAtLeast(1), 0, 0, img.width, img.height, null)
+                g.drawImage(img, java.awt.geom.AffineTransform.getScaleInstance(sw / img.width.toDouble(), sh / img.height.toDouble()), null)
                 g.transform = o
             }
         }
@@ -275,13 +318,14 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
             g.color = if (focus) Color(0x80FF9800.toInt(), true) else Color(0x45FFE14D, true)
             g.fill(Rectangle2D.Float(q[0] - 1.5f, q[1] - 1.5f, q[2] - q[0] + 3f, q[3] - q[1] + 3f))
         }
-        g.clip = oldClip
         if (tool == PcTool.ERASER && i == hoverPage) {
             g.color = Color(0x80808080.toInt(), true); g.stroke = BasicStroke(1f / scale)
             val rr = eraserR()
             g.draw(Ellipse2D.Float(hoverX - rr, hoverY - rr, 2 * rr, 2 * rr))
         }
+        // erst die Lage, dann den Ausschnitt zurück: oldClip gilt in den alten Koordinaten (sonst blieb die nächste Seite leer)
         g.transform = old
+        g.clip = oldClip
     }
 
     /** Ränder: jede Randseite mit ihrem Papier (wie die App: links, oben, rechts, unten). */
@@ -374,16 +418,25 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
         edit = null
         onEditChanged?.invoke(null)
         val pg = doc.page(e.pageId)
-        val text = e.sb.toString()
-        val nu = e.box()
-        val old = e.base
-        if (old != null && e.index in pg.texts.indices && pg.texts[e.index] === old) {
-            if (text.isBlank()) { history.touch(doc, e.pageId); pg.texts.removeAt(e.index) }
-            else if (!sameBox(old, nu)) { history.touch(doc, e.pageId); pg.texts[e.index] = nu }
-        } else if (text.isNotBlank()) { history.touch(doc, e.pageId); pg.texts.add(nu) }
+        history.touch(doc, e.pageId)
+        put(pg, e)
         if (history.commit(doc)) onChange()
         repaint()
     }
+
+    private fun put(pg: de.belm.pdfcanvas.PageInk, e: TextEdit) {
+        val blank = e.sb.isBlank()
+        val nu = e.box()
+        val old = e.base
+        if (old != null && e.index in pg.texts.indices && pg.texts[e.index] === old) {
+            if (blank) pg.texts.removeAt(e.index) else if (!sameBox(old, nu)) pg.texts[e.index] = nu
+        } else if (!blank) pg.texts.add(nu)
+    }
+
+    /** Das gerade offene Textfeld in die Kopie [d] eintragen (Sichern während des Tippens); das Feld selbst bleibt offen. */
+    fun putPending(d: DocState) { edit?.let { put(d.page(it.pageId), it) } }
+    /** Es wurde getippt (Feld noch offen). */
+    var onTyping: (() -> Unit)? = null
 
     private fun sameBox(a: TextBox, b: TextBox) = a.text == b.text && a.x == b.x && a.y == b.y && a.size == b.size && a.color == b.color &&
         a.kind == b.kind && a.spans.contentEquals(b.spans)
@@ -391,45 +444,78 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
     /** Text an der Schreibmarke einfügen (z. B. Ergebnis aus dem Rechner); ohne offenes Feld ein neues mitten im Bild. */
     fun insertText(s: String, kind: TextKind = textKind) {
         val e = edit
-        if (e != null) { e.insert(s); repaint(); return }
+        // (ein Graph ist ein eigenes Objekt, kein Text zum Weitertippen)
+        if (e != null && kind == TextKind.GRAPH) commitText()
+        else if (e != null) { e.insert(s); onTyping?.invoke(); repaint(); return }
         val p = currentPage()
         val x = lx(width * 0.3f, p).coerceIn(0f, max(0f, sizes[p].first - 20f))
         val y = ly(height * 0.5f, p).coerceIn(0f, max(0f, sizes[p].second - 20f))
         val id = pid(p)
         history.touch(doc, id)
-        doc.page(id).texts.add(TextBox(x, y, textSize, textColor, s, kind))
+        doc.page(id).texts.add(freeSpot(p, TextBox(x, y, textSize, textColor, s, kind)))
         if (history.commit(doc)) onChange()
         repaint()
     }
 
-    /** Bild aus einer Datei einfügen: in den Bilder-Ordner kopieren (Name wie in der App), mitten auf die sichtbare Seite. */
-    fun insertImage(src: File): Boolean {
-        val dir = imgDir ?: return false
-        val img = javax.imageio.ImageIO.read(src) ?: return false
-        val png = src.extension.lowercase() == "png"
-        val name = java.util.UUID.randomUUID().toString().take(12) + if (png) ".png" else ".jpg"
-        val out = File(dir, "$name.part")
-        if (png || src.extension.lowercase() in setOf("jpg", "jpeg")) src.copyTo(out, overwrite = true)
-        else {
-            // anderes Format (bmp, gif …): als JPEG ablegen (die App kennt nur PNG/JPEG)
-            val rgb = java.awt.image.BufferedImage(img.width, img.height, java.awt.image.BufferedImage.TYPE_INT_RGB)
-            rgb.createGraphics().apply { color = Color.WHITE; fillRect(0, 0, img.width, img.height); drawImage(img, 0, 0, null); dispose() }
-            javax.imageio.ImageIO.write(rgb, "jpg", out)
+    /** Neues Feld ganz auf die Seite (samt Rand) holen und unter schon vorhandene Felder an der Stelle setzen – sonst lägen zwei Ergebnisse aufeinander. */
+    private fun freeSpot(p: Int, t0: TextBox): TextBox {
+        val right = pageW(p); val bottom = sizes[p].second + mB(p)
+        fun inside(t: TextBox): TextBox {
+            val b = t.bounds()
+            return t.translated(min(0f, right - b.right).coerceAtLeast(-mL(p) - b.left), min(0f, bottom - b.bottom).coerceAtLeast(-mT(p) - b.top))
         }
-        if (!out.renameTo(File(dir, name))) { out.delete(); return false }
-        val p = currentPage()
-        val pw = sizes[p].first; val ph = sizes[p].second
-        val k = min(pw * 0.6f / img.width, ph * 0.5f / img.height)
-        val w = img.width * k; val h = img.height * k
-        val cy = ly(height / 2f, p).coerceIn(0f, max(0f, ph - h))
+        return de.belm.pdfcanvas.freeSpot(inside(t0), doc.peek(pid(p))?.texts?.map { it.bounds() }.orEmpty(), bottom)
+    }
+
+    /** Bild aus einer Datei auf die aktuelle Seite; [at] = Stelle im Fenster (hineingezogen). false = kein lesbares Bild. */
+    fun insertImage(src: File, at: java.awt.Point? = null): Boolean {
+        place(Pics.add(src, imgDir ?: return false) ?: return false, at)
+        return true
+    }
+
+    /** Bild aus der Zwischenablage oder einem anderen Programm. */
+    fun insertImage(img: java.awt.image.BufferedImage, at: java.awt.Point? = null) { place(Pics.add(img, imgDir ?: return), at) }
+
+    /** In Originalgröße (96 dpi), höchstens 60 % der Seitenbreite und halbe Höhe; dann gleich ausgewählt zum Verschieben. */
+    private fun place(pic: Pics.Pic, at: java.awt.Point?) {
+        val p = if (at == null) currentPage() else pageAt(at.y.toFloat())
+        val (pw, ph) = sizes[p]
+        val k = minOf(0.75f, pw * 0.6f / pic.w, ph * 0.5f / pic.h)
+        val w = pic.w * k; val h = pic.h * k
+        val cx = if (at == null) pw / 2 else lx(at.x.toFloat(), p)
+        val cy = ly(at?.y?.toFloat() ?: (height / 2f), p)   // ohne Stelle: Bildmitte in die Fenstermitte
+        val im = ImageItem(pic.name, (cx - w / 2).coerceAtMost(pageW(p) - w).coerceAtLeast(-mL(p)), (cy - h / 2).coerceAtMost(ph + mB(p) - h).coerceAtLeast(-mT(p)), w, h)
         val id = pid(p)
         history.touch(doc, id)
-        val im = ImageItem(name, (pw - w) / 2, cy.coerceAtMost(ph - h).coerceAtLeast(0f), w, h)
         doc.page(id).images.add(im)
         if (history.commit(doc)) onChange()
         tool = PcTool.LASSO
         setSelection(Selection(id, emptyList(), emptyList(), emptyList(), listOf(im)))
-        return true
+    }
+
+    /** Text aus einem anderen Programm als neues Feld (breiter Text bricht um), gleich ausgewählt zum Verschieben. */
+    fun pasteText(s: String) {
+        val p = currentPage(); val id = pid(p); val pw = sizes[p].first
+        val kind = if (tool == PcTool.TEXT) textKind else TextKind.TEXT
+        val y = ly(height * 0.4f, p).coerceIn(0f, max(0f, sizes[p].second - 20f))
+        var t = TextBox(lx(width * 0.3f, p).coerceIn(0f, max(0f, pw - 20f)), y, textSize, textColor, clean(s).trim('\n'), kind)
+        if (t.x + t.layout().width > pw && kind == TextKind.TEXT) t = TextBox(pw * 0.1f, y, textSize, textColor, t.text, kind, wrapW = pw * 0.8f)
+        t = freeSpot(p, t)
+        history.touch(doc, id)
+        doc.page(id).texts.add(t)
+        if (history.commit(doc)) onChange()
+        tool = PcTool.LASSO
+        setSelection(Selection(id, emptyList(), listOf(t), emptyList(), emptyList()))
+    }
+
+    /** Zeilenenden von Windows vereinheitlicht, Steuerzeichen weg. */
+    private fun clean(s: String) = s.replace("\r\n", "\n").replace('\r', '\n').filter { it >= ' ' || it == '\n' || it == '\t' }
+
+    /** Eingefügten Text an die Schreibmarke tippen. */
+    fun typeText(s: String) {
+        val e = edit ?: return
+        e.insert(clean(s))
+        onTyping?.invoke(); repaint()
     }
 
     private inner class Keys : KeyAdapter() {
@@ -437,7 +523,12 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
             val e = edit
             if (e == null) {
                 // Auswahl: Entf löscht, Esc hebt auf, Pfeile schieben
-                val s = selection ?: return
+                val s = selection
+                if (s == null) {
+                    // nichts gewählt: Pfeiltasten schieben die Seite
+                    when (ev.keyCode) { KeyEvent.VK_UP -> scrollBy(0f, -60f); KeyEvent.VK_DOWN -> scrollBy(0f, 60f); KeyEvent.VK_LEFT -> scrollBy(-60f, 0f); KeyEvent.VK_RIGHT -> scrollBy(60f, 0f); else -> return }
+                    ev.consume(); return
+                }
                 when (ev.keyCode) {
                     KeyEvent.VK_DELETE, KeyEvent.VK_BACK_SPACE -> { deleteSelection(); ev.consume() }
                     KeyEvent.VK_ESCAPE -> { clearSelection(); ev.consume() }
@@ -462,8 +553,8 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
                 KeyEvent.VK_ESCAPE -> commitText()
                 KeyEvent.VK_BACK_SPACE -> e.backspace()
                 KeyEvent.VK_DELETE -> e.del()
-                KeyEvent.VK_LEFT -> e.caret = (e.caret - 1).coerceAtLeast(0)
-                KeyEvent.VK_RIGHT -> e.caret = (e.caret + 1).coerceAtMost(e.sb.length)
+                KeyEvent.VK_LEFT -> e.caret = e.left()
+                KeyEvent.VK_RIGHT -> e.caret = e.right()
                 KeyEvent.VK_HOME -> e.caret = e.lineStart()
                 KeyEvent.VK_END -> e.caret = e.lineEnd()
                 KeyEvent.VK_UP, KeyEvent.VK_DOWN -> {
@@ -475,6 +566,7 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
             }
             // Buchstaben-Kürzel der Leiste (P, M, E …) dürfen beim Tippen nicht greifen
             ev.consume()
+            onTyping?.invoke()
             repaint()
         }
 
@@ -483,38 +575,14 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
             val c = ev.keyChar
             if (ev.isControlDown && !ev.isAltDown) return
             if (c == KeyEvent.CHAR_UNDEFINED || c < ' ' || c == '\u007F') return
-            e.insert(c.toString()); ev.consume(); repaint()
+            e.insert(c.toString()); ev.consume(); onTyping?.invoke(); repaint()
         }
     }
 
     /** Rendergröße in Stufen (sonst bei jedem Zoom-Schritt neu rendern). */
     private fun quant(px: Float): Float { var s = 0.5f; while (s < px) s *= 1.25f; return s }
 
-    private fun drawPaper(g: Graphics2D, r: Rectangle2D.Float, p0: Paper) {
-        // Nachtmodus: Papier dunkel, Linien gedämpft
-        val p = if (night) p0.copy(bgColor = 0xFF202124.toInt(), lineColor = 0xFF3C4048.toInt()) else p0
-        g.color = Ink2D.color(p.bgColor); g.fill(r)
-        val sp = p.spacingPt; if (sp <= 0.5f || p.pattern == Pattern.PLAIN) return
-        g.color = Ink2D.color(p.lineColor); g.stroke = BasicStroke(0.4f)
-        val x0 = r.x; val y0 = r.y; val x1 = r.x + r.width; val y1 = r.y + r.height
-        when (p.pattern) {
-            Pattern.DOTS -> { var y = y0 + sp; while (y < y1) { var x = x0 + sp; while (x < x1) { g.fill(Ellipse2D.Float(x - 0.5f, y - 0.5f, 1f, 1f)); x += sp }; y += sp } }
-            Pattern.MM -> {
-                // Millimeterpapier: 1 mm fein, 5 mm mittel, 10 mm kräftig (wie die App)
-                val mm = de.belm.pdfcanvas.MM
-                for ((step, a) in listOf(mm to 0.35f, 5 * mm to 0.65f, 10 * mm to 1f)) {
-                    val base = p.lineColor
-                    g.color = Ink2D.color((base and 0xFFFFFF) or (((base ushr 24) * a).toInt() shl 24))
-                    var y = y0 + step; while (y < y1) { g.draw(Line2D.Float(x0, y, x1, y)); y += step }
-                    var x = x0 + step; while (x < x1) { g.draw(Line2D.Float(x, y0, x, y1)); x += step }
-                }
-            }
-            else -> {
-                var y = y0 + sp; while (y < y1) { g.draw(Line2D.Float(x0, y, x1, y)); y += sp }
-                if (p.pattern != Pattern.LINES) { var x = x0 + sp; while (x < x1) { g.draw(Line2D.Float(x, y0, x, y1)); x += sp } }
-            }
-        }
-    }
+    private fun drawPaper(g: Graphics2D, r: Rectangle2D.Float, p0: Paper) = Ink2D.drawPaper(g, r, p0, night)
 
     // ---------- Lasso ----------
 
@@ -523,7 +591,7 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
     private var moving: Move? = null
     private var lassoPath: Path2D.Float? = null
     /** Zwischenablage der App (Kopieren/Ausschneiden/Einfügen von Notizen). */
-    private var clip: Selection? = null
+    private var clip: Selection? by Companion::shared
 
     private fun setSelection(s: Selection?) { selection = s?.takeIf { !it.isEmpty }; onSelectionChanged?.invoke(selection); repaint() }
     fun clearSelection() { if (selection != null || lassoPath != null) { lassoPath = null; moving = null; setSelection(null) } }
@@ -568,31 +636,43 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
     fun deleteSelection() { selection?.let { replaceSelection(it, null) } }
 
     fun copySelection(cut: Boolean = false) {
+        if (edit != null) return
         val s = selection ?: return
         clip = s
+        // Texte und markierter PDF-Text auch für andere Programme
+        Clip.putNotes((s.texts.filter { it.kind != TextKind.GRAPH }.map { it.y to it.text } + s.highlights.map { it.rects.getOrElse(1) { 0f } to it.text })
+            .filter { it.second.isNotBlank() }.sortedBy { it.first }.joinToString("\n") { it.second })
         if (cut) deleteSelection()
     }
 
-    /** Eingefügtes landet auf der aktuellen Seite, leicht versetzt (oder dort, wo es herkam, wenn es eine andere Seite ist). */
+    /** Kopierte Notizen einfügen: sie landen auf der aktuellen Seite, leicht versetzt (oder dort, wo es herkam, wenn es eine andere Seite ist) – ist die Stelle nicht zu sehen, mitten im Bild. */
     fun paste() {
         val c = clip ?: return
         val p = currentPage(); val id = pid(p)
         val off = if (c.pageId == id) 12f else 0f
-        val moved = applyMove(c, Move(off, off, 1f, 0f, 0f))
+        var mv = Move(off, off, 1f, 0f, 0f)
+        c.bounds()?.let { b ->
+            val x = sx(b.centerX.toFloat() + off, p); val y = sy(b.centerY.toFloat() + off, p)
+            val w = sizes[p].first; val h = sizes[p].second
+            if (x < 0 || x > width || y < insetTop || y > height || b.centerX + off > pageW(p) || b.centerY + off > h + mB(p))
+                mv = Move((lx(width / 2f, p) - b.width / 2).coerceIn(0f, max(0f, w - b.width)) - b.x, (ly(height / 2f, p) - b.height / 2).coerceIn(0f, max(0f, h - b.height)) - b.y, 1f, 0f, 0f)
+        }
+        val moved = applyMove(c, mv)
         val pg = doc.page(id)
         history.touch(doc, id)
         pg.strokes.addAll(moved.strokes); pg.texts.addAll(moved.texts); pg.highlights.addAll(moved.highlights); pg.images.addAll(moved.images)
         if (history.commit(doc)) onChange()
-        clip = moved
+        val sel = Selection(id, moved.strokes, moved.texts, moved.highlights, moved.images)
+        clip = sel   // samt Seite: nochmal einfügen versetzt auch dort
         tool = PcTool.LASSO
-        setSelection(Selection(id, moved.strokes, moved.texts, moved.highlights, moved.images))
+        setSelection(sel)
     }
 
     /** Auswahl umfärben: Striche (Marker behalten ihre Deckkraft), Texte, Markierungen. */
     fun recolorSelection(argb: Int) {
         val s = selection ?: return
         val nu = Selection(s.pageId,
-            s.strokes.map { o -> Stroke(o.tool, if (o.tool == Tool.MARKER) argb else (argb and 0xFFFFFF) or (o.color and 0xFF000000.toInt()), o.pts.copyOf(3 * o.n), o.n, o.shape, o.fill, o.dash) },
+            s.strokes.map { o -> Stroke(o.tool, if (o.tool == Tool.MARKER) argb else (argb and 0xFFFFFF) or (o.color and 0xFF000000.toInt()), o.pts.copyOf(3 * o.n), o.n, o.shape, de.belm.pdfcanvas.refill(o, argb), o.dash) },
             s.texts.map { it.with(color = argb) }, s.highlights.map { Highlight(it.rects, argb, it.text, it.kind) }, s.images)
         replaceSelection(s, nu)
     }
@@ -667,6 +747,7 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
         private var panning = false
 
         override fun mousePressed(e: MouseEvent) {
+            onPress?.invoke()
             requestFocusInWindow()
             lastX = e.x; lastY = e.y
             panning = tool == PcTool.HAND || e.button == MouseEvent.BUTTON2 || e.button == MouseEvent.BUTTON3
@@ -815,7 +896,7 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
         }
     }
 
-    /** Ganze Striche, Markierungen, Texte und Bilder unter dem Radierer entfernen (Radierer der App, Modus „ganze Striche“). */
+    /** Ganze Striche, Markierungen und Textfelder unter dem Radierer entfernen (wie der Radierer der App ab Werk; Bilder bleiben). */
     private fun eraseAt(p: Int, x: Float, y: Float) {
         val pg = doc.peek(pid(p)) ?: return
         val r = eraserR()
@@ -827,6 +908,7 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
         val hl = pg.highlights.filter { it.contains(x, y, r) }
         if (hit.isNotEmpty()) pg.strokes.removeAll(hit.toSet())
         if (hl.isNotEmpty()) pg.highlights.removeAll(hl.toSet())
+        pg.texts.removeAll { val b = it.bounds(); x >= b.left - r && x <= b.right + r && y >= b.top - r && y <= b.bottom + r }
     }
 
     private fun nearestChar(x: Float, y: Float): Int {
@@ -841,9 +923,18 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
         return if (bd <= 400f) best else -1
     }
 
+    /** Läuft der Text a..b senkrecht über den Bildschirm (gedrehte Seite)? Dann gehören Zeichen mit gleicher x-Lage in eine Zeile. */
+    private fun vertical(a: Int, b: Int): Boolean {
+        val cs = chars ?: return false
+        var v = 0
+        for (k in a until b) { val p = cs[k].second; val q = cs[k + 1].second; if (p.width > 0f && q.width > 0f) v += if (abs(q.centerY - p.centerY) > abs(q.centerX - p.centerX)) 1 else -1 }
+        return v > 0
+    }
+
     /** Zeichen a..b als Markierung: je Zeile ein Rechteck (wie die App); Art und Farbe nach [hiliteKind]. */
     private fun highlightOf(a: Int, b: Int): Highlight? {
         val cs = chars ?: return null
+        val vert = vertical(a, b)
         val rects = ArrayList<Float>(); val sb = StringBuilder()
         var cur: Rectangle2D.Float? = null
         for (k in a..b) {
@@ -851,7 +942,7 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
             if (r.width <= 0f) { sb.append(' '); continue }
             sb.append(c)
             val cr = cur
-            if (cr != null && abs((r.y + r.height / 2) - (cr.y + cr.height / 2)) < cr.height * 0.5f && r.x >= cr.x - 1f) {
+            if (cr != null && (if (vert) abs(r.centerX - cr.centerX).toFloat() < cr.width * 0.5f else abs((r.y + r.height / 2) - (cr.y + cr.height / 2)) < cr.height * 0.5f && r.x >= cr.x - 1f)) {
                 cur = Rectangle2D.Float().also { Rectangle2D.union(cr, r, it) }
             } else {
                 cr?.let { rects.addAll(listOf(it.x, it.y, it.x + it.width, it.y + it.height)) }
@@ -906,9 +997,29 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, p
         return false
     }
 
-    fun undo() { commitText(); clearSelection(); if (history.undo(doc) != null) { relayout(); onChange() } }
-    fun redo() { commitText(); clearSelection(); if (history.redo(doc) != null) { relayout(); onChange() } }
+    /** Was gerade mit gedrückter Maustaste läuft, hier beenden (Rückgängig, Werkzeugwechsel, Seite gelöscht): sonst träfe das Loslassen eine andere Seite. */
+    private fun endGesture() {
+        if (livePage < 0) return
+        // schon Radiertes ist ein eigener Schritt
+        if (history.commit(doc)) onChange()
+        live = null; liveHi = null; livePage = -1; hiStart = -1; shapeStart = null; dragText = null; moveTo = null; moving = null; lassoPath = null
+    }
+
+    /** Vor einer Seiten-Aktion: Zug beenden und offenes Textfeld in die Seite setzen (es käme sonst danach doppelt oder auf der falschen Seite an). */
+    fun settle() { endGesture(); commitText() }
+
+    /** Ein anderes Dokument wird bedient (Tab gewechselt, andere Seite im Splitscreen angeklickt). */
+    fun leave() { settle(); clearSelection() }
+
+    fun undo() { settle(); clearSelection(); if (history.undo(doc) != null) { relayout(); onChange() } }
+    fun redo() { settle(); clearSelection(); if (history.redo(doc) != null) { relayout(); onChange() } }
 
     /** Nach einer Seiten-/Rand-Änderung durch [PageOps]: neu aufbauen, melden. */
     internal fun layoutChanged() { clearSelection(); relayout(); onChange() }
+
+    private companion object {
+        const val START_W = 1100f
+        /** Für alle Dokumente gemeinsam: aus einem Skript kopieren, ins andere einfügen (Bilder liegen ohnehin im selben Ordner). */
+        var shared: Selection? = null
+    }
 }

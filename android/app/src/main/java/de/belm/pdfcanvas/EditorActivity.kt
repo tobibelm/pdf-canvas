@@ -71,8 +71,6 @@ class EditorActivity : Activity() {
      */
     class Parked(val session: Session, val doc: DocState)
     @Volatile internal var parked: Parked? = null
-    /** Sitzungen, deren Notizen sich zuletzt nicht sichern ließen (Speicher voll …): beim Wiederöffnen deren Stand nehmen, nicht die ältere Datei. */
-    internal val unsaved = java.util.concurrent.ConcurrentHashMap<String, Session>()
 
     /** Ein Fenster: Zeichenfläche + Front-Buffer + Seitenanzeige. */
     inner class Pane : DocumentView.Listener {
@@ -1337,6 +1335,8 @@ class EditorActivity : Activity() {
          * Änderungen je Dokument über alle Sitzungen und Editor-Fenster: ein Export darf „gespeichert“ nur setzen, wenn seit
          * seinem Schnappschuss nichts dazukam – auch nicht in einer inzwischen neu geöffneten Sitzung desselben Dokuments.
          */
+        /** Sitzungen, deren Notizen sich zuletzt nicht sichern ließen (Speicher voll …): beim Wiederöffnen deren Stand nehmen, nicht die ältere Datei – auch in einem neuen Editor. */
+        internal val unsaved = java.util.concurrent.ConcurrentHashMap<String, Session>()
         internal val docEdits = java.util.concurrent.ConcurrentHashMap<String, Int>()
         internal fun bumpEdits(sha: String) { docEdits.merge(sha, 1, Int::plus) }
         internal val sharedIo: java.util.concurrent.ExecutorService = Executors.newSingleThreadExecutor()

@@ -12,15 +12,17 @@ internal fun Throwable.deutsch(): String {
             has(java.net.NoRouteToHostException::class.java) -> L.t("Keine Verbindung zum Server")
         has(java.net.SocketTimeoutException::class.java) -> L.t("Der Server antwortet nicht (Zeitüberschreitung)")
         has(javax.net.ssl.SSLException::class.java) -> L.t("Sichere Verbindung zum Server nicht möglich (Zertifikat?)")
-        has(java.io.FileNotFoundException::class.java) -> L.t("Datei nicht gefunden oder kein Zugriff")
+        has(java.nio.file.AccessDeniedException::class.java) -> L.t("Kein Zugriff – ist die Datei noch in einem anderen Programm offen?")
+        has(java.io.FileNotFoundException::class.java) || has(java.nio.file.NoSuchFileException::class.java) -> L.t("Datei nicht gefunden oder kein Zugriff")
         has(SecurityException::class.java) -> L.t("Kein Zugriff – bitte Ordner bzw. Datei neu freigeben")
         has(OutOfMemoryError::class.java) -> L.t("Zu wenig Arbeitsspeicher")
         else -> {
-            val m = chain.firstNotNullOfOrNull { it.message?.takeIf { s -> s.isNotBlank() } }
+            // Dateisystem-Fehler tragen im Text nur Pfade, der Grund steht daneben
+            val m = chain.firstNotNullOfOrNull { ((it as? java.nio.file.FileSystemException)?.reason ?: it.message)?.takeIf { s -> s.isNotBlank() } }
             when {
                 m == null -> L.t("Unbekannter Fehler ({0})", javaClass.simpleName)
                 // englische Systemtexte erkennen: kein Umlaut und typische Wörter (nur im deutschen Modus – englisch passt dort ohnehin)
-                !L.en && Regex("\b(failed|unable|cannot|could not|not found|denied|invalid|error|exception)\b", RegexOption.IGNORE_CASE).containsMatchIn(m) &&
+                !L.en && Regex("\\b(failed|unable|cannot|could not|not found|denied|invalid|error|exception)\\b", RegexOption.IGNORE_CASE).containsMatchIn(m) &&
                     !Regex("[äöüÄÖÜß]").containsMatchIn(m) -> L.t("Technischer Fehler: {0}", m)
                 else -> L.t(m)  // deutsche Meldung, die beim Werfen nicht übersetzt wurde
             }

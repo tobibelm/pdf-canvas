@@ -1,5 +1,6 @@
 package de.belm.pdfcanvas
 
+import de.belm.pdfcanvas.EditorActivity.Companion.unsaved
 import android.content.Intent
 import android.provider.DocumentsContract
 import android.widget.LinearLayout
@@ -69,9 +70,12 @@ internal fun EditorActivity.exportTemp(sha: String, snap: DocState, pages: Set<I
         pg.strokes.clear(); pg.texts.clear(); pg.highlights.clear(); pg.images.clear(); pg.links.clear()
         pg.marginPt = 0f; pg.marginL = 0f; pg.marginT = 0f; pg.marginB = 0f
     }
-    PdfExporter.export(applicationContext, store.pdfFile(sha), snap, f, PdfExporter.Options(gridInPdf, snap.paper?.copy(template = null) ?: cfg.paper, imgDir,
+    val opt = PdfExporter.Options(gridInPdf, snap.paper?.copy(template = null) ?: cfg.paper, imgDir,
         embed = false, flatten = variant != PdfVariant.EDITABLE, annots = variant == PdfVariant.EDITABLE, templateDir = Templates.dir(this), onlyPages = pages,
-        canvas = snap.canvas))
+        canvas = snap.canvas)
+    PdfExporter.export(applicationContext, store.pdfFile(sha), snap, f, opt)
+    val miss = opt.failedImages.get()
+    if (miss > 0) main.post { toast(L.t("Achtung: {0} in der PDF (Datei nicht lesbar oder zu wenig Speicher). Die Notizen in der App sind vollständig.", if (miss == 1) L.t("1 Bild fehlt") else L.t("{0} Bilder fehlen", miss)), long = true) }
     return f
 }
 
@@ -336,9 +340,9 @@ internal fun EditorActivity.saveInk(s: Session) {
                 unsaved[s.sha] = s
                 if (backup) s.doc.droppedInk = true
                 if (!isDestroyed) {
-                    toast(L.t("Notizen nicht gesichert: {0}", e.message ?: e.javaClass.simpleName))
+                    toast(L.t("Notizen nicht gesichert: {0}", e.deutsch()))
                     main.postDelayed({ saveInk(s) }, tok(INK_TOKEN, s.sha), 30_000)
-                } else android.widget.Toast.makeText(applicationContext, L.t("Notizen nicht gesichert (Speicher voll?): {0}", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show()
+                } else android.widget.Toast.makeText(applicationContext, L.t("Notizen nicht gesichert (Speicher voll?): {0}", e.deutsch()), android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -475,7 +479,7 @@ internal fun EditorActivity.saveIntoFolder(s: Session, tree: Uri, parentDocId: S
                                            finishAfter: Boolean? = null) {
     val finish = finishAfter ?: closing; closing = false
     io.execute {
-        val r = runCatching { Folders.createPdfIn(this, tree, parentDocId, fileName) ?: error(L.t("Datei lässt sich nicht anlegen")) }
+        val r = runCatching { Folders.createPdfIn(this, tree, parentDocId, Folders.freeName(this, tree, parentDocId, fileName)) ?: error(L.t("Datei lässt sich nicht anlegen")) }
         main.post {
             // nicht gespeichert: beim nächsten Zurück wieder fragen
             r.onFailure { toast(L.t("Nicht gespeichert: {0}", it.deutsch()), long = true); if (finish && !sameAsStart(s)) s.changed = true }
@@ -695,7 +699,7 @@ internal fun EditorActivity.mergeRemote(s: Session, auto: Boolean = false) {
             inkIo.submit(Runnable {
                 val local = store.inkJson(s.sha) ?: remote.json
                 val stamp = store.stampAfter(s.sha, remote.saved)
-                val merged = NoteMerge.merge(NoteMerge.base(this, s.sha), local, remote.json, stamp)
+                val merged = NoteMerge.merge(NoteMerge.base(this, s.sha), local, remote.json, stamp, store.pdfFile(s.sha))
                 store.backupInk(s.sha)
                 store.saveInk(merged, s.sha)
             }).get()
@@ -740,7 +744,7 @@ internal fun EditorActivity.mergeFileNotes(s: Session, fileNotes: String, then: 
             inkIo.submit(Runnable {
                 val local = store.inkJson(s.sha) ?: fileNotes
                 val stamp = store.stampAfter(s.sha, inkSavedIn(fileNotes))
-                val merged = NoteMerge.merge(NoteMerge.base(this, NoteMerge.fileKey(s.sha)), local, fileNotes, stamp)
+                val merged = NoteMerge.merge(NoteMerge.fileBase(this, store, s.sha, fileNotes), local, fileNotes, stamp, store.pdfFile(s.sha))
                 store.backupInk(s.sha)
                 store.saveInk(merged, s.sha)
             }).get()
@@ -788,6 +792,7 @@ internal fun EditorActivity.keepRemote(s: Session, pdfOnly: Boolean) {
                 val remote = Nextcloud.pullInk(this, s.sha, imgDir) ?: throw IllegalStateException(L.t("Keine Notizen auf dem Server"))
                 // in der Notizen-Warteschlange: nach dem Sichern der eigenen Fassung (Sicherung) schreiben
                 inkIo.submit(Runnable {
+                    store.parseInk(remote.json)   // unlesbar → wirft, die eigenen bleiben
                     store.backupInk(s.sha)
                     store.saveInk(remote.json, s.sha)
                 }).get()
@@ -877,6 +882,7 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
     val gen = s.edits
     val genAll = docEdits[sha] ?: 0
     val saved = nextStamp(s)
+    s.doc.seen.add(saved)
     val opt = PdfExporter.Options(gridInMargin = gridInPdf, defaultPaper = snapshot.paper?.copy(template = null) ?: cfg.paper, imgDir = imgDir, templateDir = Templates.dir(this),
         annots = prefs.getBoolean("pdfAnnots", true), saved = saved, textAnnots = prefs.getBoolean("textAnnots", false))
     // Dieselbe Datei läge sonst zweimal im Ziel: in der Nextcloud-App (die sie selbst hochlädt) und per WebDAV – das gäbe
@@ -1032,18 +1038,21 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                     return@post
                 }
                 if (e is TargetLost && !isDestroyed) {
-                    // Datei gelöscht/verschoben: Ziel vergessen und neu fragen
-                    store.recent(sha)?.let { store.touchRecent(it.uri, it.name, sha, null) }
+                    // gelöscht, verschoben – oder nur gerade nicht erreichbar (offline, Karte fehlt; Anbieter melden beides gleich):
+                    // Ziel behalten, sonst speicherte die App danach nie wieder dorthin. Automatisch nur einmal je Dokument melden
                     updateSaveBadge()
-                    sessions.firstOrNull { it.sha == sha }?.let { ss ->
-                        ui.confirm(L.t("Zieldatei nicht mehr da"), L.t("Die gespeicherte PDF wurde gelöscht oder verschoben. Neu speichern?"),
-                            L.t("Speichern unter"), no = L.t("Später")) { askTarget(ss) }
+                    if (!quiet || targetChangedTold.add(sha)) sessions.firstOrNull { it.sha == sha }?.let { ss ->
+                        ui.dialog(L.t("Zieldatei nicht erreichbar")) { card, close ->
+                            ui.hint(card, L.t("Die gespeicherte PDF wurde gelöscht, verschoben oder ist gerade nicht erreichbar. Deine Notizen sind in der App gesichert."))
+                            ui.button(card, L.t("Speichern unter"), primary = true) { close(); askTarget(ss) }
+                            ui.button(card, L.t("Nochmal versuchen")) { close(); runExport(ss, quiet = false) }
+                        }
                     }
                     finishAfterExport = false; exportAgain.remove(sha)
                     return@post
                 }
                 if (isDestroyed) Toast.makeText(app, L.t("PDF-Speichern fehlgeschlagen: {0}", e.deutsch()), Toast.LENGTH_LONG).show()
-                else ui.confirm(L.t("PDF nicht gespeichert"), (e.message ?: e.javaClass.simpleName) + "\n" + L.t("Deine Notizen sind in der App gesichert."),
+                else ui.confirm(L.t("PDF nicht gespeichert"), e.deutsch() + "\n" + L.t("Deine Notizen sind in der App gesichert."),
                     L.t("Nochmal versuchen"), no = L.t("Schließen")) { sessions.firstOrNull { it.sha == sha }?.let { runExport(it, quiet = false) } }
             }
             updateSaveBadge()
@@ -1082,12 +1091,26 @@ internal fun EditorActivity.sameAsStart(s: Session): Boolean = runCatching {
     // ohne Notizen geöffnet: gleich ist es, wenn wieder nichts da ist
     val start = s.startJson ?: return !s.doc.hasChanges()
     // schneller Leser und Text-Ausgabe (org.json-Bäume wären bei vollen Skripten Sekunden auf dem Hauptthread)
-    DocState.fromJson(store.parseInk(start), s.doc.pageCount).toJsonText(0) == s.doc.toJsonText(0)
+    NoteMerge.sameNotes(DocState.fromJson(store.parseInk(start), s.doc.pageCount).toJsonText(0), s.doc.toJsonText(0))
 }.getOrDefault(false)
 
 /** Schließen: wurde etwas geändert, fragen – speichern, nur in der App behalten oder verwerfen. */
-internal fun EditorActivity.close() {
+internal fun EditorActivity.close(unsavedOk: Boolean = false) {
     finishCancelled = false
+    // Notizen, die sich zuletzt nicht sichern ließen (Speicher voll), stehen nur im Arbeitsspeicher: noch einmal versuchen, sonst nicht schließen
+    if (!unsavedOk && sessions.any { unsaved[it.sha] === it }) {
+        sessions.filter { unsaved[it.sha] === it }.forEach { it.inkDirty = true; saveInk(it) }
+        inkIo.execute { main.post {
+            if (isDestroyed) return@post
+            if (sessions.none { unsaved[it.sha] === it }) { close(); return@post }
+            ui.dialog(L.t("Notizen nicht gesichert")) { card, dismiss ->
+                ui.hint(card, L.t("Die letzten Änderungen ließen sich nicht sichern, vermutlich ist der Speicher voll. Bitte Platz schaffen – beim Schließen können sie verloren gehen."))
+                ui.button(card, L.t("Nochmal versuchen"), primary = true) { dismiss(); close() }
+                ui.button(card, L.t("Trotzdem schließen")) { dismiss(); close(unsavedOk = true) }.setTextColor(Ui.NEGATIVE)
+            }
+        } }
+        return
+    }
     // alles rückgängig gemacht -> gleicher Stand wie beim Öffnen, nicht fragen
     sessions.filter { it.changed && sameAsStart(it) }.forEach { it.changed = false }
     // ohne Speicherziel einmal „Nur in der App behalten“ gewählt: bei diesem Skript nicht jedes Mal wieder fragen
@@ -1095,7 +1118,7 @@ internal fun EditorActivity.close() {
     // Leinwand: lebt nur in der App (Notizen sind gesichert) – nichts zu fragen
     sessions.filter { it.changed && it.doc.canvas && !hasTarget(it.sha) }.forEach { it.changed = false }
     val s = sessions.firstOrNull { it.changed } ?: run { finish(); return }
-    fun next() = this@close.close()
+    fun next() = this@close.close(unsavedOk)
     ui.dialog(L.t("Änderungen behalten?"), sub = s.name.removeSuffix(".pdf")) { card, dismiss ->
         if (hasTarget(s.sha)) {
             ui.buttonRow(card, L.t("Verwerfen"), { dismiss(); confirmDiscard(s) }, L.t("Speichern")) {
@@ -1142,8 +1165,9 @@ internal fun EditorActivity.discard(s: Session) {
     main.removeCallbacksAndMessages(tok(PDF_TOKEN, s.sha)); pdfPending.remove(s.sha)
     main.removeCallbacksAndMessages(tok(NC_TOKEN, s.sha))
     textEdit?.cancel?.invoke()
-    val old = s.startJson
+    val old = s.startJson; val seen = s.doc.seen
     s.doc = if (old != null) DocState.fromJson(store.parseInk(old), s.renderer.pageCount) else DocState(s.sha, s.renderer.pageCount)
+    s.doc.seen.addAll(seen)   // auch was verworfen wird, ist bekannt – sonst nähme ein anderes Gerät es wieder dazu
     s.inkDirty = false; s.changed = false; s.edits++; bumpEdits(s.sha)
     // Fenster zeigt sonst weiter den alten Stand (und schriebe hinein); Rückgängig gehört zum alten Stand
     panes.firstOrNull { it.s === s }?.let { p ->
@@ -1189,9 +1213,9 @@ internal fun EditorActivity.targetChanged(s: Session, saf: android.net.Uri, merg
             close()
             mergeThenSave(s, read = { f ->
                 contentResolver.openInputStream(saf)?.use { i -> f.outputStream().use { i.copyTo(it) } } != null
-            }, accepted = {
+            }, accepted = { ts ->
                 // dieser Stand der Datei ist übernommen: das folgende Speichern darf ihn ersetzen
-                io.execute { targetStamp(saf)?.let { ts -> prefs.edit().putString("exTail_${s.sha}", ts).apply() } }
+                prefs.edit().putString("exTail_${s.sha}", ts).apply()
             }, notOurs = { msg -> toast(msg, long = true); targetChanged(s, saf, mergeable = false) })
         }
         // nicht überschreiben, solange es einen sicheren Weg gibt: Kopie speichern als Hauptknopf
@@ -1207,7 +1231,7 @@ internal fun EditorActivity.targetChanged(s: Session, saf: android.net.Uri, merg
 internal fun EditorActivity.foreignPagesDialog(s: Session, saf: android.net.Uri) {
     fun done() = prefs.edit().remove("foreignPages_${s.sha}").apply()
     ui.dialog(L.t("Seiten in anderem Programm geändert"), sub = store.displayName(saf).removeSuffix(".pdf")) { card, close ->
-        ui.hint(card, L.t("In dieser Datei wurden woanders Seiten eingefügt oder gelöscht. PDF Canvas kann diese Seiten nicht übernehmen – beim Überschreiben gingen sie verloren."))
+        ui.hint(card, L.t("In dieser Datei wurden woanders Seiten geändert (eingefügt, gelöscht, gedreht …). PDF Canvas kann das nicht übernehmen – beim Überschreiben ginge es verloren."))
         ui.button(card, L.t("Als Kopie speichern"), primary = true) { close(); askTarget(s) }
         ui.button(card, L.t("Fassung aus dem anderen Programm öffnen")) {
             close()

@@ -106,7 +106,12 @@ class Store(private val ctx: Context) {
         val f = File(inkDir, "$sha.json")
         if (f.exists()) try {
             val o = parsed?.invoke() ?: parseInk(f.readText())
-            return DocState.fromJson(o, pageCount)
+            return DocState.fromJson(o, pageCount).also { d ->
+                // auch der zuletzt in die PDF gespeicherte Stand steckt hier drin; von einer älteren App-Version: dazu der gemeinsame Ausgangsstand
+                d.seen.add(lastInFile(sha))
+                if (!o.has("seen")) NoteMerge.base(ctx, NoteMerge.fileKey(sha))?.let { d.seen.add(inkSavedIn(it)) }
+                d.seen.remove(0L)
+            }
         } catch (e: Throwable) {
             // Speicher knapp ist kein Schaden an den Notizen: nicht als „unlesbar“ melden (dort böte die App sonst an, eine
             // ältere Fassung darüberzuschreiben) – auch nicht, wenn es im Lese-Thread passierte (dann als Ursache verpackt)
@@ -122,6 +127,11 @@ class Store(private val ctx: Context) {
         }
         return DocState(sha, pageCount)
     }
+
+    private fun lastInFile(sha: String) = ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).getLong("exSaved_$sha", 0L)
+
+    /** Herkunft der Notizen, wie sie jetzt in der Ablage liegen ([DocState.seen]). */
+    fun seen(sha: String): Set<Long> = inkJson(sha)?.let { NoteMerge.seenIn(it).orEmpty() + inkSavedIn(it) }.orEmpty() + lastInFile(sha) - 0L
 
     /** Zeitpunkt der letzten Notiz-Speicherung (für den Abgleich mit anderen Geräten). Gemerkt pro Dateistand. */
     fun inkSavedAt(sha: String): Long {
@@ -181,8 +191,9 @@ class Store(private val ctx: Context) {
 
     fun recents(): List<Recent> = synchronized(lock) {
         // gemerkt bis zum nächsten Schreiben: der Editor fragt bei jedem Seitenwechsel danach
-        cache?.takeIf { cacheFor == recentsFile.path }?.let { return it }
+        cache?.takeIf { cacheFor == recentsKey() }?.let { return it }
         if (!recentsFile.exists()) return emptyList()
+        val key = recentsKey()
         fun parse(): List<Recent> {
             val a = JSONArray(recentsFile.readText())
             // ein kaputter Eintrag darf nicht die ganze Bibliothek leeren
@@ -196,7 +207,7 @@ class Store(private val ctx: Context) {
             }.sortedByDescending { it.opened }
         }
         // ein einmaliger Lesefehler (Speicherdruck, kurzer E/A-Fehler) ist kein kaputtes Format: noch einmal lesen
-        runCatching { parse() }.recoverCatching { Thread.sleep(80); parse() }.onSuccess { cache = it; cacheFor = recentsFile.path; recentsFailed = false }.getOrElse {
+        runCatching { parse() }.recoverCatching { Thread.sleep(80); parse() }.onSuccess { cache = it; cacheFor = key; recentsFailed = false }.getOrElse {
             // wirklich unlesbare Liste aufheben, bevor das nächste Öffnen sie überschreibt – und ältere Sicherungen nicht verdrängen
             if (recentsFile.length() > 0) runCatching {
                 val bad = File(recentsFile.parentFile, "recents.json.bad")
@@ -208,6 +219,9 @@ class Store(private val ctx: Context) {
             emptyList()
         }
     }
+
+    /** Auch Größe und Zeit: am PC kann ein zweites Fenster (eigener Prozess) die Liste geändert haben. */
+    private fun recentsKey() = "${recentsFile.path}|${recentsFile.lastModified()}|${recentsFile.length()}"
 
     fun recent(sha: String) = recents().firstOrNull { it.sha == sha }
 
@@ -294,7 +308,8 @@ class Store(private val ctx: Context) {
         val t = json.trimEnd()
         val m = Regex(""",?\s*"saved"\s*:\s*-?\d+\s*}$""").find(t)
         val body = if (m != null) t.substring(0, m.range.first) else t.removeSuffix("}").trimEnd()
-        return body + (if (body.trimEnd().endsWith("{")) "" else ",") + "\"saved\":" + st + "}"
+        // sie ersetzt bewusst, was hier jetzt steht: auch das zählt als bekannt – sonst nähme das andere Gerät es wieder dazu
+        return NoteMerge.withSeen(body, NoteMerge.seenIn(json).orEmpty() + inkSavedIn(json) + seen(sha) - 0L) + ",\"saved\":" + st + "}"
     }
 
     /** Notizen sichern, bevor sie durch eine andere Fassung ersetzt werden; welche bleiben, regelt [backupsToDrop]. */
@@ -423,7 +438,8 @@ class Store(private val ctx: Context) {
             cache = null
             val tmp = File(recentsFile.parentFile, "recents.json.tmp")
             writeSynced(tmp, JSONArray().apply { list.forEach { put(it.toJson()) } }.toString())
-            if (!tmp.renameTo(recentsFile)) { recentsFile.delete(); tmp.renameTo(recentsFile) }
+            // nie erst löschen: bricht es dazwischen ab, wäre die Bibliothek leer
+            if (!replaceFile(tmp, recentsFile)) throw java.io.IOException(L.t("Datei lässt sich nicht speichern"))
         }
     }
 
@@ -453,21 +469,21 @@ class Store(private val ctx: Context) {
      */
     fun restore(t: Trashed): Boolean {
         val ink = File(inkDir, "${t.sha}.json")
-        val noNotes = t.notes.length() <= NO_NOTES.length.toLong()   // nur die PDF lag im Papierkorb
-        if (noNotes) {
-            if (pdfFile(t.sha).exists()) return false
-            t.notes.delete()
-        } else {
-            if (ink.exists()) return false
-            if (!t.notes.renameTo(ink)) { t.notes.copyTo(ink); t.notes.delete() }
-        }
         val pdf = pdfFile(t.sha)
-        t.pdf?.let { if (!pdf.exists() && !it.renameTo(pdf)) { it.copyTo(pdf, overwrite = true); it.delete() } else if (pdf.exists()) it.delete() }
+        val noNotes = t.notes.length() <= NO_NOTES.length.toLong()   // nur die PDF lag im Papierkorb
+        if (if (noNotes) pdf.exists() else ink.exists()) return false
         val r = t.recent?.let { f -> runCatching { JSONObject(f.readText()) }.getOrNull() }
-        t.recent?.delete()
-        if (pdf.exists()) touchRecent(r?.optString("uri")?.ifEmpty { null } ?: pdf.toURI().toString(),
+        // Eintrag zuerst: geht das nicht (Speicher voll), liegt noch alles im Papierkorb – sonst stünde es in keiner der beiden Listen
+        if (pdf.exists() || t.pdf != null) touchRecent(r?.optString("uri")?.ifEmpty { null } ?: pdf.toURI().toString(),
             r?.optString("name")?.ifEmpty { null } ?: "Wiederhergestellt.pdf", t.sha, r?.optString("export")?.ifEmpty { null })
         r?.optString("ncLink")?.ifEmpty { null }?.let { if (Nextcloud.link(ctx, t.sha) == null) Nextcloud.putLinkJson(ctx, t.sha, it) }
+        t.pdf?.let { if (!pdf.exists() && !it.renameTo(pdf)) { it.copyTo(pdf, overwrite = true); it.delete() } else if (pdf.exists()) it.delete() }
+        if (noNotes) t.notes.delete()
+        else {
+            if (!t.notes.renameTo(ink)) { t.notes.copyTo(ink); t.notes.delete() }
+            ink.setLastModified(System.currentTimeMillis())   // die 30 Tage bis zum Aufräumen zählen neu
+        }
+        t.recent?.delete()
         // ob die gespeicherte PDF den Stand der Notizen hat, ist nicht mehr bekannt (beim Entfernen vergessen): neu schreiben lassen
         if (!noNotes) ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().putBoolean("pdfDirty_${t.sha}", true).apply()
         return true

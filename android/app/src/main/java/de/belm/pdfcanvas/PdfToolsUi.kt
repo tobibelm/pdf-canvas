@@ -78,15 +78,7 @@ internal class PdfToolsUi(
         }
     }
 
-    private fun friendly(t: Throwable, tool: PdfTool): String {
-        val m = t.message.orEmpty()
-        return when {
-            t is IllegalArgumentException && m.isNotBlank() -> m
-            (t is com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException || m.contains("password", true) || m.contains("Cannot decrypt", true)) ->
-                if (tool == PdfTool.UNLOCK) L.t("Falsches Passwort") else L.t("Die PDF ist mit einem Passwort geschützt – zuerst „Entsperren“ verwenden")
-            else -> L.t("Fehlgeschlagen: {0}", m.ifBlank { t.javaClass.simpleName })
-        }
-    }
+    private fun friendly(t: Throwable, tool: PdfTool) = PdfTools.problem(t, unlock = tool == PdfTool.UNLOCK)
 
     fun run(tool: PdfTool, src: File, name: String, deleteSrc: Boolean) {
         val ctx = act.applicationContext
@@ -247,7 +239,7 @@ internal class PdfToolsUi(
                     ui.button(c, L.t("Anpassen"), primary = true) {
                         val (fmtName, _) = pick()
                         val sz = PdfMaker.sizeOf(fmtName ?: "A4", false)
-                        go(fmtName ?: "A4", L.t("Passe an …")) { PdfTools.resize(ctx, src, it, android.util.SizeF(sz.width, sz.height), true) }
+                        go(fmtName ?: "A4", L.t("Passe an …")) { PdfTools.resize(ctx, src, it, sz, true) }
                     }
                 }
                 PdfTool.META_CLEAR -> {

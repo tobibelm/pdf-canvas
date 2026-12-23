@@ -33,8 +33,11 @@ class TextEdit(val pageId: Int, val index: Int, var x: Float, var y: Float, val 
         caret = a
     }
 
-    fun backspace() { if (caret > 0) delete(caret - 1, caret) }
-    fun del() { if (caret < sb.length) delete(caret, caret + 1) }
+    /** Stelle ein Zeichen weiter links/rechts; Emoji bestehen aus zwei Hälften und bleiben zusammen. */
+    fun left(): Int = if (caret == 0) 0 else Character.offsetByCodePoints(sb, caret, -1)
+    fun right(): Int = if (caret == sb.length) caret else Character.offsetByCodePoints(sb, caret, 1)
+    fun backspace() = delete(left(), caret)
+    fun del() = delete(caret, right())
     fun lineStart(): Int { var i = caret; while (i > 0 && sb[i - 1] != '\n') i--; return i }
     fun lineEnd(): Int { var i = caret; while (i < sb.length && sb[i] != '\n') i++; return i }
 

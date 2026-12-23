@@ -205,8 +205,11 @@ class PageRenderer private constructor(
             val r = try {
                 PdfRenderer(pfd)
             } catch (e: Exception) {
-                pfd.close(); throw e
+                pfd.close()
+                // so meldet Android eine PDF mit Passwort – mit der Datei-Freigabe hat das nichts zu tun
+                throw if (e is SecurityException) java.io.IOException(L.t("Die PDF ist mit einem Passwort geschützt – zuerst „Entsperren“ verwenden")) else e
             }
+            if (r.pageCount == 0) { r.close(); throw java.io.IOException(L.t("Die PDF hat keine Seiten")) }
             val n = r.pageCount
             val known = runCatching {
                 sizeCache?.takeIf { it.length() == n * 8L }?.readBytes()?.let { java.nio.ByteBuffer.wrap(it) }

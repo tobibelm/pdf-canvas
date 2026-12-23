@@ -48,6 +48,13 @@ object PendingWrites {
     fun begin(ctx: Context, sha: String, target: Uri, checked: File, before: String?, saved: Long = 0L, pages: Int = 0) {
         val part = File(dir(ctx), "$sha.pdf.part")
         checked.copyTo(part, overwrite = true)
+        // ein anderes Ziel ist noch halb geschrieben (dann „Speichern unter …“): dessen Kopie und Merker behalten, [recover] holt es nach
+        val m0 = marker(ctx, sha)
+        val open = runCatching { JSONObject(m0.readText()).getString("uri") }.getOrNull()
+        if (open != null && open != target.toString() && pdf(ctx, sha).exists()) {
+            val side = sha + "~" + Integer.toHexString(open.hashCode())
+            if (pdf(ctx, sha).renameTo(pdf(ctx, side))) m0.renameTo(marker(ctx, side))
+        }
         if (!part.renameTo(pdf(ctx, sha))) { pdf(ctx, sha).delete(); if (!part.renameTo(pdf(ctx, sha))) throw IllegalStateException(L.t("Kopie lässt sich nicht ablegen")) }
         // Merker erst ganz schreiben, dann umbenennen: ein abgebrochenes Schreiben darf keinen halben Merker hinterlassen
         val m = marker(ctx, sha); val mp = File(m.path + ".part")
@@ -88,14 +95,16 @@ object PendingWrites {
     fun recover(ctx: Context) {
         val cr = ctx.contentResolver
         for (m in dir(ctx).listFiles { f -> f.name.endsWith(".json") }.orEmpty()) {
-            val sha = m.name.removeSuffix(".json")
+            // „<sha>~…“: beiseitegelegtes früheres Ziel (siehe [begin])
+            val key = m.name.removeSuffix(".json")
+            val sha = key.substringBefore('~')
             if (sha in active) continue
-            val f = pdf(ctx, sha)
+            val f = pdf(ctx, key)
             runCatching {
                 // die fertige Kopie ist evtl. die einzige heile PDF: nur wegwerfen, wenn sie sicher kaputt ist
                 val ok = if (f.exists()) validOrNull(f) else false
                 if (ok == null) return@runCatching
-                if (!ok) { done(ctx, sha); return@runCatching }
+                if (!ok) { done(ctx, key); return@runCatching }
                 val mj = JSONObject(m.readText())
                 val uri = Uri.parse(mj.getString("uri"))
                 val want = tailStamp(f)
@@ -104,7 +113,7 @@ object PendingWrites {
                     // schon vollständig angekommen (Abbruch erst danach): nur aufräumen
                     now == want -> {}
                     // alter Stand oder halb geschrieben: zu Ende schreiben
-                    ownLeftover(ctx, sha, uri) -> {
+                    ownLeftover(ctx, key, uri) -> {
                         write(cr, uri, f)
                         if (stamp(cr, uri).let { it != null && it != want }) write(cr, uri, f, truncateOnOpen = true)
                         // erst wenn das Ziel wirklich den neuen Stand hat, gilt es als gespeichert –
@@ -115,12 +124,13 @@ object PendingWrites {
                     // Ziel gerade nicht lesbar (Anbieter offline, Karte nicht eingelegt): die fertige Kopie behalten und beim nächsten Start
                     // noch einmal versuchen – sie kann die einzige vollständige sein. Nach 30 Tagen aufgeben.
                     now == null -> {
-                        if (System.currentTimeMillis() - m.lastModified() > 30L * 24 * 3600 * 1000) done(ctx, sha)
+                        if (System.currentTimeMillis() - m.lastModified() > 30L * 24 * 3600 * 1000) done(ctx, key)
                         return@runCatching
                     }
                     // inzwischen woanders gespeichert: nicht anfassen; das nächste Speichern fragt dann wie gewohnt
-                    else -> { done(ctx, sha); return@runCatching }
+                    else -> { done(ctx, key); return@runCatching }
                 }
+                if (key != sha) { done(ctx, key); return@runCatching }   // nicht mehr das Speicherziel: nur die Datei war zu reparieren
                 val store = Store(ctx)
                 val e = ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit()
                 // die Datei ist jetzt unsere eigene Fassung (wie nach einem normalen Speichern)
@@ -133,10 +143,10 @@ object PendingWrites {
                 // nur für das jetzige Speicherziel (inzwischen anderes Ziel gewählt: dessen Stand nicht verfälschen)
                 if (store.recent(sha)?.exportUri == uri.toString()) e.putString("exTail_$sha", want)
                 e.commit()
-                done(ctx, sha)
+                done(ctx, key)
             }.onFailure {
                 // Ziel weg oder kein Zugriff mehr: die Notizen sind in der App, die PDF entsteht beim nächsten Speichern neu
-                if (it is TargetLost) done(ctx, sha)
+                if (it is TargetLost) done(ctx, key)
             }
         }
         // Reste ohne Merker

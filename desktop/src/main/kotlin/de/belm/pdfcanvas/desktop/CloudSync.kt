@@ -21,7 +21,7 @@ object CloudSync {
 
     /** Datei vom Server öffnen: herunterladen, wie eine lokale öffnen, verknüpfen (wie EditorOpen, Zweig ncFile). */
     fun open(ctx: Context, store: Store, acc: String, path: String): DocSession {
-        val c = Nextcloud.config(ctx, acc) ?: throw IllegalStateException("WebDAV ist nicht angemeldet")
+        val c = Nextcloud.config(ctx, acc) ?: throw IllegalStateException(de.belm.pdfcanvas.L.t("WebDAV ist nicht angemeldet"))
         val dl = File(ctx.cacheDir, "nc-" + System.nanoTime() + ".pdf")
         val etag = Nextcloud.download(c, path, dl) ?: throw java.io.FileNotFoundException(path)
         val imported = store.shaOf(dl)
@@ -33,10 +33,15 @@ object CloudSync {
             val linked = Nextcloud.link(ctx, sha)
             val old = linked?.takeIf { it.acc == acc }
             val ours = sha != imported
+            val known = etag.takeIf { !s.unsure }
             if (linked == null || linked.acc == acc) when {
+                // fremde Fassung: nicht zum Speicherziel machen, beim Speichern fragen
+                s.otherNotes != null -> if (old == null) Nextcloud.setLink(ctx, sha, Nextcloud.Link(path, origEtag = null, acc = acc))
+                // Stand dieser Datei ist übernommen → gilt als bekannt; sonst fragt das Speichern
+                ours && old != null && (old.path == path || old.target == path) -> if (!s.unsure && old.target == path) { old.pdfEtag = etag; Nextcloud.setLink(ctx, sha, old) }
                 ours && name.endsWith(" annotiert.pdf") -> if (old == null) Nextcloud.setLink(ctx, sha,
-                    Nextcloud.Link(path.removeSuffix(" annotiert.pdf") + ".pdf", Nextcloud.Mode.COPY, etag, acc = acc))
-                ours -> if (old?.path != path) Nextcloud.setLink(ctx, sha, Nextcloud.Link(path, Nextcloud.Mode.ORIGINAL, etag, origEtag = etag, acc = acc))
+                    Nextcloud.Link(path.removeSuffix(" annotiert.pdf") + ".pdf", Nextcloud.Mode.COPY, known, acc = acc))
+                ours -> Nextcloud.setLink(ctx, sha, Nextcloud.Link(path, Nextcloud.Mode.ORIGINAL, known, origEtag = known, acc = acc))
                 old?.path == path -> { old.origEtag = etag; Nextcloud.setLink(ctx, sha, old) }
                 else -> Nextcloud.setLink(ctx, sha, Nextcloud.Link(path, origEtag = etag, acc = acc))
             }
@@ -46,9 +51,8 @@ object CloudSync {
             if (store.inkJson(sha) == null && !prefs.getBoolean("ncPulled_$sha", false)) {
                 synchronized(Nextcloud.ioLock) {
                     Nextcloud.pullInk(ctx, sha, s.imgDir)?.let { r ->
-                        store.saveInk(r.json, sha)
+                        s.adopt(r.json)
                         Nextcloud.markSynced(ctx, sha, r.etag, r.saved, json = r.json)
-                        s.reload()
                     }
                 }
                 prefs.edit().putBoolean("ncPulled_$sha", true).commit()
@@ -76,9 +80,9 @@ object CloudSync {
             if (s.dirty()) s.saveNotes()
             val local = store.inkJson(sha)
             when {
-                local != null && DocSession.sameNotes(local, remote.json) -> Sync.NOTHING
+                local != null && NoteMerge.sameNotes(local, remote.json) -> Sync.NOTHING
                 (local == null || store.inkSavedAt(sha) <= l.syncedAt) && !editedSinceSave && !s.dirty() -> {
-                    s.replaceNotes { if (local != null) store.backupInk(sha); store.saveInk(remote.json, sha) }
+                    s.replaceNotes { s.adopt(remote.json) }
                     s.pdfStale = true
                     Sync.ADOPTED
                 }
@@ -96,7 +100,7 @@ object CloudSync {
         s.replaceNotes {
             val local = s.store.inkJson(s.sha) ?: remote.json
             val stamp = maxOf(System.currentTimeMillis(), remote.saved + 1, s.store.inkSavedAt(s.sha) + 1)
-            val merged = NoteMerge.merge(NoteMerge.base(s.ctx, s.sha), local, remote.json, stamp)
+            val merged = NoteMerge.merge(NoteMerge.base(s.ctx, s.sha), local, remote.json, stamp, s.store.pdfFile(s.sha))
             s.store.backupInk(s.sha)
             s.store.saveInk(merged, s.sha)
         }
@@ -106,7 +110,7 @@ object CloudSync {
     /** Server-Fassung mit der eigenen zusammenführen (EditorSave.mergeRemote); das Ergebnis geht gleich wieder hoch. */
     fun mergeRemote(s: DocSession): Unit = synchronized(Nextcloud.ioLock) {
         if (s.closed) return
-        val remote = Nextcloud.pullInk(s.ctx, s.sha, s.imgDir) ?: throw IllegalStateException("Keine Notizen auf dem Server")
+        val remote = Nextcloud.pullInk(s.ctx, s.sha, s.imgDir) ?: throw IllegalStateException(de.belm.pdfcanvas.L.t("Keine Notizen auf dem Server"))
         onEdt { mergeLocked(s, remote) }
         Nextcloud.markSynced(s.ctx, s.sha, remote.etag, remote.saved, json = remote.json)
         s.store.inkJson(s.sha)?.let { Nextcloud.pushInk(s.ctx, s.sha, it, s.imgDir) }
@@ -116,14 +120,15 @@ object CloudSync {
     /** „Die vom Server“: eigene Fassung sichern und durch die des Servers ersetzen. */
     fun takeRemote(s: DocSession): Unit = synchronized(Nextcloud.ioLock) {
         if (s.closed) return
-        val remote = Nextcloud.pullInk(s.ctx, s.sha, s.imgDir) ?: throw IllegalStateException("Keine Notizen auf dem Server")
-        onEdt { s.replaceNotes { s.store.backupInk(s.sha); s.store.saveInk(remote.json, s.sha) }; s.pdfStale = true }
+        val remote = Nextcloud.pullInk(s.ctx, s.sha, s.imgDir) ?: throw IllegalStateException(de.belm.pdfcanvas.L.t("Keine Notizen auf dem Server"))
+        onEdt { s.replaceNotes { s.adopt(remote.json) }; s.pdfStale = true }
         Nextcloud.markSynced(s.ctx, s.sha, remote.etag, remote.saved, json = remote.json)
         Unit
     }
 
     /** Nur die Notizen hochladen (etwa 15 s nach der letzten Änderung, wie die App). false = Server hat eine andere Fassung. */
-    fun pushNotes(s: DocSession): Boolean {
+    fun pushNotes(s: DocSession): Boolean = synchronized(Nextcloud.ioLock) {
+        // erst unter der Sperre lesen: ein Abgleich dazwischen hätte sonst schon Neueres hochgeladen
         if (s.closed) return true
         val json = s.store.inkJson(s.sha) ?: return true
         return Nextcloud.pushInk(s.ctx, s.sha, json, s.imgDir)
@@ -137,7 +142,7 @@ object CloudSync {
     fun pushPdf(s: DocSession, force: Boolean = false): Unit = synchronized(Nextcloud.ioLock) {
         val ctx = s.ctx; val sha = s.sha
         // Schnappschuss auf dem Oberflächen-Thread: genau dieser Stand geht hoch
-        val (saved, json, snap) = onEdt { val st = s.saveNotes(); Triple(st, s.store.inkJson(sha)!!, s.doc.snapshot()) }
+        val (saved, json, snap) = onEdt { val st = s.saveNotes(); s.doc.seen.add(st); Triple(st, s.store.inkJson(sha)!!, s.doc.snapshot()) }
         val tmp = File(ctx.cacheDir, "export-$sha.pdf")
         try {
             val prefs = ctx.getSharedPreferences("editor", Context.MODE_PRIVATE)
@@ -145,11 +150,14 @@ object CloudSync {
                 annots = prefs.getBoolean("pdfAnnots", true), saved = saved, textAnnots = prefs.getBoolean("textAnnots", false))
             opt.notesJson = json
             PdfExporter.export(ctx, s.store.pdfFile(sha), snap, tmp, opt)
+            // „Diese hier behalten“: die Fassung des Servers bleibt unter „Frühere Fassungen“ (wie in der App)
+            if (force) Nextcloud.pullInk(ctx, sha, null)?.let { r -> s.store.backupText(sha, r.json) }
             Nextcloud.push(ctx, sha, tmp, json, s.store.pdfFile(sha), s.imgDir, force)
             val own = s.store.shaOf(tmp)
             if (!prefs.edit().putString("exSha_$sha", own).putString("ownSha_$sha", own).putLong("exSaved_$sha", saved).putInt("exPages_$sha", snap.layout.size).commit())
-                throw java.io.IOException("Einstellungen ließen sich nicht schreiben")
+                throw java.io.IOException(de.belm.pdfcanvas.L.t("Einstellungen ließen sich nicht schreiben"))
             NoteMerge.saveBase(ctx, NoteMerge.fileKey(sha), json)
+            Features.warnImages(opt)
             s.pdfStale = false
         } finally { tmp.delete() }
     }

@@ -42,7 +42,8 @@ import kotlin.math.max
  * Inhalt des Skripts: Inhaltsverzeichnis, Seitentext (Suche) und Zeichenpositionen (Text markieren).
  * Das PDF bleibt dafür auf einem eigenen Thread geöffnet; der Suchtext wird pro Dokument zwischengespeichert.
  */
-private const val BOX_VERSION = 1
+// 2: Lage von quer stehendem Text
+private const val BOX_VERSION = 2
 
 class DocIndex(private val ctx: Context, private val pdf: File, private val cacheFile: File) {
     class Entry(val title: String, val level: Int, val page: Int)
@@ -304,13 +305,10 @@ class DocIndex(private val ctx: Context, private val pdf: File, private val cach
                     }
                     for (tp in positions) {
                         val h = max(tp.heightDir, tp.fontSizeInPt * 0.7f)
-                        val top = tp.yDirAdj - h * 1.05f
-                        val bottom = tp.yDirAdj + h * 0.28f
                         val s = tp.unicode ?: continue
                         s.forEachIndexed { k, ch ->
-                            val w = tp.widthDirAdj / s.length
-                            val x = tp.xDirAdj + k * w
-                            out.add(CharBox(x, top, x + w, bottom, ch))
+                            val r = displayRect(tp, h * 1.05f, h * 0.28f, k / s.length.toFloat(), (k + 1) / s.length.toFloat()) ?: return@forEachIndexed
+                            out.add(CharBox(r[0], r[1], r[2], r[3], ch))
                         }
                     }
                 }

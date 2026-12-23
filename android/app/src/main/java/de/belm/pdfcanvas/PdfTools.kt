@@ -1,12 +1,10 @@
 package de.belm.pdfcanvas
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Rect
-import android.util.SizeF
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.LayerUtility
+import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDDocumentInformation
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -19,13 +17,34 @@ import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
 import com.tom_roush.pdfbox.util.Matrix
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
-import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import java.io.File
 import kotlin.math.max
+import kotlin.math.min
 
-/** PDF-Werkzeuge ohne Oberfläche: teilen und komprimieren. */
+/** PDF-Werkzeuge ohne Oberfläche, für App und PC dieselben. */
 object PdfTools {
+    /** Seitenformate (Hochformat, pt). Quadrat hat kein Quer. */
+    val BASES = linkedMapOf(
+        "A3" to (841.89f to 1190.55f), "A4" to (595.28f to 841.89f), "A5" to (419.53f to 595.28f), "A6" to (297.64f to 419.53f),
+        "B5" to (498.90f to 708.66f), "Letter" to (612f to 792f), "Legal" to (612f to 1008f), "Quadrat" to (595.28f to 595.28f),
+    )
+
+    fun sizeOf(name: String, landscape: Boolean): PDRectangle {
+        val (w, h) = BASES[name] ?: BASES.getValue("A4")
+        return if (landscape && w != h) PDRectangle(h, w) else PDRectangle(w, h)
+    }
+
+    /** Was schiefging, in Worten; [unlock]: beim Entsperren wurde schon nach dem Passwort gefragt. */
+    fun problem(t: Throwable, unlock: Boolean = false): String {
+        val m = t.message.orEmpty()
+        return when {
+            t is IllegalArgumentException && m.isNotBlank() -> m
+            t is com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException || m.contains("password", true) || m.contains("Cannot decrypt", true) ->
+                if (unlock) L.t("Falsches Passwort") else L.t("Die PDF ist mit einem Passwort geschützt – zuerst „Entsperren“ verwenden")
+            else -> L.t("Fehlgeschlagen: {0}", m.ifBlank { t.javaClass.simpleName })
+        }
+    }
 
     fun pageCount(ctx: Context, f: File): Int {
         PDFBoxResourceLoader.init(ctx.applicationContext)
@@ -65,18 +84,30 @@ object PdfTools {
 
     /** Jeden Teil als eigene PDF schreiben; [made] bekommt Teilnummer (ab 0) und die fertige Datei. */
     fun split(ctx: Context, src: File, parts: List<List<Int>>, made: (Int, File) -> Unit) {
-        PDFBoxResourceLoader.init(ctx.applicationContext)
         parts.forEachIndexed { idx, keep ->
             val want = keep.toSet()
             val out = File.createTempFile("part", ".pdf", ctx.cacheDir)
             try {
-                PDDocument.load(src, MemoryUsageSetting.setupTempFileOnly()).use { doc ->
+                open(ctx, src).use { doc ->
                     // von hinten löschen: Seitenreihenfolge der Auswahl bleibt wie im Original
                     for (i in doc.numberOfPages - 1 downTo 0) if (i !in want) doc.removePage(i)
                     doc.save(out)
                 }
                 made(idx, out)
             } finally { out.delete() }
+        }
+    }
+
+    /** Mehrere PDFs hintereinander. */
+    fun merge(ctx: Context, files: List<File>, out: File) {
+        PDFBoxResourceLoader.init(ctx.applicationContext)
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { all ->
+            val m = PDFMergerUtility()
+            val parts = ArrayList<PDDocument>()
+            try {
+                for (f in files) m.appendDocument(all, open(ctx, f).also { parts.add(it) })
+                all.save(out)
+            } finally { parts.forEach { runCatching { it.close() } } }
         }
     }
 
@@ -89,12 +120,12 @@ object PdfTools {
 
     /**
      * Bilder verkleinern und neu als JPEG packen. Text, Vektoren und Notizen bleiben unverändert.
-     * Bilder mit Transparenz/Maske bleiben, wie sie sind. Gibt die Anzahl neu gepackter Bilder zurück.
+     * Bilder mit Transparenz/Maske bleiben, wie sie sind, ebenso solche, die als JPEG größer würden (Schwarz-Weiß-Scans).
+     * Gibt die Anzahl neu gepackter Bilder zurück.
      */
     fun compress(ctx: Context, src: File, out: File, level: Level): Int {
-        PDFBoxResourceLoader.init(ctx.applicationContext)
         var changed = 0
-        PDDocument.load(src, MemoryUsageSetting.setupTempFileOnly()).use { doc ->
+        open(ctx, src).use { doc ->
             val seen = HashSet<Any>()
             fun walk(res: PDResources?, depth: Int) {
                 if (res == null || depth > 3) return
@@ -103,7 +134,7 @@ object PdfTools {
                     if (!seen.add(x.cosObject)) continue
                     if (x is PDFormXObject) { walk(x.resources, depth + 1); continue }
                     if (x !is PDImageXObject) continue
-                    val repl = runCatching { shrink(doc, x, level) }.getOrNull() ?: continue
+                    val repl = runCatching { shrink(doc, x, level) }.getOrNull()?.takeIf { it.cosObject.length < x.cosObject.length } ?: continue
                     res.put(name, repl)
                     changed++
                 }
@@ -118,26 +149,57 @@ object PdfTools {
         if (x.isStencil || x.mask != null || x.softMask != null) return null
         val w = x.width; val h = x.height
         if (w <= 0 || h <= 0) return null
-        val longSide = max(w, h)
         // schon klein und schon JPEG: nichts zu gewinnen
-        if (longSide <= level.maxPx && x.suffix == "jpg") return null
+        if (max(w, h) <= level.maxPx && x.suffix == "jpg") return null
+        // beim Einlesen nur Bildpunkte auslassen, wenn sonst der Speicher nicht reicht: erst das Mitteln beim Verkleinern erhält feine Linien
         var sub = 1
-        while (longSide / (sub * 2) >= level.maxPx) sub *= 2
-        val full: Bitmap = (if (sub > 1) x.getImage(Rect(0, 0, w, h), sub) else x.image) ?: return null
-        var bmp = full
-        if (max(bmp.width, bmp.height) > level.maxPx) {
-            val k = level.maxPx.toFloat() / max(bmp.width, bmp.height)
-            bmp = Bitmap.createScaledBitmap(full, max(1, (bmp.width * k).toInt()), max(1, (bmp.height * k).toInt()), true)
-            if (bmp !== full) full.recycle()
-        }
-        val result = JPEGFactory.createFromImage(doc, bmp, level.quality)
-        bmp.recycle()
-        return result
+        while ((w / sub).toLong() * (h / sub) > 16_000_000) sub *= 2
+        return smallerJpeg(doc, x, sub, level.maxPx, level.quality)
     }
 
+    /**
+     * Zum Umwandeln öffnen. Skripte mit „Bearbeiten verboten“ (nur Besitzer-Passwort) dürfen wir als Kopie trotzdem beschreiben (wie
+     * [PdfExporter]); das Ergebnis ist ein eigenes Dokument ([PdfExporter.forget]).
+     */
     private fun open(ctx: Context, f: File, pw: String = ""): PDDocument {
         PDFBoxResourceLoader.init(ctx.applicationContext)
-        return PDDocument.load(f, pw, MemoryUsageSetting.setupTempFileOnly())
+        return PDDocument.load(f, pw, MemoryUsageSetting.setupTempFileOnly()).also {
+            if (it.isEncrypted) it.isAllSecurityToBeRemoved = true
+            PdfExporter.forget(it)
+        }
+    }
+
+    /** Handschrift, Markierungen (Anmerkungen) und Formularinhalte in die Seiten zeichnen – beim Einsetzen als Form ([place]) kommt nur der Seiteninhalt mit. */
+    private fun burn(doc: PDDocument) {
+        runCatching { doc.documentCatalog.acroForm?.let { f -> runCatching { f.refreshAppearances() }; f.flatten() } }
+        AnnotImport.flatten(doc, all = true)
+    }
+
+    /** Seite mit einem Bild. [fitA4]: eingepasst in A4 (quer, wenn das Bild breiter ist; Rand 8 mm), sonst ist die Seite das Bild bei 150 dpi. */
+    fun imagePage(doc: PDDocument, x: PDImageXObject, fitA4: Boolean) {
+        val w = x.width.toFloat(); val h = x.height.toFloat()
+        val box = if (fitA4) sizeOf("A4", w > h) else PDRectangle(w * 72f / 150f, h * 72f / 150f)
+        val m = if (fitA4) 8f * MM else 0f
+        val k = min((box.width - 2 * m) / w, (box.height - 2 * m) / h)
+        val page = PDPage(box); doc.addPage(page)
+        PDPageContentStream(doc, page).use { it.drawImage(x, (box.width - w * k) / 2, (box.height - h * k) / 2, w * k, h * k) }
+    }
+
+    /** Foto eines Blatts lesbar machen (Graustufen + Weißabgleich): Hintergrund wird weiß, Schrift dunkel. [px]: ARGB, wird ersetzt. */
+    fun whiten(px: IntArray) {
+        val hist = IntArray(256)
+        for (i in px.indices) {
+            val c = px[i]
+            val l = ((c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114) / 1000
+            px[i] = l; hist[l]++
+        }
+        // Weißpunkt = 90. Perzentil, Schwarzpunkt = 2. Perzentil
+        fun pct(p: Float): Int { var acc = 0; val t = (px.size * p).toInt(); for (i in 0..255) { acc += hist[i]; if (acc >= t) return i }; return 255 }
+        val lo = pct(0.02f); val hi = max(lo + 10, pct(0.90f))
+        for (i in px.indices) {
+            val v = (((px[i] - lo) * 255f) / (hi - lo)).toInt().coerceIn(0, 255)
+            px[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
     }
 
     /** Nur Zeichen, die [font] darstellen kann – alles andere wird „?“ (sonst bricht das Schreiben ab). */
@@ -164,11 +226,13 @@ object PdfTools {
         }
     }
 
-    /** Passwort zum Öffnen setzen (AES-128). [print]/[copy]: ob Drucken bzw. Text kopieren erlaubt bleibt. */
+    /** Passwort zum Öffnen setzen (AES). [print]/[copy]: ob Drucken bzw. Text kopieren erlaubt bleibt. */
     fun protect(ctx: Context, src: File, out: File, password: String, print: Boolean, copy: Boolean) {
         open(ctx, src).use { doc ->
             val ap = AccessPermission().apply { setCanPrint(print); setCanExtractContent(copy); setCanModify(false) }
-            val pol = StandardProtectionPolicy(password + "·owner", password, ap).apply { encryptionKeyLength = 128; isPreferAES = true }
+            // die 128-Bit-Verschlüsselung kennt nur Latin-1: aus „€“ würde „?“, und kein anderes Programm nähme das Passwort an
+            val bits = if (password.all { it.code < 256 }) 128 else 256
+            val pol = StandardProtectionPolicy(password + "·owner", password, ap).apply { encryptionKeyLength = bits; isPreferAES = true }
             doc.protect(pol)
             doc.save(out)
         }
@@ -176,10 +240,7 @@ object PdfTools {
 
     /** Passwortschutz und Sperren entfernen (das Öffnen-Passwort muss bekannt sein, falls es eins gibt). */
     fun unlock(ctx: Context, src: File, out: File, password: String) {
-        open(ctx, src, password).use { doc ->
-            doc.isAllSecurityToBeRemoved = true
-            doc.save(out)
-        }
+        open(ctx, src, password).use { doc -> doc.save(out) }
     }
 
     /** Drehung der Seite wie angezeigt (0, 90, 180, 270). */
@@ -373,6 +434,7 @@ object PdfTools {
     /** Seiten auf Blättern anordnen: 2 (quer) oder 4 je A4-Blatt. */
     fun nUp(ctx: Context, src: File, out: File, perSheet: Int) {
         open(ctx, src).use { sd ->
+            burn(sd)
             PDDocument().use { od ->
                 val lu = LayerUtility(od)
                 val land = perSheet == 2
@@ -402,8 +464,9 @@ object PdfTools {
     }
 
     /** Jede Seite auf ein Zielformat bringen (Inhalt wird eingepasst und zentriert). */
-    fun resize(ctx: Context, src: File, out: File, target: SizeF, landscapeFollow: Boolean) {
+    fun resize(ctx: Context, src: File, out: File, target: PDRectangle, landscapeFollow: Boolean) {
         open(ctx, src).use { sd ->
+            burn(sd)
             PDDocument().use { od ->
                 val lu = LayerUtility(od)
                 for (idx in 0 until sd.numberOfPages) {

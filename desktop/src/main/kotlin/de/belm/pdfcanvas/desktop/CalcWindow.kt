@@ -26,7 +26,7 @@ import javax.swing.SwingUtilities
  * komplexe Zahlen, Einheiten, „12 $ in €“, „20 % von 80“). Enter rechnet; „Auf Seite“ setzt „Rechnung = Ergebnis“ ein
  * (ins getippte Feld an der Schreibmarke, sonst als neues Feld). Bleibt neben dem Dokument offen.
  */
-class CalcWindow(owner: Window, private val ctx: Context, private val insert: (String) -> Unit, private val plot: (String) -> Unit = {}) : JDialog(owner, L.t("Rechner"), ModalityType.MODELESS) {
+class CalcWindow(owner: Window, private val ctx: Context, private val insert: (String) -> Boolean, private val plot: (String) -> Boolean = { true }) : JDialog(owner, L.t("Rechner"), ModalityType.MODELESS) {
     private val calc = EtCalc()
     private val input = JTextField()
     private val result = JLabel(" ")
@@ -34,6 +34,8 @@ class CalcWindow(owner: Window, private val ctx: Context, private val insert: (S
     private val history = DefaultListModel<String>()
     /** Zuletzt Gerechnetes als „Rechnung = Ergebnis“ (das kommt auf die Seite). */
     private var last: String? = null
+    /** Eingabe, zu der [last] gehört. */
+    private var lastInput = ""
 
     init {
         input.font = Font(Font.MONOSPACED, Font.PLAIN, 18)
@@ -44,11 +46,11 @@ class CalcWindow(owner: Window, private val ctx: Context, private val insert: (S
             addMouseListener(object : java.awt.event.MouseAdapter() {
                 override fun mouseClicked(e: java.awt.event.MouseEvent) {
                     // Doppelklick holt eine frühere Rechnung zurück
-                    if (e.clickCount == 2) selectedValue?.let { input.text = it.substringBefore(" = "); input.requestFocusInWindow() }
+                    if (e.clickCount == 2) selectedValue?.let { input.text = it.substringBeforeLast(" = "); input.requestFocusInWindow() }
                 }
             })
         }
-        val toPage = JButton(L.t("Auf Seite")).apply { addActionListener { last?.let(insert) } }
+        val toPage = JButton(L.t("Auf Seite")).apply { addActionListener { toPage() } }
         val top = JPanel(BorderLayout(4, 4)).apply {
             add(input, BorderLayout.NORTH); add(result, BorderLayout.CENTER); add(err, BorderLayout.SOUTH)
         }
@@ -63,13 +65,20 @@ class CalcWindow(owner: Window, private val ctx: Context, private val insert: (S
         setLocationRelativeTo(owner)
     }
 
+    /** Auf die Seite – immer das, was oben steht (noch nicht oder anders gerechnet: erst rechnen). */
+    internal fun toPage() {
+        if (input.text != lastInput || last == null) { last = null; if (!run()) return }
+        last?.let { if (!insert(it)) err.text = L.t("Kein Dokument offen") }
+    }
+
     /** Wie CalcPanel.run in der App: erst Umrechnung/Prozent, sonst normal rechnen. */
     fun run(): Boolean {
         val e = input.text.ifBlank { return false }
         // „plot sin(x)“, „f(x) = x^2“: Graph auf die Seite (wie die Schnelleingabe der App)
         PLOT.matchEntire(e.trim())?.groupValues?.get(1)?.trim()?.let { f ->
             val bad = de.belm.pdfcanvas.GraphMath(calc.vars, calc.angleDeg).valid(f)
-            if (bad == null) { plot(f); result.text = L.t("Graph eingefügt: f(x) = {0}", f); err.text = " "; history.add(0, "plot $f"); return true }
+            if (bad == null && !plot(f)) { err.text = L.t("Kein Dokument offen"); return false }
+            if (bad == null) { last = null; result.text = L.t("Graph eingefügt: f(x) = {0}", f); err.text = " "; history.add(0, "plot $f"); return true }
             err.text = bad; return false
         }
         when (val q = QuickConvert.answer(e, Fx.rates(ctx))) {
@@ -91,7 +100,7 @@ class CalcWindow(owner: Window, private val ctx: Context, private val insert: (S
     }
 
     private fun show(res: String, line: String) {
-        result.text = res; err.text = " "; last = line
+        result.text = res; err.text = " "; last = line; lastInput = input.text
         history.add(0, line)
         input.selectAll()
     }

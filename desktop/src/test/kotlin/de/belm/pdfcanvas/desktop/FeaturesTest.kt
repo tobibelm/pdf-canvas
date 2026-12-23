@@ -54,6 +54,25 @@ class FeaturesTest {
         val mods = (if (shift) MouseEvent.SHIFT_DOWN_MASK else 0) or (if (ctrl) MouseEvent.CTRL_DOWN_MASK else 0)
         ui { v.dispatchEvent(MouseEvent(v, id, System.currentTimeMillis(), mods, sx, sy, 1, false, MouseEvent.BUTTON1)) }
     }
+    /** Zwei Seiten zugleich im Bild: auch die zweite wird gezeichnet (der Ausschnitt wurde früher in falschen Koordinaten zurückgesetzt). */
+    @Test fun secondVisiblePageIsPainted() {
+        val s = session(3)
+        val v = view(s)
+        // vergrößert, Fenster niedrig, Seite 2 beginnt oben im Bild (wie beim Weiterlesen auf Seite 2)
+        val img = BufferedImage(900, 500, BufferedImage.TYPE_INT_RGB)
+        // erstes Zeichnen passt an die Breite an – danach erst vergrößern und blättern
+        ui { v.setSize(900, 500); v.paint(img.createGraphics()); v.zoomAt(2f, 0f, 0f); v.scrollBy(0f, v.sy(0f, 1) - 60f); v.paint(img.createGraphics()) }
+        // knapp unter dem Anfang der zweiten Seite: Papier (weiß), nicht Schreibtisch
+        val y = v.sy(40f, 1).toInt()
+        assertTrue(y in 0 until 500, "Seite 2 liegt im Bild")
+        assertEquals(0xFFFFFF, img.getRGB(450, y) and 0xFFFFFF, "Seite 2 ist gezeichnet")
+        // Vorschau der Bibliothek: erste Seite samt Notizen, weißes Blatt
+        val th = Thumbs.render(s.shownPdf, s.imgDir) { n -> Store(ctx).loadInk(s.sha, n) }!!
+        assertEquals(Thumbs.WIDTH, th.width)
+        assertTrue(th.height > th.width)
+        s.close()
+    }
+
     private fun drag(x0: Float, y0: Float, x1: Float, y1: Float, shift: Boolean = false) {
         mouse(MouseEvent.MOUSE_PRESSED, x0, y0); for (k in 1..10) mouse(MouseEvent.MOUSE_DRAGGED, x0 + (x1 - x0) * k / 10, y0 + (y1 - y0) * k / 10, shift); mouse(MouseEvent.MOUSE_RELEASED, x1, y1)
     }
@@ -133,10 +152,10 @@ class FeaturesTest {
         ui { repeat(3) { v.undo() } }
         assertEquals(4, s.doc.layout.size); assertTrue(s.doc.layout[1].blank)
         // speichern + wieder öffnen: alles bleibt (gleiches Format wie die App)
-        val before = s.doc.snapshot().toJsonText(1)
+        val before = s.doc.snapshot().apply { seen.clear() }.toJsonText(1)
         s.savePdf()
         val c2 = Context(File(tmp, "other"))
-        assertEquals(before, DocSession.open(c2, Store(c2), s.target).doc.snapshot().toJsonText(1))
+        assertEquals(before, DocSession.open(c2, Store(c2), s.target).doc.snapshot().apply { seen.clear() }.toJsonText(1))
         // Bild auf einer gedrehten Seite zeichnen
         val img = BufferedImage(900, 1200, BufferedImage.TYPE_INT_RGB)
         ui { v.goToPage(0); v.paint(img.createGraphics()) }; Thread.sleep(1500); ui { v.paint(img.createGraphics()) }
@@ -183,5 +202,46 @@ class FeaturesTest {
         s.store.backupInk(s.sha); s.store.saveInk(d.toJsonText(s.nextStamp()), s.sha); s.reload()
         assertEquals(1, s.doc.page(0).texts.size)
         assertTrue(s.store.inkSavedAt(s.sha) > stampBefore)
+    }
+
+    /** Schwebende Leisten (und Blättern, durchscheinender Stift): Anfang und Ende des Dokuments bleiben neben ihnen erreichbar, ein Klick auf die Leiste zeichnet nicht. */
+    @Test fun floatingBarsLeaveContentReachable() {
+        val s = session(3); val v = view(s)
+        ui {
+            v.setSize(900, 500); v.paint(BufferedImage(900, 500, BufferedImage.TYPE_INT_RGB).createGraphics())
+            v.setInsets(80f, 44f)
+            v.goToPage(0); assertTrue(v.sy(0f, 0) in 80f..100f, "Anfang unter der Leiste: ${v.sy(0f, 0)}")
+            v.scrollBy(0f, 1e6f); val last = v.pageCount - 1
+            assertTrue(v.sy(v.sizes[last].second, last) <= 500 - 44, "Ende verdeckt")
+        }
+        // frisch geöffnet auf Seite 1: Seitenanfang neben der Leiste, auch wenn sie danach höher wird; Blättern auch bei kleinen Seiten
+        ui {
+            val f = PageView(s.doc, PdfPages(s.shownPdf), s.imgDir) { }
+            f.setInsets(80f, 44f); f.setSize(900, 500); f.paint(BufferedImage(900, 500, BufferedImage.TYPE_INT_RGB).createGraphics())
+            assertTrue(f.sy(0f, 0) >= 80f, "Seite 1 beginnt unter der Leiste: ${f.sy(0f, 0)}")
+            f.setInsets(120f, 44f); assertTrue(f.sy(0f, 0) >= 120f)
+            f.setSize(900, 800); f.zoomAt(0.45f, 0f, 0f); f.goToPage(0)
+            f.turnPage(1); assertTrue(f.sy(0f, 1) in 120f..150f, "Seite 2 oben: ${f.sy(0f, 1)}")
+            f.turnPage(-1); assertTrue(f.sy(0f, 0) in 120f..150f, "zurück auf Seite 1: ${f.sy(0f, 0)}")
+        }
+        // durchscheinender Stift: überall gleich dunkel (keine Fugen), auch bei wechselnder Breite
+        val im = BufferedImage(200, 60, BufferedImage.TYPE_INT_RGB); val ig = im.createGraphics(); ig.color = java.awt.Color.WHITE; ig.fillRect(0, 0, 200, 60)
+        Ink2D.drawStroke(ig, de.belm.pdfcanvas.Stroke(Tool.PEN, 0x66000000).also { k -> for (i in 0..30) k.add(20f + i * 5f, 30f, 12f + i % 4) })
+        val tones = (25..165).map { im.getRGB(it, 30) and 0xFF }.toSet()
+        assertTrue(tones.max() - tones.min() <= 2, "Fugen: $tones"); assertTrue(tones.first() in 140..165)
+        // Fenster schmaler: Zoom passt sich an, solange niemand selbst gezoomt hat
+        ui {
+            val f = PageView(s.doc, PdfPages(s.shownPdf), s.imgDir) { }
+            f.setSize(1000, 500); f.paint(BufferedImage(1000, 500, BufferedImage.TYPE_INT_RGB).createGraphics()); val z = f.scale
+            f.goToPage(1); f.setSize(500, 500); f.resized()
+            assertTrue(f.scale < z * 0.6f); assertTrue(f.sy(0f, 1) in 0f..60f, "gleiche Stelle bleibt oben: ${f.sy(0f, 1)}")
+            f.zoomAt(2f, 0f, 0f); val own = f.scale; f.setSize(900, 500); f.resized(); assertEquals(own, f.scale)
+        }
+        val bar = Floating(java.awt.FlowLayout())
+        val stage = Stage(bar, Floating(java.awt.FlowLayout()), Floating(java.awt.FlowLayout()), javax.swing.JLabel(" "), Floating(java.awt.FlowLayout()))
+        bar.add(javax.swing.Box.createRigidArea(java.awt.Dimension(300, 44)))
+        ui { stage.show(listOf(v), 0); stage.setSize(900, 500); stage.doLayout() }
+        assertTrue(bar.mouseListeners.isNotEmpty(), "Klicks auf freie Stellen der Leiste dürfen nicht zur Seite durchfallen")
+        assertTrue(stage.getComponentAt(bar.x + 100, 30) === bar, "Leiste liegt über der Seite")
     }
 }

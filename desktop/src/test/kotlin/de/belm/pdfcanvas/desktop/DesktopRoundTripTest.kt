@@ -53,6 +53,8 @@ class DesktopRoundTripTest {
         val store = Store(pc)
         store.saveInk(json, d.sha)
         val back = store.loadInk(d.sha, 3)
+        // dazu kommt nur die Herkunft: der geladene Stand
+        assertEquals(setOf(1234567890123L), back.seen); back.seen.clear()
         assertEquals(json, back.toJsonText(saved = 1234567890123L))
         assertEquals(1234567890123L, store.inkSavedAt(d.sha))
     }
@@ -199,14 +201,14 @@ class AppPdfTest {
             val f = File(tmp, File(p).name).also { File(p).copyTo(it) }
             val a = Context(File(tmp, "pc")).also { Fonts.init(it) }
             val s = DocSession.open(a, Store(a), f)
-            val before = s.doc.snapshot().toJsonText(1)
+            val before = s.doc.snapshot().apply { seen.clear() }.toJsonText(1)
             val n = s.doc.touched().sumOf { s.doc.page(it).strokes.size + s.doc.page(it).texts.size + s.doc.page(it).highlights.size }
             println("APP-PDF ${File(p).name}: sha=${s.sha.take(8)} Seiten=${s.pageCount} Elemente=$n note=${s.openNote}")
             s.savePdf()
             val b = Context(File(tmp, "b"))
             val s2 = DocSession.open(b, Store(b), f)
             assertEquals(s.sha, s2.sha, File(p).name)
-            assertEquals(before, s2.doc.snapshot().toJsonText(1), File(p).name)
+            assertEquals(before, s2.doc.snapshot().apply { seen.clear() }.toJsonText(1), File(p).name)
         }
     }
 }

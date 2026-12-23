@@ -6,6 +6,8 @@ import de.belm.pdfcanvas.GraphRender
 import de.belm.pdfcanvas.Highlight
 import de.belm.pdfcanvas.ImageItem
 import de.belm.pdfcanvas.PageInk
+import de.belm.pdfcanvas.Paper
+import de.belm.pdfcanvas.Pattern
 import de.belm.pdfcanvas.Stroke
 import de.belm.pdfcanvas.TextBox
 import de.belm.pdfcanvas.TextKind
@@ -49,6 +51,33 @@ object Ink2D {
         val t = (((120.0 - lum) / 60.0).coerceIn(0.0, 1.0) * 0.8).toFloat()
         fun up(v: Int) = (v + (232 - v) * t).toInt().coerceIn(0, 255)
         return (c and 0xFF000000.toInt()) or (up(r) shl 16) or (up(g) shl 8) or up(b)
+    }
+
+    /** Papier (leere Seite, Rand) mit Muster; [night]: dunkel, Linien gedämpft. */
+    fun drawPaper(g: Graphics2D, r: Rectangle2D.Float, p0: Paper, night: Boolean) {
+        // Nachtmodus: Papier dunkel, Linien gedämpft
+        val p = if (night) p0.copy(bgColor = 0xFF202124.toInt(), lineColor = 0xFF3C4048.toInt()) else p0
+        g.color = Ink2D.color(p.bgColor); g.fill(r)
+        val sp = p.spacingPt; if (sp <= 0.5f || p.pattern == Pattern.PLAIN) return
+        g.color = Ink2D.color(p.lineColor); g.stroke = BasicStroke(0.4f)
+        val x0 = r.x; val y0 = r.y; val x1 = r.x + r.width; val y1 = r.y + r.height
+        when (p.pattern) {
+            Pattern.DOTS -> { var y = y0 + sp; while (y < y1) { var x = x0 + sp; while (x < x1) { g.fill(Ellipse2D.Float(x - 0.5f, y - 0.5f, 1f, 1f)); x += sp }; y += sp } }
+            Pattern.MM -> {
+                // Millimeterpapier: 1 mm fein, 5 mm mittel, 10 mm kräftig (wie die App)
+                val mm = de.belm.pdfcanvas.MM
+                for ((step, a) in listOf(mm to 0.35f, 5 * mm to 0.65f, 10 * mm to 1f)) {
+                    val base = p.lineColor
+                    g.color = Ink2D.color((base and 0xFFFFFF) or (((base ushr 24) * a).toInt() shl 24))
+                    var y = y0 + step; while (y < y1) { g.draw(Line2D.Float(x0, y, x1, y)); y += step }
+                    var x = x0 + step; while (x < x1) { g.draw(Line2D.Float(x, y0, x, y1)); x += step }
+                }
+            }
+            else -> {
+                var y = y0 + sp; while (y < y1) { g.draw(Line2D.Float(x0, y, x1, y)); y += sp }
+                if (p.pattern != Pattern.LINES) { var x = x0 + sp; while (x < x1) { g.draw(Line2D.Float(x, y0, x, y1)); x += sp } }
+            }
+        }
     }
 
     /** [skipText]: dieses Textfeld auslassen (wird gerade getippt); [hide]: Auswahl, die gerade gezogen wird (eigens gezeichnet). */
@@ -192,18 +221,21 @@ object Ink2D {
             }
             s.n == 1 -> g.fill(Ellipse2D.Float(s.x(0) - s.w(0) / 2, s.y(0) - s.w(0) / 2, s.w(0), s.w(0)))
             else -> {
+                // durchscheinend: alle Stücke als eine Fläche füllen, sonst würden die Fugen dunkler
+                val whole = if (a < 1f) Path2D.Float(Path2D.WIND_NON_ZERO) else null
                 // Segment für Segment mit der Breite an der Stelle (Druck steckt in der Breite); runde Enden verbinden sie
-                // shortcut: bei Deckkraft < 100 % werden die Fugen dunkler (App zeichnet in eine Ebene) – Stifte sind fast immer deckend
                 var bw = -1f
                 for (i in 0 until s.n - 1) {
                     if (!s.seg(i)) {
-                        if (s.w(i) > 0f && (i == 0 || !s.seg(i - 1))) g.fill(Ellipse2D.Float(s.x(i) - s.w(i) / 2, s.y(i) - s.w(i) / 2, s.w(i), s.w(i)))
+                        if (s.w(i) > 0f && (i == 0 || !s.seg(i - 1))) Ellipse2D.Float(s.x(i) - s.w(i) / 2, s.y(i) - s.w(i) / 2, s.w(i), s.w(i)).let { whole?.append(it, false) ?: g.fill(it) }
                         continue
                     }
                     val w = Math.round((s.w(i) + s.w(i + 1)) * 20f) / 40f
                     if (w != bw) { g.stroke = BasicStroke(w, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND); bw = w }
-                    g.draw(Line2D.Float(s.x(i), s.y(i), s.x(i + 1), s.y(i + 1)))
+                    val l = Line2D.Float(s.x(i), s.y(i), s.x(i + 1), s.y(i + 1))
+                    whole?.append(g.stroke.createStrokedShape(l), false) ?: g.draw(l)
                 }
+                whole?.let { g.fill(it) }
             }
         }
         g.composite = old

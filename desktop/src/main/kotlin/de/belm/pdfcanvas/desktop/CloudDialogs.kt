@@ -3,6 +3,7 @@ package de.belm.pdfcanvas.desktop
 import android.content.Context
 import de.belm.pdfcanvas.L
 import de.belm.pdfcanvas.Nextcloud
+import de.belm.pdfcanvas.deutsch
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
@@ -25,9 +26,9 @@ import java.awt.event.MouseEvent
 /** Anmelden und Dateien auf dem WebDAV-Server wählen. Netz läuft nie auf dem Oberflächen-Thread. */
 object CloudDialogs {
     /** Anmelden (Adresse wie in der App: Nextcloud-Adresse oder direkte WebDAV-Adresse). Liefert das Konto oder null. */
-    fun login(parent: Component, ctx: Context): String? {
+    fun login(parent: Component, ctx: Context, forAcc: String? = null): String? {
         val last = Nextcloud.lastLogin(ctx)
-        val url = JTextField(last?.url ?: "https://", 30)
+        val url = JTextField(last?.url ?: "https://", 30).apply { putClientProperty("JTextField.selectAllOnFocusPolicy", "never") }   // „https://“ soll beim Tippen stehen bleiben
         val user = JTextField(last?.user ?: "", 30)
         val pass = JPasswordField(30)
         val folder = JTextField(last?.folder ?: "/", 30)
@@ -38,12 +39,12 @@ object CloudDialogs {
             add(JLabel(L.t("Startordner"))); add(folder)
         }
         while (true) {
-            if (JOptionPane.showConfirmDialog(parent, p, L.t("WebDAV / Nextcloud anmelden"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return null
-            val acc = Nextcloud.accounts(ctx).firstOrNull()?.id ?: Nextcloud.newAccountId(ctx)
+            if (!Features.ask(parent, p, L.t("WebDAV / Nextcloud anmelden"), L.t("Anmelden"), if (last == null) url else pass)) return null
+            val acc = forAcc ?: Nextcloud.accounts(ctx).firstOrNull()?.id ?: Nextcloud.newAccountId(ctx)
             val c = Nextcloud.Config(url.text.trim(), user.text.trim(), String(pass.password), folder.text.trim().ifEmpty { "/" }, acc = acc)
             val r = busy(parent, L.t("Verbinde …")) { Nextcloud.probe(c) }
             r.onSuccess { (ok, _) -> Nextcloud.save(ctx, ok); return acc }
-            r.onFailure { JOptionPane.showMessageDialog(parent, it.message ?: it.javaClass.simpleName, L.t("Anmelden"), JOptionPane.ERROR_MESSAGE) }
+            r.onFailure { JOptionPane.showMessageDialog(parent, it.deutsch(), L.t("Anmelden"), JOptionPane.ERROR_MESSAGE) }
         }
     }
 
@@ -56,13 +57,11 @@ object CloudDialogs {
             cellRenderer = object : javax.swing.DefaultListCellRenderer() {
                 override fun getListCellRendererComponent(l: JList<*>?, v: Any?, i: Int, sel: Boolean, foc: Boolean): Component {
                     val e = v as Nextcloud.Entry
-                    // Namen kommen vom Server: nie als HTML deuten
                     return super.getListCellRendererComponent(l, (if (e.dir) "📁  " else "📄  ") + e.name, i, sel, foc)
-                        .also { (it as? javax.swing.JComponent)?.putClientProperty("html.disable", true) }
                 }
             }
         }
-        val pathLabel = JLabel().apply { putClientProperty("html.disable", true) }
+        val pathLabel = JLabel()
         var result: Pair<String, String>? = null
         val dlg = JDialog(javax.swing.SwingUtilities.getWindowAncestor(parent), L.t("Datei auf dem Server öffnen"), java.awt.Dialog.ModalityType.APPLICATION_MODAL)
         fun load(f: String) {
@@ -77,7 +76,7 @@ object CloudDialogs {
                         l.filter { it.dir && !it.name.startsWith(".") }.sortedBy { it.name.lowercase() }.forEach { model.addElement(it) }
                         l.filter { !it.dir && it.name.endsWith(".pdf", true) }.sortedBy { it.name.lowercase() }.forEach { model.addElement(it) }
                         pathLabel.text = f
-                    }.onFailure { pathLabel.text = L.t("Nicht erreichbar") + ": " + (it.cause?.message ?: it.message) }
+                    }.onFailure { pathLabel.text = L.t("Nicht erreichbar") + ": " + (it.cause ?: it).deutsch() }
                 }
             }.execute()
         }
@@ -102,6 +101,8 @@ object CloudDialogs {
 
     /** [work] im Hintergrund, solange ein kleines Warte-Fenster zeigt (blockiert die Oberfläche nicht). */
     fun <T> busy(parent: Component, text: String, work: () -> T): Result<T> {
+        // kein sichtbares Fenster (Tests): nichts anzuzeigen
+        if (!parent.isShowing) return runCatching(work)
         val dlg = JDialog(javax.swing.SwingUtilities.getWindowAncestor(parent), "PDF Canvas", java.awt.Dialog.ModalityType.APPLICATION_MODAL)
         dlg.contentPane.add(JLabel(text).apply { border = BorderFactory.createEmptyBorder(20, 30, 20, 30) })
         dlg.pack(); dlg.setLocationRelativeTo(parent)

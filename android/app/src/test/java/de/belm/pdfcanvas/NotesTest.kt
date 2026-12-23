@@ -29,6 +29,7 @@ class NotesTest {
         val a = DocState.fromJson(FastJson.parseObject(Sample.notes(sha)), 3)
         val written = a.toJsonText(4711)
         val b = DocState.fromJson(JSONObject(written), 3)
+        assertTrue(b.seen.remove(4711L))   // Herkunft: der gelesene Stand
         assertEquals(a.toJson().toString(), b.toJson().toString())
         assertEquals(10, b.page(0).strokes.size)
         assertEquals(6, b.page(0).texts.size)

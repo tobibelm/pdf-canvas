@@ -50,6 +50,24 @@ object Smoothing {
  * funktionieren Radierer, Lasso und Export ohne Sonderfälle.
  * Ein Punkt mit Breite 0 ist ein „Stift heben“ (Trenner zwischen Teilpfaden).
  */
+/**
+ * Neues Feld unter schon vorhandene ([others]) setzen, wenn es sie überdecken würde – sonst lägen zwei Rechner-Ergebnisse genau aufeinander.
+ * Reicht der Platz bis [bottom] nicht: lieber überlappend an der alten Stelle als außerhalb der Seite.
+ */
+fun freeSpot(t0: TextBox, others: List<android.graphics.RectF>, bottom: Float): TextBox {
+    var t = t0
+    repeat(others.size + 1) {
+        val b = t.bounds()
+        val hit = others.firstOrNull { it.left < b.right && it.right > b.left && it.top < b.bottom && it.bottom > b.top } ?: return if (b.bottom <= bottom) t else t0
+        t = t.translated(0f, hit.bottom - b.top + 4f)
+    }
+    return t0
+}
+
+/** Füllung beim Umfärben der Form: folgt, wenn sie den Farbton des Rands hatte; eine eigens gewählte andere Farbe bleibt. */
+fun refill(st: Stroke, color: Int): Int =
+    if (st.fill != 0 && (st.fill xor st.color) and 0xFFFFFF == 0) (color and 0xFFFFFF) or (st.fill and 0xFF000000.toInt()) else st.fill
+
 /** [fill]: Füllfarbe einer geschlossenen Form (Rechteck, Ellipse), 0 = keine. [dash]: Form gestrichelt. */
 class Stroke(val tool: Tool, val color: Int, pts: FloatArray, n: Int, val shape: Shape? = null, val fill: Int = 0, val dash: Boolean = false) {
     var pts: FloatArray = pts
@@ -517,6 +535,29 @@ class PageSnap(
     fun marginsDiffer(o: PageSnap) = !m.contentEquals(o.m) || paper != o.paper || sides != o.sides
 }
 
+/** Notizen einer Seite ([w] × [h], wie angezeigt) um 90° im Uhrzeigersinn mitdrehen: (x, y) -> (h - y, x). Texte und Bilder bleiben aufrecht. */
+internal fun PageInk.turn(w: Float, h: Float) {
+    val ns = strokes.map { s ->
+        val pts = FloatArray(3 * s.n)
+        for (k in 0 until s.n) { pts[3 * k] = h - s.y(k); pts[3 * k + 1] = s.x(k); pts[3 * k + 2] = s.w(k) }
+        Stroke(s.tool, s.color, pts, s.n, s.shape, s.fill, s.dash)
+    }
+    val nt = texts.map { t -> val b = t.bounds(); t.at(h - b.centerY() - b.width() / 2, b.centerX() - b.height() / 2) }
+    val nh = highlights.map { hl ->
+        val q = FloatArray(hl.rects.size)
+        for (k in 0..q.size - 4 step 4) { q[k] = h - hl.rects[k + 3]; q[k + 1] = hl.rects[k]; q[k + 2] = h - hl.rects[k + 1]; q[k + 3] = hl.rects[k + 2] }
+        Highlight(q, hl.color, hl.text, hl.kind)
+    }
+    val nl = links.map { l -> PageLink(h - l.y1, l.x0, h - l.y0, l.x1, l.target, l.label) }
+    // nur die Mitte dreht mit, Größe und Zuschnitt bleiben; die neue Seite ist h × w
+    val ni = images.map { im ->
+        val cx = h - (im.y + im.h / 2); val cy = im.x + im.w / 2
+        ImageItem(im.file, (cx - im.w / 2).coerceIn(0f, max(0f, h - im.w)), (cy - im.h / 2).coerceIn(0f, max(0f, w - im.h)), im.w, im.h, im.cl, im.ct, im.cr, im.cb)
+    }
+    strokes.clear(); strokes.addAll(ns); texts.clear(); texts.addAll(nt); highlights.clear(); highlights.addAll(nh)
+    links.clear(); links.addAll(nl); images.clear(); images.addAll(ni)
+}
+
 /**
  * Eine Seite in der Reihenfolge, wie sie angezeigt und exportiert wird.
  * [id] ist stabil (Notizen hängen daran), [src] = Seite im Original-PDF oder -1 für eine eingefügte Seite.
@@ -581,6 +622,12 @@ class DocState(val sha: String, val pageCount: Int) {
     /** Geänderte Dokument-Eigenschaften (title, author, subject, keywords); null = unverändert. Leer = Eintrag entfernen. */
     var meta: Map<String, String>? = null
 
+    /**
+     * Stempel („saved“) der Stände, aus denen dieser entstanden ist: was in eine PDF gespeichert oder aus einer übernommen wurde.
+     * Daran erkennt ein anderes Gerät, ob eine Fassung seine Notizen schon kannte ([NoteMerge.known]).
+     */
+    val seen = java.util.TreeSet<Long>()
+
     fun page(id: Int): PageInk = pages.getOrPut(id) { PageInk() }
     fun peek(id: Int): PageInk? = pages[id]
     /** Alle Seiten mit Notizen, auch solche, die im Layout gerade nicht vorkommen (toJson schreibt nur die im Layout, siehe [touched]). */
@@ -607,6 +654,7 @@ class DocState(val sha: String, val pageCount: Int) {
         c.annots = annots
         c.canvas = canvas
         c.meta = meta
+        c.seen.addAll(seen)
         for ((id, pg) in pages) c.pages[id] = PageInk().apply {
             marginPt = pg.marginPt; marginL = pg.marginL; marginT = pg.marginT; marginB = pg.marginB; paper = pg.paper; sides = pg.sides
             strokes.addAll(pg.strokes); texts.addAll(pg.texts); highlights.addAll(pg.highlights); images.addAll(pg.images)
@@ -665,6 +713,7 @@ class DocState(val sha: String, val pageCount: Int) {
         put("schema", 3)
         put("sha256", sha)
         put("pageCount", pageCount)
+        put("seen", NoteMerge.seenJson(seen))
         if (annots) put("annots", 1)
         if (canvas) put("canvas", 1)
         meta?.let { m -> put("meta", JSONObject().apply { m.forEach { (k, v) -> put(k, v) } }) }
@@ -699,6 +748,7 @@ class DocState(val sha: String, val pageCount: Int) {
     companion object {
         fun fromJson(o: JSONObject, pageCount: Int): DocState {
             val d = DocState(o.getString("sha256"), pageCount)
+            d.seen.addAll(NoteMerge.seen(o))
             o.optJSONArray("layout")?.let { a ->
                 val all = (0 until a.length()).map { PageRef.fromJson(a.getJSONObject(it)) }
                 val l = all.filter { it.src < pageCount }
