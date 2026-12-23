@@ -204,6 +204,11 @@ object Folders {
             DocumentsContract.moveDocument(cr, srcUri, docUri(tree, srcParentDocId), docUri(tree, dstParentDocId))
         }.getOrNull()
         if (moved != null) return moved
+        // Antwort verloren, aber doch verschoben? Dann nicht noch einmal gleichnamig anlegen (das könnte die Datei leeren)
+        children(ctx, tree, dstParentDocId).firstOrNull { !it.dir && it.name.equals(name, ignoreCase = true) }?.let {
+            if (runCatching { cr.openInputStream(srcUri)?.use { i -> i.read() } }.getOrNull() == null) return docUri(tree, it.docId)
+            throw IllegalStateException(L.t("„{0}“ gibt es dort schon", name))
+        }
         // Fallback für Provider ohne moveDocument (z. B. manche Cloud-Provider): kopieren, dann altes löschen
         val dst = createPdfIn(ctx, tree, dstParentDocId, name)
             ?: throw IllegalStateException(L.t("Datei-App hat das Verschieben abgelehnt"))
@@ -212,9 +217,8 @@ object Folders {
                 cr.openOutputStream(dst, "w")?.use { out -> inp.copyTo(out) }
                     ?: throw IllegalStateException(L.t("Ziel lässt sich nicht schreiben"))
             } ?: throw IllegalStateException(L.t("Quelle lässt sich nicht lesen"))
-            // erst wenn das Ziel nachweislich gleich groß ist, die Quelle löschen (sonst bleibt sie, das Ziel fliegt raus)
-            val a = sizeOf(cr, srcUri); val b = sizeOf(cr, dst)
-            if (a >= 0 && b >= 0 && a != b) throw IllegalStateException(L.t("Kopie unvollständig – die Datei bleibt am alten Ort"))
+            // erst wenn das Ziel nachweislich dasselbe enthält, die Quelle löschen (sonst bleibt sie, das Ziel fliegt raus)
+            if (!sameContent(cr, srcUri, dst)) throw IllegalStateException(L.t("Kopie unvollständig – die Datei bleibt am alten Ort"))
         } catch (t: Throwable) {
             runCatching { DocumentsContract.deleteDocument(cr, dst) }
             throw t
@@ -236,9 +240,8 @@ object Folders {
                 cr.openOutputStream(dst, "w")?.use { out -> inp.copyTo(out) }
                     ?: throw IllegalStateException(L.t("Ziel lässt sich nicht schreiben"))
             } ?: throw IllegalStateException(L.t("Quelle lässt sich nicht lesen"))
-            // erst wenn das Ziel nachweislich gleich groß ist, die Quelle löschen (sonst bleibt sie, das Ziel fliegt raus)
-            val a = sizeOf(cr, srcUri); val b = sizeOf(cr, dst)
-            if (a >= 0 && b >= 0 && a != b) throw IllegalStateException(L.t("Kopie unvollständig – die Datei bleibt am alten Ort"))
+            // erst wenn das Ziel nachweislich dasselbe enthält, die Quelle löschen (sonst bleibt sie, das Ziel fliegt raus)
+            if (!sameContent(cr, srcUri, dst)) throw IllegalStateException(L.t("Kopie unvollständig – die Datei bleibt am alten Ort"))
         } catch (t: Throwable) {
             runCatching { DocumentsContract.deleteDocument(cr, dst) }
             throw t
@@ -246,6 +249,27 @@ object Folders {
         // die Kopie steht (Größe geprüft): lässt sich die Quelle nicht löschen, bleibt sie liegen statt „fehlgeschlagen“
         runCatching { delete(ctx, srcUri) }
         return dst
+    }
+
+    /** Gleicher Inhalt? Verschiedene Größen: nein, sonst Byte für Byte (nach dem Verschieben wird die Quelle gelöscht). */
+    private fun sameContent(cr: android.content.ContentResolver, a: Uri, b: Uri): Boolean {
+        val x = sizeOf(cr, a); val y = sizeOf(cr, b)
+        if (x >= 0 && y >= 0 && x != y) return false
+        fun sum(u: Uri) = cr.openInputStream(u)?.use { i ->
+            val md = java.security.MessageDigest.getInstance("SHA-256"); val buf = ByteArray(1 shl 16)
+            while (true) { val n = i.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+            md.digest()
+        }
+        return sum(a)?.contentEquals(sum(b) ?: return false) ?: false
+    }
+
+    /** [name] oder „Name (2).pdf“ …: manche Anbieter ersetzen beim Anlegen eine gleichnamige Datei, statt selbst auszuweichen. */
+    fun freeName(ctx: Context, tree: Uri, parentDocId: String, name: String): String =
+        freeName(name, children(ctx, tree, parentDocId).map { it.name.lowercase() }.toSet())
+
+    internal fun freeName(name: String, taken: Set<String>): String {
+        val base = name.substringBeforeLast('.'); val ext = name.substringAfterLast('.', "")
+        return generateSequence(1) { it + 1 }.map { if (it == 1) name else "$base ($it)" + (if (ext.isEmpty()) "" else ".$ext") }.first { it.lowercase() !in taken }
     }
 
     /** Größe einer Datei in Bytes; -1, wenn der Anbieter sie nicht nennt. */

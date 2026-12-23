@@ -12,6 +12,7 @@ import de.belm.pdfcanvas.Pattern
 import de.belm.pdfcanvas.PdfExporter
 import de.belm.pdfcanvas.TextBox
 import de.belm.pdfcanvas.TextKind
+import de.belm.pdfcanvas.deutsch
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.printing.PDFPageable
 import org.apache.pdfbox.rendering.ImageType
@@ -47,10 +48,56 @@ object Features {
 
     // ---------------------------------------------------------------- Navigation
 
+    /** Fenster, das neben dem Dokument offen bleibt: höchstens eins je Art. */
+    private fun single(parent: Component, title: String, mod: java.awt.Dialog.ModalityType, v: PageView): JDialog {
+        val w = parent as? java.awt.Window ?: SwingUtilities.getWindowAncestor(parent)
+        w?.ownedWindows?.filterIsInstance<JDialog>()?.filter { it.title == title }?.forEach { it.dispose() }
+        return JDialog(w, title, mod).apply { rootPane.putClientProperty(PageView::class.java, v) }
+    }
+
+    /** Eingabe-Dialog: Knopf sagt, was passiert ([ok] statt „OK“), und man kann sofort in [first] tippen; Enter bestätigt. */
+    fun ask(parent: Component, form: JPanel, title: String, ok: String, first: Component): Boolean {
+        val target = (first as? JSpinner)?.let { (it.editor as? JSpinner.DefaultEditor)?.textField } ?: first
+        // erst nach dem Dialog selbst, der den Fokus sonst wieder auf den Knopf setzt
+        val l = java.awt.event.HierarchyListener { e ->
+            if (e.changeFlags and java.awt.event.HierarchyEvent.SHOWING_CHANGED.toLong() != 0L && target.isShowing)
+                SwingUtilities.invokeLater { target.requestFocusInWindow(); (target as? javax.swing.text.JTextComponent)?.let { it.caretPosition = it.document.length } }
+        }
+        target.addHierarchyListener(l)
+        val opts = arrayOf(ok, L.t("Abbrechen"))
+        try { return JOptionPane.showOptionDialog(parent, form, title, JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, opts, ok) == 0 } finally { target.removeHierarchyListener(l) }
+    }
+
+    /** Dateiauswahl im zuletzt benutzten Ordner (sonst fing sie jedes Mal wieder in „Dokumente“ an). */
+    fun chooser(ctx: Context) = JFileChooser(ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).getString("lastDir", null))
+    fun remember(ctx: Context, f: File) { f.absoluteFile.parent?.let { ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).edit().putString("lastDir", it).apply() } }
+
+    /**
+     * Wohin speichern? Vorschlag „[name].[ext]“ in [dir] (sonst im zuletzt benutzten Ordner); null = abgebrochen.
+     * Nie in eine Datei, die gerade als Tab offen ist: deren Notizen gehörten danach zu einem anderen Inhalt.
+     */
+    fun target(parent: Component, ctx: Context, name: String, ext: String, dir: File? = null): File? {
+        val fc = chooser(ctx).apply { dir?.let { currentDirectory = it }; fileFilter = FileNameExtensionFilter(ext.uppercase(), ext); selectedFile = File("$name.$ext") }
+        while (true) {
+            if (fc.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return null
+            val out = fc.selectedFile.let { if (it.extension.equals(ext, true)) it else File(it.path + ".$ext") }
+            if ((parent as? MainWindow)?.uses(out) == true) JOptionPane.showMessageDialog(parent, L.t("„{0}“ ist gerade offen. Bitte einen anderen Namen wählen.", out.name), "PDF Canvas", JOptionPane.WARNING_MESSAGE)
+            else if (!out.exists() || JOptionPane.showConfirmDialog(parent, L.t("„{0}“ ersetzen?", out.name), "PDF Canvas", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) { remember(ctx, out); return out }
+        }
+    }
+
+    /** [src] nach [out] kopieren: erst daneben ganz schreiben, dann umbenennen – nie liegt eine halbe Datei unter dem Endnamen. */
+    fun place(src: File, out: File) {
+        val part = File(out.absoluteFile.parentFile, "." + out.name + ".part")
+        try { src.copyTo(part, true); java.nio.file.Files.move(part.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) } finally { part.delete() }
+    }
+
     /** Gehe zu Seite (1-basiert). */
     fun goTo(parent: Component, v: PageView) {
         val s = JOptionPane.showInputDialog(parent, L.t("Seite (1–{0})", v.pageCount), L.t("Gehe zu Seite"), JOptionPane.PLAIN_MESSAGE) ?: return
-        s.trim().toIntOrNull()?.let { v.goToPage(it - 1) }
+        val n = s.trim().toIntOrNull()
+        if (n != null && n in 1..v.pageCount) v.goToPage(n - 1)
+        else { JOptionPane.showMessageDialog(parent, L.t("Seite (1–{0})", v.pageCount)); goTo(parent, v) }
     }
 
     /**
@@ -58,14 +105,16 @@ object Features {
      * Treffer werden auf der Seite hervorgehoben.
      */
     fun search(parent: Component, v: PageView) {
-        val dlg = JDialog(SwingUtilities.getWindowAncestor(parent), L.t("Suchen"), java.awt.Dialog.ModalityType.MODELESS)
+        val dlg = single(parent, L.t("Suchen"), java.awt.Dialog.ModalityType.MODELESS, v)
         val field = JTextField(24)
         val model = DefaultListModel<Hit>()
         val list = JList(model)
         val info = JLabel(" ")
         var worker: SwingWorker<*, *>? = null
+        var searched = ""
         fun run() {
             val q = field.text.trim().lowercase()
+            searched = q; v.searchFocus = null
             worker?.cancel(true); model.clear(); v.searchRects = emptyMap()
             if (q.length < 2) { info.text = " "; return }
             info.text = L.t("Suche …")
@@ -88,7 +137,8 @@ object Features {
                         SwingUtilities.invokeAndWait { v.pageChars(p) { c -> synchronized(lock) { chars = c; lock.notifyAll() } } }
                         synchronized(lock) { while (chars == null && !isCancelled) lock.wait(200) }
                         val cs = chars ?: continue
-                        val text = String(CharArray(cs.size) { cs[it].first }).lowercase()
+                        // je Zeichen: lowercase() des ganzen Texts kann länger werden, dann passten die Stellen nicht mehr
+                        val text = String(CharArray(cs.size) { cs[it].first.lowercaseChar() })
                         val hits = ArrayList<Pair<String, FloatArray>>()
                         var i = text.indexOf(q)
                         while (i >= 0 && hits.size < 200) {
@@ -118,14 +168,13 @@ object Features {
         }
         field.addActionListener {
             // Enter: erst suchen, dann zum nächsten Treffer
-            if (model.isEmpty) run() else { list.selectedIndex = (list.selectedIndex + 1) % model.size }
+            if (model.isEmpty || field.text.trim().lowercase() != searched) run() else { list.selectedIndex = (list.selectedIndex + 1) % model.size }
         }
         list.addListSelectionListener { list.selectedValue?.let { h -> v.searchFocus = h.page to h.idx; v.showSpot(h.page, h.y) } }
         list.cellRenderer = object : javax.swing.DefaultListCellRenderer() {
             override fun getListCellRendererComponent(l: JList<*>?, value: Any?, i: Int, sel: Boolean, foc: Boolean): Component {
                 val h = value as Hit
                 return super.getListCellRendererComponent(l, L.t("S. {0}", h.page + 1) + "   " + h.text, i, sel, foc)
-                    .also { (it as? javax.swing.JComponent)?.putClientProperty("html.disable", true) }
             }
         }
         dlg.contentPane.add(JPanel(BorderLayout(6, 6)).apply {
@@ -142,7 +191,7 @@ object Features {
 
     /** Inhaltsverzeichnis der PDF und eigene Lesezeichen; Klick springt hin. Lesezeichen anlegen/umbenennen/entfernen. */
     fun outline(parent: Component, v: PageView, changed: () -> Unit) {
-        val dlg = JDialog(SwingUtilities.getWindowAncestor(parent), L.t("Inhalt und Lesezeichen"), java.awt.Dialog.ModalityType.MODELESS)
+        val dlg = single(parent, L.t("Inhalt und Lesezeichen"), java.awt.Dialog.ModalityType.MODELESS, v)
         val model = DefaultListModel<Pair<String, Int>>()
         fun fill() {
             model.clear()
@@ -154,9 +203,7 @@ object Features {
             cellRenderer = object : javax.swing.DefaultListCellRenderer() {
                 override fun getListCellRendererComponent(l: JList<*>?, value: Any?, i: Int, sel: Boolean, foc: Boolean): Component {
                     @Suppress("UNCHECKED_CAST") val e = value as Pair<String, Int>
-                    // Titel stammen aus der PDF: nie als HTML deuten (sonst könnte eine präparierte PDF z. B. Bilder nachladen)
                     return super.getListCellRendererComponent(l, if (e.second >= 0) "${e.first}   ·  ${e.second + 1}" else e.first, i, sel, foc)
-                        .also { (it as? javax.swing.JComponent)?.putClientProperty("html.disable", true) }
                 }
             }
             addListSelectionListener { selectedValue?.second?.takeIf { it >= 0 }?.let { v.goToPage(it) } }
@@ -170,6 +217,8 @@ object Features {
             }
         }
         val del = JButton(L.t("Lesezeichen entfernen")).apply {
+            isEnabled = false
+            list.addListSelectionListener { isEnabled = list.selectedValue?.first?.startsWith("★") == true }
             addActionListener {
                 val e = list.selectedValue ?: return@addActionListener
                 if (!e.first.startsWith("★")) return@addActionListener
@@ -198,15 +247,25 @@ object Features {
         val deg = JCheckBox(L.t("Winkel in Grad"), spec?.deg ?: false)
         val p = JPanel(GridLayout(0, 2, 6, 4)).apply {
             fns.forEachIndexed { i, f -> add(JLabel("${"fgh"[i]}(x) =")); add(f) }
-            add(JLabel("x " + L.t("von"))); add(nums[0]); add(JLabel("x " + L.t("bis"))); add(nums[1])
-            add(JLabel("y " + L.t("von"))); add(nums[2]); add(JLabel("y " + L.t("bis"))); add(nums[3])
+            fun range(n: String, a: JTextField, b: JTextField) {
+                add(JLabel(L.t("{0} von – bis", n)))
+                add(JPanel(GridLayout(1, 2, 6, 0)).apply { add(a); add(b) })
+            }
+            range("x", nums[0], nums[1]); range("y", nums[2], nums[3])
             add(deg)
         }
-        if (JOptionPane.showConfirmDialog(parent, p, L.t("Graph"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
-        val r = nums.map { it.text.replace(',', '.').trim().toDoubleOrNull() }
-        if (r.any { it == null } || r[0]!! >= r[1]!! || r[2]!! >= r[3]!!) { JOptionPane.showMessageDialog(parent, L.t("Bereich ungültig")); return }
-        val list = fns.mapIndexedNotNull { i, f -> f.text.trim().takeIf { it.isNotEmpty() }?.let { GraphFn(it, GRAPH_COLORS[i]) } }
-        if (list.isEmpty()) return
+        var r: List<Double?>; var list: List<GraphFn>
+        // bei einem Tippfehler kommt der Dialog mit den Eingaben wieder
+        while (true) {
+            if (!ask(parent, p, L.t("Graph"), if (old != null) L.t("Übernehmen") else L.t("Einfügen"), fns[0])) return
+            r = nums.map { it.text.replace(',', '.').trim().toDoubleOrNull() }
+            list = fns.mapIndexedNotNull { i, f -> f.text.trim().takeIf { it.isNotEmpty() }?.let { GraphFn(it, GRAPH_COLORS[i]) } }
+            val math = de.belm.pdfcanvas.GraphMath(spec?.vars ?: emptyMap(), deg.isSelected)
+            val bad = if (r.any { it == null } || r[0]!! >= r[1]!! || r[2]!! >= r[3]!!) L.t("Bereich ungültig")
+                else if (list.isEmpty()) L.t("Bitte eine Funktion eingeben, z. B. sin(x)") else list.firstNotNullOfOrNull { f -> math.valid(f.text)?.let { "${f.text}: $it" } }
+            if (bad == null) break
+            JOptionPane.showMessageDialog(parent, bad)
+        }
         val json = GraphSpec(list, r[0]!!, r[1]!!, r[2]!!, r[3]!!, spec?.show ?: BooleanArray(4) { it != 2 }, deg.isSelected, spec?.w ?: 300f, spec?.h ?: 200f, spec?.vars ?: emptyMap()).toJson()
         if (old != null) v.replaceText(old.first, old.second, old.second.with(text = json)) else v.insertText(json, TextKind.GRAPH)
     }
@@ -217,7 +276,7 @@ object Features {
     fun table(parent: Component, v: PageView) {
         val rows = JSpinner(SpinnerNumberModel(3, 1, 40, 1)); val cols = JSpinner(SpinnerNumberModel(3, 1, 12, 1))
         val p = JPanel(GridLayout(0, 2, 6, 4)).apply { add(JLabel(L.t("Zeilen"))); add(rows); add(JLabel(L.t("Spalten"))); add(cols) }
-        if (JOptionPane.showConfirmDialog(parent, p, L.t("Tabelle"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+        if (!ask(parent, p, L.t("Tabelle"), L.t("Einfügen"), rows)) return
         val c = (cols.value as Int); val r = (rows.value as Int)
         v.tool = PcTool.TEXT
         v.beginTextWith(TextKind.TABLE, List(r) { "\t".repeat(c - 1) }.joinToString("\n"))
@@ -225,13 +284,13 @@ object Features {
 
     // ---------------------------------------------------------------- Papier
 
-    /** Papier wählen (Muster, Abstand): für neue Seiten und Ränder. */
-    fun pickPaper(parent: Component, current: Paper = Paper.DEFAULT): Paper? {
+    /** Papier wählen (Muster, Abstand): für neue Seiten und Ränder; [pages] = zusätzlich die Seitenzahl eines neuen Hefts. */
+    fun pickPaper(parent: Component, current: Paper = Paper.DEFAULT, title: String = L.t("Papier"), pages: JSpinner? = null): Paper? {
         val kinds = Pattern.entries
         val kind = JComboBox(kinds.map { L.t(it.label) }.toTypedArray()).apply { selectedIndex = kinds.indexOf(current.pattern) }
         val sp = JSpinner(SpinnerNumberModel(current.spacingMm.toDouble(), 2.0, 20.0, 0.5))
-        val p = JPanel(GridLayout(0, 2, 6, 4)).apply { add(JLabel(L.t("Muster"))); add(kind); add(JLabel(L.t("Abstand (mm)"))); add(sp) }
-        if (JOptionPane.showConfirmDialog(parent, p, L.t("Papier"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return null
+        val p = JPanel(GridLayout(0, 2, 6, 4)).apply { add(JLabel(L.t("Muster"))); add(kind); add(JLabel(L.t("Abstand (mm)"))); add(sp); pages?.let { add(JLabel(L.t("Seiten"))); add(it) } }
+        if (!ask(parent, p, title, if (pages != null) L.t("Weiter …") else L.t("Übernehmen"), kind)) return null
         return current.copy(pattern = kinds[kind.selectedIndex], spacingMm = (sp.value as Number).toFloat())
     }
 
@@ -239,16 +298,25 @@ object Features {
 
     enum class Variant(val label: String) { BURNED("Eingebrannt"), EDITABLE("Bearbeitbar"), NONE("Ohne Notizen") }
 
+    /** Bilder, die nicht in die PDF kamen (Datei fehlt oder ist kaputt): sagen statt „gespeichert“ zu melden und zu schweigen. */
+    fun warnImages(opt: PdfExporter.Options) {
+        val n = opt.failedImages.get()
+        if (n > 0) SwingUtilities.invokeLater { JOptionPane.showMessageDialog(null, L.t("Achtung: {0} in der PDF (Datei nicht lesbar oder zu wenig Speicher). Die Notizen in der App sind vollständig.",
+            if (n == 1) L.t("1 Bild fehlt") else L.t("{0} Bilder fehlen", n)), "PDF Canvas", JOptionPane.WARNING_MESSAGE) }
+    }
+
     /** Fassung als PDF in eine Temp-Datei (wie exportTemp der App). */
     fun exportTemp(ctx: Context, s: DocSession, variant: Variant): File {
-        val snap = s.doc.snapshot()
+        val snap = s.current()
         if (variant == Variant.NONE) for (pg in snap.layout.mapNotNull { snap.peek(it.id) }) {
             pg.strokes.clear(); pg.texts.clear(); pg.highlights.clear(); pg.images.clear(); pg.links.clear()
             pg.marginPt = 0f; pg.marginL = 0f; pg.marginT = 0f; pg.marginB = 0f
         }
         val f = File(ctx.cacheDir, "export-${s.sha}-${variant.name}.pdf")
-        PdfExporter.export(ctx, s.store.pdfFile(s.sha), snap, f, PdfExporter.Options(true, snap.paper?.copy(template = null) ?: Paper.DEFAULT, s.imgDir,
-            embed = false, flatten = variant != Variant.EDITABLE, annots = variant == Variant.EDITABLE, canvas = snap.canvas))
+        val opt = PdfExporter.Options(true, snap.paper?.copy(template = null) ?: Paper.DEFAULT, s.imgDir,
+            embed = false, flatten = variant != Variant.EDITABLE, annots = variant == Variant.EDITABLE, canvas = snap.canvas)
+        PdfExporter.export(ctx, s.store.pdfFile(s.sha), snap, f, opt)
+        warnImages(opt)
         return f
     }
 
@@ -274,21 +342,21 @@ object Features {
         val box = JComboBox(choices.map { it.first }.toTypedArray())
         val asImages = JCheckBox(L.t("Seiten als Bilder (Handschrift bleibt sichtbar)"), true)
         val p = JPanel(GridLayout(0, 1, 4, 4)).apply { add(box); add(asImages) }
-        if (JOptionPane.showConfirmDialog(parent, p, L.t("Exportieren"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+        // wirkt nur bei Word, OpenDocument und Webseite
+        fun imgs() { asImages.isEnabled = choices[box.selectedIndex].second in setOf("docx", "odt", "html") }
+        box.addActionListener { imgs() }; imgs()
+        if (!ask(parent, p, L.t("Exportieren"), L.t("Weiter …"), box)) return
         val key = choices[box.selectedIndex].second
         val ext = when (key) { "pdf-b", "pdf-e", "pdf-n" -> "pdf"; "png" -> "zip"; else -> key }
         val base = name.removeSuffix(".pdf").removeSuffix(".PDF")
-        val suffix = when (key) { "pdf-b" -> " (eingebrannt)"; "pdf-e" -> " (bearbeitbar)"; "pdf-n" -> " (ohne Notizen)"; "md" -> "-Notizen"; else -> "" }
-        val fc = JFileChooser().apply { selectedFile = File("$base$suffix.$ext"); fileFilter = FileNameExtensionFilter(ext.uppercase(), ext) }
-        if (fc.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return
-        val out = fc.selectedFile.let { if (it.extension.equals(ext, true)) it else File(it.path + ".$ext") }
-        if (out.exists() && JOptionPane.showConfirmDialog(parent, L.t("„{0}“ ersetzen?", out.name), L.t("Exportieren"), JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return
+        val suffix = when (key) { "pdf-b" -> " (${L.t("Eingebrannt").lowercase()})"; "pdf-e" -> " (${L.t("Bearbeitbar").lowercase()})"; "pdf-n" -> " (${L.t("Ohne Notizen").replaceFirstChar { it.lowercase() }})"; "md" -> "-" + L.t("Notizen"); else -> "" }
+        val out = target(parent, ctx, "$base$suffix", ext) ?: return
         status(L.t("Exportiere …"))
         val r = CloudDialogs.busy(parent, L.t("Exportiere …")) {
             val tmp = File(out.parentFile, "." + out.name + ".part")
             try {
                 when (key) {
-                    "md" -> tmp.writeText(markdown(s.doc, base))
+                    "md" -> tmp.writeText(markdown(s.current(), base))
                     "pdf-b", "pdf-e", "pdf-n" -> exportTemp(ctx, s, when (key) { "pdf-e" -> Variant.EDITABLE; "pdf-n" -> Variant.NONE; else -> Variant.BURNED }).let { it.copyTo(tmp, true); it.delete() }
                     else -> {
                         val pdf = exportTemp(ctx, s, Variant.BURNED)
@@ -311,8 +379,11 @@ object Features {
                 java.nio.file.Files.move(tmp.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             } finally { tmp.delete() }
         }
-        r.onSuccess { status(L.t("Exportiert: {0}", out.name)) }.onFailure { status(L.t("Export fehlgeschlagen: {0}", it.message ?: it.javaClass.simpleName)) }
+        r.onSuccess { status(L.t("Exportiert: {0}", out.name)) }.onFailure { failed(parent, L.t("Export fehlgeschlagen: {0}", it.deutsch()), status) }
     }
+
+    /** Etwas Verlangtes ging nicht: als Fenster sagen, die kleine Statuszeile übersieht man. */
+    private fun failed(parent: Component, msg: String, status: (String) -> Unit) { status(msg); JOptionPane.showMessageDialog(parent, msg, "PDF Canvas", JOptionPane.WARNING_MESSAGE) }
 
     /** Markierungen, Textfelder, Notizen und Lesezeichen je Seite als Markdown (wie exportMarkdown der App). */
     fun markdown(doc: DocState, title: String): String {
@@ -345,13 +416,13 @@ object Features {
     /** Drucken: eingebrannte Fassung an den Druckdialog des Systems. */
     fun print(parent: Component, ctx: Context, s: DocSession, status: (String) -> Unit) {
         val job = PrinterJob.getPrinterJob()
-        val pdf = CloudDialogs.busy(parent, L.t("Bereite Druck vor …")) { exportTemp(ctx, s, Variant.BURNED) }.getOrElse { status(it.message ?: ""); return }
+        val pdf = CloudDialogs.busy(parent, L.t("Bereite Druck vor …")) { exportTemp(ctx, s, Variant.BURNED) }.getOrElse { failed(parent, L.t("Drucken fehlgeschlagen: {0}", it.deutsch()), status); return }
         try {
             PDDocument.load(pdf).use { d ->
                 job.setPageable(PDFPageable(d))
                 if (job.printDialog()) { job.print(); status(L.t("An den Drucker geschickt")) }
             }
-        } catch (e: Exception) { status(L.t("Drucken fehlgeschlagen: {0}", e.message ?: "")) } finally { pdf.delete() }
+        } catch (e: Exception) { failed(parent, L.t("Drucken fehlgeschlagen: {0}", e.deutsch()), status) } finally { pdf.delete() }
     }
 
     // ---------------------------------------------------------------- Fassungen
@@ -372,6 +443,7 @@ object Features {
             L.t("Frühere Fassungen"), JOptionPane.PLAIN_MESSAGE, null, labels.toTypedArray(), labels[0]) ?: return
         val (_, f) = list[labels.indexOf(pick)]
         val d = runCatching { DocState.fromJson(org.json.JSONObject(f.readText()), s.pageCount) }.getOrElse { JOptionPane.showMessageDialog(parent, L.t("Sicherung nicht lesbar")); return }
+        d.seen.addAll(s.doc.seen)   // ersetzt bewusst den jetzigen Stand (siehe Store.restamped)
         s.replaceNotes { s.store.backupInk(s.sha); s.store.saveInk(d.toJsonText(s.nextStamp()), s.sha) }
         restored()
     }

@@ -6,16 +6,16 @@ plugins {
     application
 }
 
-val appVersion = "0.42.0"
+val appVersion = "0.43.0"
 version = appVersion
 
 kotlin { jvmToolchain(25) }
 
 // Diese Dateien kommen 1:1 aus der Android-App (nur PDFBox heißt am PC org.apache.pdfbox statt com.tom_roush.pdfbox)
 val shared = listOf(
-    "Model", "FastJson", "Geometry", "NoteMerge", "Errors", "Units", "L", "L10nCalc", "L10nEditor", "L10nLib",
-    "L10nMenus", "L10nMisc", "L10nSave", "MathLayout", "TableStyle", "Syntax", "ToolConfig", "TextLayout", "FontLib",
-    "Graph", "Shapes", "PageLink", "Calc", "CasioFmt", "PdfExporter", "AnnotSync", "AnnotImport", "InkGeometry", "Store", "Nextcloud", "QuickConvert", "FormatExport",
+    "Model", "FastJson", "Geometry", "NoteMerge", "TextPos", "Errors", "Units", "L", "L10nCalc", "L10nEditor", "L10nLib",
+    "L10nMenus", "L10nMisc", "L10nSave", "L10nPc", "MathLayout", "TableStyle", "Syntax", "ToolConfig", "TextLayout", "FontLib",
+    "Graph", "Shapes", "PageLink", "Calc", "CasioFmt", "PdfExporter", "AnnotSync", "AnnotImport", "InkGeometry", "Store", "Nextcloud", "QuickConvert", "FormatExport", "PdfTools", "Releases",
 )
 // Android-Klassen, die es am PC als Nachbau gibt (src/main/kotlin/android); alle anderen android-Importe fallen weg –
 // wird so eine Klasse doch benutzt, scheitert der Build sofort (nichts wird still anders)
@@ -59,8 +59,15 @@ application {
     applicationName = "PDF Canvas"
 }
 
+// eigene Version für den Hinweis auf neue ([NewVersion])
+tasks.jar { manifest { attributes("Implementation-Version" to appVersion) } }
+
 tasks.test {
     useJUnitPlatform()
+    // eine Frage, die im Test niemand beantwortet, soll scheitern statt ewig zu warten
+    systemProperty("junit.jupiter.execution.timeout.default", "2 m")
+    // Kopieren und Einfügen in einer eigenen Zwischenablage testen, nicht in der des Nutzers
+    systemProperty("ownClipboard", "1")
     // echte, von der Android-App gespeicherte PDFs mitprüfen: -PappPdfs="a.pdf;b.pdf"
     providers.gradleProperty("appPdfs").orNull?.let { systemProperty("appPdfs", it) }
     providers.gradleProperty("pdfcDebug").orNull?.let { systemProperty("pdfcDebug", it) }

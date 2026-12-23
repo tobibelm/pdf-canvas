@@ -74,11 +74,13 @@ Dieselben Notizen auf Tablet und PC: die PC-Version benutzt das Notiz-Format, da
 WebDAV-Abgleich **derselben Programmdateien** wie die App – was das Tablet schreibt, liest der PC und umgekehrt.
 
 **Installieren** (Java ist dabei, sonst nichts nötig):
-- **Windows:** `PDF Canvas-<Version>.msi` laden und doppelklicken – installiert für den eigenen Benutzer (ohne Admin-Rechte),
+- **Windows:** `pdf-canvas-<Version>-windows.msi` laden und doppelklicken – installiert für den eigenen Benutzer (ohne Admin-Rechte),
   mit Startmenü, Desktop-Verknüpfung und „Öffnen mit“ für PDFs; eine neuere MSI ersetzt die alte, Notizen bleiben.
   Ohne Installation: `pdf-canvas-<Version>-windows.zip` entpacken und `PDF Canvas.exe` starten.
 - **Linux (Debian/Ubuntu):** `pdf-canvas_<Version>_amd64.deb` laden, `sudo apt install ./pdf-canvas_<Version>_amd64.deb`;
   danach im Menü unter *Büro* und bei PDFs unter „Öffnen mit“. Andere Linux: `pdf-canvas-<Version>-linux.tar.gz` entpacken, `PDF Canvas/bin/PDF Canvas` starten.
+- **Neue Version:** die Startseite sagt Bescheid, wenn eine da ist (*Hilfe* → „Automatisch nachsehen“, höchstens einmal am Tag);
+  *Herunterladen* öffnet ihre Seite im Browser. Von selbst installiert wird nichts.
 
 **Was geht – wie in der App:** PDF öffnen (Datei oder Nextcloud/WebDAV), leeres Heft, Stift und Textmarker (Breite einstellbar),
 Text markieren/unterstreichen/durchstreichen/Wellenlinie, Formen und Schaltzeichen (gefüllt, gestrichelt), Radierer, Lasso
@@ -87,6 +89,17 @@ Graphen, Bilder einfügen, Rand anbauen (Strg+M) und Ränder einstellen, Seiten 
 Suche im Text und in den Notizen, Inhaltsverzeichnis und Lesezeichen, Nachtmodus, Rechner mit Einheiten/Währungen und `plot`,
 Export (PDF eingebrannt/bearbeitbar/ohne Notizen, Bilder, Word, OpenDocument, Webseite, Text, Markdown), Drucken,
 Abdeckband und Markierungen verdecken (Strg+Klick deckt auf), frühere Fassungen wiederherstellen.
+
+**Mehrere Dokumente:** jedes PDF ist ein Tab; *Splitscreen* zeigt zwei nebeneinander (Skript und Übungsblatt), Notizen lassen sich
+von einem ins andere kopieren.
+
+**Hineinziehen und einfügen:** PDFs ins Fenster ziehen öffnet sie, Bilder landen auf der Seite, auf der man sie loslässt.
+Strg+V setzt einen Screenshot, ein kopiertes Bild oder Text ein.
+
+**PDF-Werkzeuge** (eigenes Menü): zusammenfügen, aufteilen, Formular ausfüllen, fest einbrennen, beschneiden, Seitengröße,
+Seiten pro Blatt, Seitenzahlen, Wasserzeichen, schützen, entsperren, komprimieren, Metadaten, reparieren, Bilder zu PDF.
+Das Ergebnis ist immer eine neue Datei, das Original bleibt.
+
 Speichern wie in der App: Notizen kommen in die PDF (Original bleibt drin), gleichzeitige Änderungen von Tablet und PC
 werden zusammengeführt, eine inzwischen anders geänderte Datei wird nie ungefragt überschrieben.
 
@@ -97,7 +110,7 @@ werden zusammengeführt, eine inzwischen anders geänderte Datei wird nie ungefr
 Strg+Z/Y rückgängig/wiederholen · Strg+X/C/V Auswahl · Strg+A alles auf der Seite · Entf löschen ·
 P Stift · M Textmarker · H Text markieren · F Formen · E Radierer · L Lasso · T Text · Leertaste schieben ·
 Strg+M Rand · Strg+N neue Seite · Strg+F suchen · Strg+B Inhalt/Lesezeichen · Strg+J gehe zu Seite · Strg+D Nachtmodus ·
-Strg+R Rechner · Strg+G Graph · Strg+Mausrad zoomen · Bild auf/ab blättern. Beim Tippen: Enter neue Zeile, Esc oder Strg+Enter fertig.
+Strg+R Rechner · Strg+G Graph · Strg+Tab nächster Tab · Strg+W schließen · Strg+Mausrad zoomen · Bild auf/ab blättern. Beim Tippen: Enter neue Zeile, Esc oder Strg+Enter fertig.
 
 Notizen und Einstellungen liegen unter `%APPDATA%\PDF Canvas` (Windows) bzw. `~/.local/share/pdf-canvas` (Linux).
 

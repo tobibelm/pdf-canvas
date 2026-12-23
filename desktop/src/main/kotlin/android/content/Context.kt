@@ -42,10 +42,18 @@ class SharedPreferences(private val file: File) {
     private var seen = -1L to -1L
     private fun fresh(): Properties {
         val st = file.lastModified() to file.length()
-        if (st != seen) { p = read(); seen = st }
+        // gerade nicht lesbar (Virenscanner, anderer Prozess): der letzte gelesene Stand gilt weiter
+        if (st != seen) runCatching { read() }.onSuccess { p = it; seen = st }
         return p
     }
-    private fun read() = Properties().apply { if (file.exists()) runCatching { file.inputStream().use { load(it) } } }
+    /** Wirft, wenn die Datei da, aber nicht lesbar ist – sonst ersetzte das nächste Schreiben sie durch eine fast leere. */
+    private fun read() = Properties().apply {
+        if (file.exists()) try { file.inputStream().use { load(it) } } catch (_: IllegalArgumentException) {
+            // Inhalt beschädigt: aufheben, mit dem Lesbaren weitermachen
+            val bad = File(file.path + ".bad-" + file.lastModified())
+            if (!bad.exists()) file.copyTo(bad)
+        }
+    }
 
     @Synchronized fun getString(k: String, d: String?): String? = fresh().getProperty("s.$k") ?: d
     @Synchronized fun getInt(k: String, d: Int) = fresh().getProperty("i.$k")?.toIntOrNull() ?: d

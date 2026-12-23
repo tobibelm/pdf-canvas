@@ -58,7 +58,7 @@ object L {
     /** Alle Wörterbücher (je Bereich eine Datei). */
     val EN: Map<String, String> by lazy {
         HashMap<String, String>().apply {
-            putAll(EN_CORE); putAll(EN_LIB); putAll(EN_MENUS); putAll(EN_SAVE); putAll(EN_CALC); putAll(EN_EDITOR); putAll(EN_MISC)
+            putAll(EN_CORE); putAll(EN_LIB); putAll(EN_MENUS); putAll(EN_SAVE); putAll(EN_CALC); putAll(EN_EDITOR); putAll(EN_MISC); putAll(EN_PC)
         }
     }
 }
@@ -77,3 +77,23 @@ internal val EN_CORE = mapOf(
     "Sprache der App" to "App language",
     "Die App startet die Ansicht neu, damit alle Texte wechseln." to "The app reloads the view so all texts switch.",
 )
+
+/** „gerade eben“, „vor 20 Min.“, „vor 3 Std.“, „gestern, 14:03“, „Mo., 23.11.“ – in der Sprache der App (L). */
+internal fun relTime(t: Long, now: Long = System.currentTimeMillis()): String {
+    val min = (now - t) / 60_000
+    val cal = java.util.Calendar.getInstance().apply { timeInMillis = now }
+    val then = java.util.Calendar.getInstance().apply { timeInMillis = t }
+    fun sameDay(a: java.util.Calendar, b: java.util.Calendar) = a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR) &&
+        a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR)
+    val de = L.locale
+    return when {
+        min < 1 -> L.t("gerade eben")
+        min < 60 -> L.t("vor {0} Min.", min)
+        sameDay(cal, then) -> L.t("vor {0} Std.", min / 60)
+        sameDay(java.util.Calendar.getInstance().apply { timeInMillis = now; add(java.util.Calendar.DAY_OF_YEAR, -1) }, then) ->
+            L.t("gestern, {0}", java.text.SimpleDateFormat(if (L.en) "h:mm a" else "HH:mm", de).format(java.util.Date(t)))
+        min < 7 * 24 * 60 -> java.text.SimpleDateFormat(if (L.en) "EEE M/d" else "EE d.M.", de).format(java.util.Date(t))
+        cal.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR) -> java.text.SimpleDateFormat(if (L.en) "MMM d" else "d. MMM", de).format(java.util.Date(t))
+        else -> java.text.SimpleDateFormat(if (L.en) "M/d/yyyy" else "d.M.yyyy", de).format(java.util.Date(t))
+    }
+}

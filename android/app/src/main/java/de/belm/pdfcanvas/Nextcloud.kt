@@ -596,6 +596,8 @@ object Nextcloud {
     fun pushInk(ctx: Context, sha: String, inkJson: String, imgDir: File? = null): Boolean = synchronized(ioLock) {
         val l = link(ctx, sha) ?: return false
         val c = config(ctx, l.acc) ?: return false
+        // vor dem Warten auf die Sperre gelesen, inzwischen hat ein Abgleich Neueres hochgeladen: nicht mit dem alten Stand ersetzen
+        if (inkSavedIn(inkJson) < l.syncedAt) return true
         followMove(ctx, c, l, sha)
         mkcol(c, l.meta)
         val tmp = File(ctx.cacheDir, "ink-up-$sha.json").apply { writeText(inkJson) }

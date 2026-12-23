@@ -298,40 +298,7 @@ fun DocumentView.rotatePage(p: Int): String {
         return L.t("Seite {0}: Im Rand stehen Notizen – zum Drehen erst in die Seite schieben", p + 1)
     history.touchLayout(d)
     history.touch(d, id)
-    // Anzeige (x, y) -> gedreht (h - y, x)
-    val ns = pg.strokes.map { s ->
-        val pts = FloatArray(3 * s.n)
-        for (k in 0 until s.n) { pts[3 * k] = h - s.y(k); pts[3 * k + 1] = s.x(k); pts[3 * k + 2] = s.w(k) }
-        Stroke(s.tool, s.color, pts, s.n, s.shape, s.fill, s.dash)
-    }
-    val nt = pg.texts.map { t ->
-        val b = t.bounds()
-        val cx = h - b.centerY(); val cy = b.centerX()
-        t.at(cx - b.width() / 2, cy - b.height() / 2)
-    }
-    val nh = pg.highlights.map { hl ->
-        val q = FloatArray(hl.rects.size)
-        var k = 0
-        while (k + 3 < q.size) {
-            val x0 = hl.rects[k]; val y0 = hl.rects[k + 1]; val x1 = hl.rects[k + 2]; val y1 = hl.rects[k + 3]
-            q[k] = h - y1; q[k + 1] = x0; q[k + 2] = h - y0; q[k + 3] = x1
-            k += 4
-        }
-        Highlight(q, hl.color, hl.text, hl.kind)
-    }
-    pg.strokes.clear(); pg.strokes.addAll(ns)
-    pg.texts.clear(); pg.texts.addAll(nt)
-    pg.highlights.clear(); pg.highlights.addAll(nh)
-    // Links: Fläche mitdrehen
-    val nl = pg.links.map { l -> PageLink(h - l.y1, l.x0, h - l.y0, l.x1, l.target, l.label) }
-    pg.links.clear(); pg.links.addAll(nl)
-    // Bilder bleiben aufrecht (wie Texte): nur die Mitte dreht mit, Größe und Zuschnitt bleiben; neue Seite ist h × w
-    val ni = pg.images.map { im ->
-        val cx = h - (im.y + im.h / 2); val cy = im.x + im.w / 2
-        val nx = (cx - im.w / 2).coerceIn(0f, max(0f, h - im.w)); val ny = (cy - im.h / 2).coerceIn(0f, max(0f, w - im.h))
-        ImageItem(im.file, nx, ny, im.w, im.h, im.cl, im.ct, im.cr, im.cb)
-    }
-    pg.images.clear(); pg.images.addAll(ni)
+    pg.turn(w, h)
     pg.marginPt = 0f; pg.marginL = 0f; pg.marginT = 0f; pg.marginB = 0f
     d.layout[d.indexOf(id)] = r.rotated(90)
     changed(listOf(id))

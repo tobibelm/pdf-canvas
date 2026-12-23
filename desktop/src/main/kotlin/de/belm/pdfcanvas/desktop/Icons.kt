@@ -13,15 +13,55 @@ import java.awt.geom.Path2D
 import java.awt.geom.RoundRectangle2D
 import javax.swing.Icon
 
-/** Farben der App (Popups.kt, dunkles Graphit). */
+/** Farben der App (Ui in Popups.kt): Hell oder Dunkel; Linien deckend statt durchscheinend (Swing-Ränder). */
 object Theme {
-    val BG = Color(0x141415)
-    val PANEL = Color(0x19191B)
-    val DESK = Color(0x1E1E21)
-    val TEXT = Color(0xEDEDED)
-    val MUTED = Color(0x85858B)
+    var dark = false; private set
+    var DEEP = Color(0); private set      // Kopfleiste
+    var PANEL = Color(0); private set     // Karten, Leisten
+    var TILE = Color(0); private set      // erhöht: Eingaben, Kacheln
+    var RAISED = Color(0); private set    // aktiv: gewähltes Werkzeug / Segment
+    var LINE = Color(0); private set
+    var LINE_STRONG = Color(0); private set
+    var TEXT = Color(0); private set
+    var TEXT2 = Color(0); private set
+    var MUTED = Color(0); private set
+    var DESK = Color(0); private set
+    var BG = Color(0); private set
+    var PRIMARY_TEXT = Color(0); private set
     val ACCENT = Color(0x7096F2)
-    val LINE = Color(0x2A2A2E)
+    val WARN = Color(0xE5A04D)
+
+    init { apply(false) }
+
+    fun apply(isDark: Boolean) {
+        dark = isDark
+        fun set(vararg c: Int) {
+            DEEP = Color(c[0]); PANEL = Color(c[1]); TILE = Color(c[2]); RAISED = Color(c[3]); LINE = Color(c[4]); LINE_STRONG = Color(c[5])
+            TEXT = Color(c[6]); TEXT2 = Color(c[7]); MUTED = Color(c[8]); DESK = Color(c[9]); BG = Color(c[10]); PRIMARY_TEXT = Color(c[11])
+        }
+        if (isDark) set(0x0F0F10, 0x19191B, 0x232325, 0x2E2E31, 0x2A2A2E, 0x3A3A3F, 0xEDEDED, 0xA1A1A6, 0x85858B, 0x1E1E21, 0x141415, 0x141415)
+        else set(0xF7F8FA, 0xFFFFFF, 0xEEF0F4, 0xDFE3EC, 0xDCDEE3, 0xC4C7CE, 0x141415, 0x525660, 0x767A85, 0xE3E6EC, 0xF3F4F7, 0xFDFDFC)
+    }
+
+    /** Werkzeugfarbe, die auf dunklen Leisten untergeht (Schwarz, dunkles Grau). */
+    fun lost(c: Color) = dark && 0.3f * c.red + 0.59f * c.green + 0.11f * c.blue < 45
+
+    /** Design wie in der App: „light“, „dark“ oder „system“ (Windows: Einstellung „App-Modus“; sonst hell). */
+    fun wantsDark(mode: String?): Boolean = when (mode) {
+        "dark" -> true
+        "light" -> false
+        else -> systemDark
+    }
+
+    private val systemDark: Boolean by lazy {
+        if (!System.getProperty("os.name", "").startsWith("Windows")) false
+        else runCatching {
+            val p = ProcessBuilder("reg", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "/v", "AppsUseLightTheme")
+                .redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText(); p.waitFor()
+            Regex("AppsUseLightTheme\\s+REG_DWORD\\s+0x0+\\b").containsMatchIn(out)
+        }.getOrDefault(false)
+    }
 }
 
 /**
@@ -29,6 +69,8 @@ object Theme {
  * [tint]: Farbe des Werkzeugs (Stift/Marker behalten ihren Farbstrich).
  */
 class LineIcon(private val size: Int = 22, var tint: (() -> Color?)? = null, private val draw: Graphics2D.() -> Unit) : Icon {
+    /** Strichfarbe (sonst Theme.TEXT), z. B. Theme.TEXT2 für Symbole in der Kopfleiste. */
+    var fg: (() -> Color)? = null
     override fun getIconWidth() = size
     override fun getIconHeight() = size
     override fun paintIcon(c: Component?, g0: Graphics, x: Int, y: Int) {
@@ -36,13 +78,14 @@ class LineIcon(private val size: Int = 22, var tint: (() -> Color?)? = null, pri
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
         g.translate(x, y); g.scale(size / 24.0, size / 24.0)
-        g.color = if (c?.isEnabled == false) Theme.MUTED else Theme.TEXT
+        g.color = if (c?.isEnabled == false) Theme.MUTED else fg?.invoke() ?: Theme.TEXT
         g.stroke = BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
         g.draw()
         tint?.invoke()?.let { col ->
-            // Farbstrich unter dem Symbol
+            // Farbstrich unter dem Symbol; dunkle Farbe auf dunkler Leiste bekommt einen hellen Rand
+            if (Theme.lost(col)) { g.color = Theme.MUTED; g.stroke = BasicStroke(4.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND); g.draw(Line2D.Float(5f, 21.6f, 19f, 21.6f)) }
             g.color = col; g.stroke = BasicStroke(3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-            g.draw(Line2D.Float(5f, 22.5f, 19f, 22.5f))
+            (if (Theme.lost(col)) 21.6f else 22.5f).let { g.draw(Line2D.Float(5f, it, 19f, it)) }
         }
         g.dispose()
     }
@@ -52,7 +95,8 @@ class LineIcon(private val size: Int = 22, var tint: (() -> Color?)? = null, pri
         private fun Graphics2D.line(x0: Float, y0: Float, x1: Float, y1: Float) = draw(Line2D.Float(x0, y0, x1, y1))
 
         fun open() = LineIcon { draw(p(3f, 6f, 9f, 6f, 11f, 8f, 21f, 8f, 21f, 19f, 3f, 19f, 3f, 6f)) }
-        fun cloud() = LineIcon { draw(GeneralPath().apply { moveTo(7f, 18f); curveTo(3f, 18f, 2f, 13f, 6f, 12f); curveTo(6f, 7f, 13f, 5f, 15f, 10f); curveTo(19f, 9f, 22f, 13f, 19f, 16f); curveTo(18.5f, 17.5f, 18f, 18f, 17f, 18f); closePath() }) }
+        fun cloudPath(g: Graphics2D) = g.draw(GeneralPath().apply { moveTo(7f, 18f); curveTo(3f, 18f, 2f, 13f, 6f, 12f); curveTo(6f, 7f, 13f, 5f, 15f, 10f); curveTo(19f, 9f, 22f, 13f, 19f, 16f); curveTo(18.5f, 17.5f, 18f, 18f, 17f, 18f); closePath() })
+        fun cloud() = LineIcon { cloudPath(this) }
         fun save() = LineIcon {
             draw(RoundRectangle2D.Float(4f, 4f, 16f, 16f, 3f, 3f)); draw(p(8f, 4f, 8f, 9f, 15f, 9f, 15f, 4f)); draw(RoundRectangle2D.Float(8f, 13f, 8f, 7f, 1f, 1f))
         }
@@ -82,6 +126,35 @@ class LineIcon(private val size: Int = 22, var tint: (() -> Color?)? = null, pri
         fun minus() = LineIcon { draw(Ellipse2D.Float(3f, 3f, 14f, 14f)); line(15f, 15f, 21f, 21f); line(7f, 10f, 13f, 10f) }
         fun plus() = LineIcon { draw(Ellipse2D.Float(3f, 3f, 14f, 14f)); line(15f, 15f, 21f, 21f); line(7f, 10f, 13f, 10f); line(10f, 7f, 10f, 13f) }
         fun fit() = LineIcon { draw(p(3f, 9f, 3f, 3f, 9f, 3f)); draw(p(15f, 3f, 21f, 3f, 21f, 9f)); draw(p(21f, 15f, 21f, 21f, 15f, 21f)); draw(p(9f, 21f, 3f, 21f, 3f, 15f)) }
+        fun search(size: Int = 18) = LineIcon(size) { draw(Ellipse2D.Float(4f, 4f, 13f, 13f)); line(15f, 15f, 20f, 20f) }
+        /** Regler wie ic_tune der App: durchbrochene Linien mit Querstrichen. */
+        fun sliders() = LineIcon {
+            line(3f, 5f, 11f, 5f); line(15f, 5f, 21f, 5f); line(15f, 3f, 15f, 7f)
+            line(3f, 12f, 7f, 12f); line(11f, 12f, 21f, 12f); line(7f, 10f, 7f, 14f)
+            line(3f, 19f, 13f, 19f); line(17f, 19f, 21f, 19f); line(17f, 17f, 17f, 21f)
+        }
+        fun more() = LineIcon(18) { for (y in listOf(5f, 12f, 19f)) fill(Ellipse2D.Float(10.6f, y - 1.4f, 2.8f, 2.8f)) }
+        fun file(size: Int = 22) = LineIcon(size) { draw(p(6f, 3f, 14f, 3f, 19f, 8f, 19f, 21f, 6f, 21f, 6f, 3f)); draw(p(14f, 3f, 14f, 8f, 19f, 8f)) }
+        fun library() = LineIcon { for ((x, y) in listOf(4f to 4f, 13f to 4f, 4f to 13f, 13f to 13f)) draw(RoundRectangle2D.Float(x, y, 7f, 7f, 2.5f, 2.5f)) }
+        /** Stecknadel (angeheftet): Kopf, Teller, Nadel. */
+        fun pin(size: Int = 22) = LineIcon(size) { draw(p(9f, 3f, 15f, 3f, 14f, 9f, 17.5f, 13f, 6.5f, 13f, 10f, 9f, 9f, 3f)); line(12f, 13f, 12f, 21f) }
+        fun add(size: Int = 22) = LineIcon(size) { line(12f, 5f, 12f, 19f); line(5f, 12f, 19f, 12f) }
+        /** Splitscreen: zwei Seiten nebeneinander. */
+        fun split() = LineIcon(20) { draw(RoundRectangle2D.Float(3f, 4f, 18f, 16f, 4f, 4f)); line(12f, 4f, 12f, 20f) }
+        fun close() = LineIcon(16) { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
+        /** Punkt am Tab: PDF noch nicht gespeichert. */
+        fun dot() = LineIcon(10) { fill(Ellipse2D.Float(4f, 4f, 16f, 16f)) }
+        /** Koffer wie „PDF-Werkzeuge“ in der App. */
+        fun toolbox() = LineIcon { draw(RoundRectangle2D.Float(3f, 7.5f, 18f, 12.5f, 3f, 3f)); draw(p(8.5f, 7.5f, 8.5f, 4f, 15.5f, 4f, 15.5f, 7.5f)); line(3f, 13f, 21f, 13f); line(12f, 11.5f, 12f, 14.5f) }
+        fun copy() = LineIcon(20) { draw(RoundRectangle2D.Float(9f, 9f, 11f, 11f, 3f, 3f)); draw(p(5f, 15f, 4f, 15f, 4f, 4f, 15f, 4f, 15f, 5f)) }
+        fun cut() = LineIcon(20) { draw(Ellipse2D.Float(3f, 3.5f, 5f, 5f)); draw(Ellipse2D.Float(3f, 15.5f, 5f, 5f)); line(7.5f, 7.5f, 20f, 19f); line(7.5f, 16.5f, 20f, 5f) }
+        fun paste() = LineIcon(20) { draw(RoundRectangle2D.Float(5f, 4.5f, 14f, 16.5f, 3f, 3f)); draw(RoundRectangle2D.Float(9f, 2.5f, 6f, 4f, 1.5f, 1.5f)) }
+        fun trash() = LineIcon(20) { line(4f, 6.5f, 20f, 6.5f); draw(p(9f, 6f, 9f, 3.5f, 15f, 3.5f, 15f, 6f)); draw(p(6f, 7f, 7f, 20.5f, 17f, 20.5f, 18f, 7f)); line(10f, 11f, 10f, 16.5f); line(14f, 11f, 14f, 16.5f) }
+        fun prev() = LineIcon(18) { draw(p(14.5f, 6f, 8.5f, 12f, 14.5f, 18f)) }
+        fun next() = LineIcon(18) { draw(p(9.5f, 6f, 15.5f, 12f, 9.5f, 18f)) }
+        fun zoomOut() = LineIcon(18) { line(6f, 12f, 18f, 12f) }
+        fun zoomIn() = LineIcon(18) { line(6f, 12f, 18f, 12f); line(12f, 6f, 12f, 18f) }
+        fun fitW() = LineIcon(18) { line(3f, 5f, 3f, 19f); line(21f, 5f, 21f, 19f); line(7f, 12f, 17f, 12f); draw(p(9.5f, 9f, 6.5f, 12f, 9.5f, 15f)); draw(p(14.5f, 9f, 17.5f, 12f, 14.5f, 15f)) }
         fun calc() = LineIcon {
             draw(RoundRectangle2D.Float(5f, 2.5f, 14f, 19f, 3f, 3f)); draw(RoundRectangle2D.Float(8f, 5.5f, 8f, 4f, 1f, 1f))
             for ((cx, cy) in listOf(9f to 13f, 12f to 13f, 15f to 13f, 9f to 17f, 12f to 17f, 15f to 17f)) fill(Ellipse2D.Float(cx - 0.9f, cy - 0.9f, 1.8f, 1.8f))

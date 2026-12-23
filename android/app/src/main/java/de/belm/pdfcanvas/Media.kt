@@ -12,12 +12,11 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.view.View
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
-import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
-import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import java.io.File
 import java.util.UUID
@@ -75,16 +74,8 @@ object ImageIn {
 
 /** Neue PDFs bauen: leeres Heft, aus Fotos, zusammenfügen. Alles mit PdfBox, Ergebnis als Datei. */
 object PdfMaker {
-    /** Seitenformate (Hochformat, pt). Quadrat hat kein Quer. */
-    val BASES = linkedMapOf(
-        "A3" to (841.89f to 1190.55f), "A4" to (595.28f to 841.89f), "A5" to (419.53f to 595.28f), "A6" to (297.64f to 419.53f),
-        "B5" to (498.90f to 708.66f), "Letter" to (612f to 792f), "Legal" to (612f to 1008f), "Quadrat" to (595.28f to 595.28f),
-    )
-
-    fun sizeOf(name: String, landscape: Boolean): PDRectangle {
-        val (w, h) = BASES[name] ?: BASES.getValue("A4")
-        return if (landscape && w != h) PDRectangle(h, w) else PDRectangle(w, h)
-    }
+    val BASES = PdfTools.BASES
+    fun sizeOf(name: String, landscape: Boolean) = PdfTools.sizeOf(name, landscape)
 
     fun blankNotebook(ctx: Context, out: File, pages: Int, size: PDRectangle, paper: Paper) {
         PDFBoxResourceLoader.init(ctx.applicationContext)
@@ -131,68 +122,46 @@ object PdfMaker {
                 if (enhance) bmp = enhanceDoc(bmp)
                 val img = File(ctx.cacheDir, "photo.jpg").also { f -> f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) } }
                 val x = img.inputStream().use { JPEGFactory.createFromStream(doc, it) }
-                val page: PDPage
-                val r: RectF
-                if (fitA4) {
-                    val land = bmp.width > bmp.height
-                    val box = if (land) PDRectangle(841.89f, 595.28f) else PDRectangle(595.28f, 841.89f)
-                    page = PDPage(box)
-                    val m = 8f * MM
-                    val k = min((box.width - 2 * m) / bmp.width, (box.height - 2 * m) / bmp.height)
-                    val w = bmp.width * k; val h = bmp.height * k
-                    r = RectF((box.width - w) / 2, (box.height - h) / 2, (box.width + w) / 2, (box.height + h) / 2)
-                } else {
-                    // 150 dpi -> natürliche Größe
-                    val w = bmp.width * 72f / 150f; val h = bmp.height * 72f / 150f
-                    page = PDPage(PDRectangle(w, h))
-                    r = RectF(0f, 0f, w, h)
-                }
-                doc.addPage(page)
-                PDPageContentStream(doc, page).use { cs -> cs.drawImage(x, r.left, r.top, r.width(), r.height()) }
+                PdfTools.imagePage(doc, x, fitA4)
                 img.delete()
             }
             doc.save(out)
         }
     }
 
-    /** Graustufen + Weißabgleich: Hintergrund wird weiß, Schrift dunkel. */
     private fun enhanceDoc(src: Bitmap): Bitmap {
         val w = src.width; val h = src.height
         val px = IntArray(w * h)
         src.getPixels(px, 0, w, 0, 0, w, h)
-        val hist = IntArray(256)
-        for (i in px.indices) {
-            val c = px[i]
-            val l = ((c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114) / 1000
-            px[i] = l; hist[l]++
-        }
-        // Weißpunkt = 90. Perzentil, Schwarzpunkt = 2. Perzentil
-        fun pct(p: Float): Int { var acc = 0; val t = (px.size * p).toInt(); for (i in 0..255) { acc += hist[i]; if (acc >= t) return i }; return 255 }
-        val lo = pct(0.02f); val hi = max(lo + 10, pct(0.90f))
-        for (i in px.indices) {
-            val v = (((px[i] - lo) * 255f) / (hi - lo)).toInt().coerceIn(0, 255)
-            px[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
-        }
+        PdfTools.whiten(px)
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
     /** Mehrere PDFs hintereinander (in der gewählten Reihenfolge). */
     fun merge(ctx: Context, out: File, sources: List<Uri>) {
-        PDFBoxResourceLoader.init(ctx.applicationContext)
-        val m = PDFMergerUtility()
         val tmps = ArrayList<File>()
         try {
             sources.forEachIndexed { i, u ->
                 val f = File(ctx.cacheDir, "merge$i.pdf").also { tmps.add(it) }
                 ctx.contentResolver.openInputStream(u).use { inp -> f.outputStream().use { o -> requireNotNull(inp) { L.t("Datei nicht lesbar") }.copyTo(o) } }
             }
-            tmps.forEach { m.addSource(it) }
-            m.destinationFileName = out.path
-            m.mergeDocuments(MemoryUsageSetting.setupTempFileOnly())
+            PdfTools.merge(ctx, tmps, out)
         } finally {
             tmps.forEach { it.delete() }
         }
     }
+}
+
+/** Bild [x] aus einer PDF höchstens [maxPx] groß als neues JPEG; [sub]: beim Einlesen nur jeden so vielten Bildpunkt (Speicher). Am PC: DesktopStubs. */
+internal fun smallerJpeg(doc: PDDocument, x: PDImageXObject, sub: Int, maxPx: Int, quality: Float): PDImageXObject? {
+    val full: Bitmap = (if (sub > 1) x.getImage(android.graphics.Rect(0, 0, x.width, x.height), sub) else x.image) ?: return null
+    var bmp = full
+    if (max(bmp.width, bmp.height) > maxPx) {
+        val k = maxPx.toFloat() / max(bmp.width, bmp.height)
+        bmp = Bitmap.createScaledBitmap(full, max(1, (bmp.width * k).toInt()), max(1, (bmp.height * k).toInt()), true)
+        if (bmp !== full) full.recycle()
+    }
+    return JPEGFactory.createFromImage(doc, bmp, quality).also { bmp.recycle() }
 }
 
 /** Kleine Vorschau eines Papiers (Muster, Farben) für die Einstellungen. */

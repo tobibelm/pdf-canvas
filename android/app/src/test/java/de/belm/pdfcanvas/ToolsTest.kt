@@ -167,7 +167,7 @@ class ToolsTest {
         PDDocument().use { d -> d.addPage(PDPage(PDRectangle.A4).apply { rotation = 90 }); d.addPage(PDPage(PDRectangle.A4)); d.save(rot) }
         val up = out("up.pdf"); PdfTools.nUp(ctx, rot, up, 2)
         PDDocument.load(up).use { assertEquals(1, it.numberOfPages); assertTrue(it.getPage(0).mediaBox.width > it.getPage(0).mediaBox.height) }
-        val rs = out("rs.pdf"); PdfTools.resize(ctx, rot, rs, android.util.SizeF(PDRectangle.A5.width, PDRectangle.A5.height), true)
+        val rs = out("rs.pdf"); PdfTools.resize(ctx, rot, rs, PDRectangle.A5, true)
         PDDocument.load(rs).use { d ->
             // gedrehte (quer wirkende) Seite bekommt ein Querformat-Blatt, die normale ein Hochformat-Blatt
             assertTrue(d.getPage(0).mediaBox.width > d.getPage(0).mediaBox.height)
@@ -247,7 +247,7 @@ class ToolsTest {
         val inp = File(dirIn, "rot-src.pdf")
         PdfTools.nUp(ctx, inp, File(dirIn, "nup2.pdf"), 2)
         PdfTools.nUp(ctx, inp, File(dirIn, "nup4.pdf"), 4)
-        PdfTools.resize(ctx, inp, File(dirIn, "a5.pdf"), android.util.SizeF(PDRectangle.A5.width, PDRectangle.A5.height), true)
+        PdfTools.resize(ctx, inp, File(dirIn, "a5.pdf"), PDRectangle.A5, true)
     }
 
     private fun unzip(b: ByteArray): Map<String, ByteArray> {

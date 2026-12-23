@@ -23,8 +23,8 @@ class BugHunt042Test {
         store.saveInk(d.toJsonText(5_000_000_000_000L), sha)
         val r = store.restamped(old, sha)
         assertTrue(inkSavedIn(r) > 5_000_000_000_000L)
-        // sonst unverändert: dieselben Notizen, „saved“ bleibt der letzte Schlüssel
-        assertEquals(old.substringBefore("\"saved\""), r.substringBefore("\"saved\""))
+        // sonst unverändert: dieselben Notizen, „saved“ bleibt der letzte Schlüssel; der ersetzte Stand zählt als bekannt
+        assertTrue(NoteMerge.sameNotes(old, r)); assertTrue(NoteMerge.seenIn(r)!!.containsAll(listOf(1000L, 5_000_000_000_000L)))
         assertTrue(r.trimEnd().endsWith("}") && Regex("\"saved\":\\d+}$").containsMatchIn(r))
         try { store.restamped("{\"schema\":3,\"pages\":{", sha); fail("kaputte Notizen dürfen nicht durchgehen") } catch (_: Exception) {}
     }

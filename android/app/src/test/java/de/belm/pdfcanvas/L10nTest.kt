@@ -40,11 +40,18 @@ class L10nTest {
 
     @Test fun keineWiderspruechlichenDoppel() {
         // derselbe deutsche Text in zwei Wörterbüchern mit verschiedener Übersetzung: das spätere gewänne still
-        val maps = listOf(EN_CORE, EN_LIB, EN_MENUS, EN_SAVE, EN_CALC, EN_EDITOR, EN_MISC)
+        val maps = listOf(EN_CORE, EN_LIB, EN_MENUS, EN_SAVE, EN_CALC, EN_EDITOR, EN_MISC, EN_PC)
         val seen = HashMap<String, String>()
         val bad = ArrayList<String>()
         for (m in maps) for ((k, v) in m) { val old = seen.put(k, v); if (old != null && old != v) bad.add("$k: $old / $v") }
         assertTrue("Verschiedene Übersetzungen:\n" + bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    /** Technische Meldungen: bekannte Fälle in eigenen Worten, sonst als technisch gekennzeichnet; eigene Texte bleiben. */
+    @Test fun systemFehlerWerdenErklaert() {
+        assertEquals("Technischer Fehler: Connection reset, read failed", java.io.IOException("Connection reset, read failed").deutsch())
+        assertEquals("Kein Zugriff – ist die Datei noch in einem anderen Programm offen?", java.nio.file.AccessDeniedException("x.pdf").deutsch())
+        assertEquals("Gespeicherte PDF hat keine Seiten", IllegalStateException("Gespeicherte PDF hat keine Seiten").deutsch())
     }
 
     @Test fun deutschBleibtDeutsch() {

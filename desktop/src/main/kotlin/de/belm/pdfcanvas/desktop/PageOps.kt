@@ -1,13 +1,10 @@
 package de.belm.pdfcanvas.desktop
 
-import de.belm.pdfcanvas.Highlight
-import de.belm.pdfcanvas.ImageItem
 import de.belm.pdfcanvas.L
 import de.belm.pdfcanvas.MM
-import de.belm.pdfcanvas.PageLink
 import de.belm.pdfcanvas.PageRef
 import de.belm.pdfcanvas.Paper
-import de.belm.pdfcanvas.Stroke
+import de.belm.pdfcanvas.turn
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -27,6 +24,7 @@ object PageOps {
 
     /** Ränder (pt) setzen; wo Notizen stehen, wird nur so weit wie möglich verkleinert. */
     fun setMargins(v: PageView, pages: Collection<Int>, l: Float, t: Float, r: Float, b: Float, paper: Paper?): String {
+        v.settle()
         val d = v.doc
         var limited = 0
         for (p in pages) {
@@ -50,6 +48,7 @@ object PageOps {
 
     /** Leere Seite(n) nach [after] einfügen, in der Größe der Seite dort. */
     fun insertBlank(v: PageView, after: Int, paper: Paper, count: Int = 1) {
+        v.settle()
         val d = v.doc
         val ref = after.coerceIn(0, max(0, v.sizes.size - 1))
         val (w, h) = v.sizes.getOrElse(ref) { 595f to 842f }
@@ -61,6 +60,7 @@ object PageOps {
     }
 
     fun deletePage(v: PageView, p: Int): Boolean {
+        v.settle()
         val d = v.doc
         if (d.layout.size <= 1 || p !in d.layout.indices) return false
         v.history.touchLayout(d)
@@ -71,6 +71,7 @@ object PageOps {
     }
 
     fun movePage(v: PageView, from: Int, to: Int) {
+        v.settle()
         val d = v.doc
         if (from !in d.layout.indices) return
         val t = to.coerceIn(0, d.layout.size - 1)
@@ -83,6 +84,7 @@ object PageOps {
 
     /** Alle Notizen der Seite entfernen (Rückgängig möglich; vor dem nächsten Speichern wird gesichert). */
     fun clearPage(v: PageView, p: Int): Boolean {
+        v.settle()
         val d = v.doc; val id = v.pid(p); val pg = d.page(id)
         if (!pg.hasContent) return false
         v.history.touch(d, id)
@@ -94,6 +96,7 @@ object PageOps {
 
     /** Papier einer eingefügten Seite ändern (PDF-Seiten haben ihr Muster fest in der Datei). */
     fun setPagePaper(v: PageView, p: Int, paper: Paper): Boolean {
+        v.settle()
         val d = v.doc; val r = d.layout.getOrNull(p) ?: return false
         if (!r.blank) return false
         v.history.touchLayout(d)
@@ -104,6 +107,7 @@ object PageOps {
 
     /** Seite um 90° im Uhrzeigersinn drehen – Notizen drehen mit (wie rotatePage der App). */
     fun rotatePage(v: PageView, p: Int): String {
+        v.settle()
         val d = v.doc
         val r = v.refs.getOrNull(p) ?: return ""
         val id = r.id; val pg = d.page(id)
@@ -112,26 +116,7 @@ object PageOps {
         if (cb != null && (cb.left < -0.5f || cb.top < -0.5f || cb.right > w + 0.5f || cb.bottom > h + 0.5f))
             return L.t("Seite {0}: Im Rand stehen Notizen – zum Drehen erst in die Seite schieben", p + 1)
         v.history.touchLayout(d); v.history.touch(d, id)
-        // Anzeige (x, y) -> gedreht (h - y, x)
-        val ns = pg.strokes.map { s ->
-            val pts = FloatArray(3 * s.n)
-            for (k in 0 until s.n) { pts[3 * k] = h - s.y(k); pts[3 * k + 1] = s.x(k); pts[3 * k + 2] = s.w(k) }
-            Stroke(s.tool, s.color, pts, s.n, s.shape, s.fill, s.dash)
-        }
-        val nt = pg.texts.map { t -> val b = t.bounds(); val cx = h - b.centerY(); val cy = b.centerX(); t.at(cx - b.width() / 2, cy - b.height() / 2) }
-        val nh = pg.highlights.map { hl ->
-            val q = FloatArray(hl.rects.size); var k = 0
-            while (k + 3 < q.size) { val x0 = hl.rects[k]; val y0 = hl.rects[k + 1]; val x1 = hl.rects[k + 2]; val y1 = hl.rects[k + 3]; q[k] = h - y1; q[k + 1] = x0; q[k + 2] = h - y0; q[k + 3] = x1; k += 4 }
-            Highlight(q, hl.color, hl.text, hl.kind)
-        }
-        val nl = pg.links.map { l -> PageLink(h - l.y1, l.x0, h - l.y0, l.x1, l.target, l.label) }
-        val ni = pg.images.map { im ->
-            val cx = h - (im.y + im.h / 2); val cy = im.x + im.w / 2
-            val nx = (cx - im.w / 2).coerceIn(0f, max(0f, h - im.w)); val ny = (cy - im.h / 2).coerceIn(0f, max(0f, w - im.h))
-            ImageItem(im.file, nx, ny, im.w, im.h, im.cl, im.ct, im.cr, im.cb)
-        }
-        pg.strokes.clear(); pg.strokes.addAll(ns); pg.texts.clear(); pg.texts.addAll(nt); pg.highlights.clear(); pg.highlights.addAll(nh)
-        pg.links.clear(); pg.links.addAll(nl); pg.images.clear(); pg.images.addAll(ni)
+        pg.turn(w, h)
         pg.marginPt = 0f; pg.marginL = 0f; pg.marginT = 0f; pg.marginB = 0f
         d.layout[p] = r.rotated(90)
         v.history.commit(d); v.layoutChanged()

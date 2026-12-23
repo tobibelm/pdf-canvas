@@ -81,7 +81,7 @@ fun DocumentView.addTextCentered(t: TextBox): Int {
     val e = ext(p)
     val x = ((width / 2f - tx) / scale - lefts[p] - b.width() / 2).coerceIn(e.left + 4f, max(e.left + 4f, e.right - b.width() - 4f))
     val y = ((height / 2f - ty) / scale - tops[p] - b.height() / 2).coerceIn(e.top + 4f, max(e.top + 4f, e.bottom - b.height() - 4f))
-    addTextBox(p, t.at(x, y))
+    addTextBox(p, freeSpot(t.at(x, y), doc?.peek(pid(p))?.texts?.map { it.bounds() }.orEmpty(), e.bottom - 4f))
     return p
 }
 
@@ -270,7 +270,7 @@ fun DocumentView.recolorSelection(color: Int, kind: String?) {
     val pg = d.page(id)
     val ns = s.strokes.map { st ->
         if (kind != null && kindOf(st) != kind) st
-        else Stroke(st.tool, (color and 0xFFFFFF) or (st.color and 0xFF000000.toInt()), st.pts.copyOf(3 * st.n), st.n, st.shape, st.fill, st.dash)
+        else Stroke(st.tool, (color and 0xFFFFFF) or (st.color and 0xFF000000.toInt()), st.pts.copyOf(3 * st.n), st.n, st.shape, refill(st, color), st.dash)
             .also { pg.strokes.indexOf(st).let { k -> if (k >= 0) pg.strokes[k] = it } }
     }
     val nt = s.texts.map { t -> if (kind != null && kind != "text") t else t.recolored(color).also { pg.texts.indexOf(t).let { k -> if (k >= 0) pg.texts[k] = it } } }
@@ -299,7 +299,7 @@ fun DocumentView.recolorSelection(color: Int) {
     val ns = s.strokes.map { st ->
         // Deckkraft bleibt (Marker bleibt durchscheinend), nur der Farbton wechselt
         val c = (color and 0xFFFFFF) or (st.color and 0xFF000000.toInt())
-        Stroke(st.tool, c, st.pts.copyOf(3 * st.n), st.n, st.shape, st.fill, st.dash).also { pg.strokes.indexOf(st).let { k -> if (k >= 0) pg.strokes[k] = it } }
+        Stroke(st.tool, c, st.pts.copyOf(3 * st.n), st.n, st.shape, refill(st, color), st.dash).also { pg.strokes.indexOf(st).let { k -> if (k >= 0) pg.strokes[k] = it } }
     }
     val nt = s.texts.map { t -> t.recolored(color).also { pg.texts.indexOf(t).let { k -> if (k >= 0) pg.texts[k] = it } } }
     val nh = recolorHighlights(pg, s.highlights, color, true)
@@ -868,12 +868,21 @@ internal fun DocumentView.hiliteRects(a: Int, b: Int, chars: List<CharBox> = hiC
     if (a < 0 || b < 0) return FloatArray(0)
     val lo = min(a, b); val hi = max(a, b)
     val out = ArrayList<Float>()
+    // quer stehender Text (gedrehte Seite): die Zeile läuft senkrecht
+    var v = 0
+    for (i in lo until hi) {
+        val p = chars[i]; val q = chars[i + 1]
+        if (!p.ch.isWhitespace() && !q.ch.isWhitespace()) v += if (abs(q.y0 + q.y1 - p.y0 - p.y1) > abs(q.x0 + q.x1 - p.x0 - p.x1)) 1 else -1
+    }
+    val vert = v > 0
     var x0 = 0f; var y0 = 0f; var x1 = 0f; var y1 = 0f; var open = false
     for (i in lo..hi) {
         val c = chars[i]
         // gleiche Zeile und kein großer Sprung (sonst z. B. Beschriftung in einer Grafik daneben: eigenes Rechteck)
-        if (open && abs((c.y0 + c.y1) / 2 - (y0 + y1) / 2) < (y1 - y0) * 0.5f && c.x0 >= x0 - 2f && c.x0 - x1 < (y1 - y0) * 1.5f) {
-            x1 = max(x1, c.x1); y0 = min(y0, c.y0); y1 = max(y1, c.y1)
+        val same = if (vert) abs((c.x0 + c.x1) / 2 - (x0 + x1) / 2) < (x1 - x0) * 0.5f && max(c.y0 - y1, y0 - c.y1) < (x1 - x0) * 1.5f
+            else abs((c.y0 + c.y1) / 2 - (y0 + y1) / 2) < (y1 - y0) * 0.5f && c.x0 >= x0 - 2f && c.x0 - x1 < (y1 - y0) * 1.5f
+        if (open && same) {
+            x0 = min(x0, c.x0); x1 = max(x1, c.x1); y0 = min(y0, c.y0); y1 = max(y1, c.y1)
         } else {
             if (open) { out.add(x0); out.add(y0); out.add(x1); out.add(y1) }
             open = false

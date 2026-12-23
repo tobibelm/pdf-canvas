@@ -264,6 +264,18 @@ object PdfExporter {
         return out
     }
 
+    /**
+     * Herkunft und mitgereiste Notizen entfernen: Was ein PDF-Werkzeug daraus macht, ist ein eigenes Dokument – mit den Angaben
+     * öffnete sich beim nächsten Mal wieder das alte statt des Ergebnisses. Striche und Texte in den Seiten bleiben.
+     */
+    fun forget(doc: PDDocument) {
+        for (k in listOf(SOURCE_KEY, BASE_KEY)) doc.documentInformation.cosObject.removeItem(COSName.getPDFName(k))
+        val names = doc.documentCatalog.names ?: return
+        val all = names.embeddedFiles?.let { attachments(it) } ?: return
+        val keep = all.filterKeys { !it.startsWith("PDF Canvas - ") }
+        if (keep.size < all.size) names.embeddedFiles = if (keep.isEmpty()) null else PDEmbeddedFilesNameTreeNode().also { it.names = keep }
+    }
+
     /** Alle Anhänge eines Namensbaums, auch aus Unterknoten (kids) beliebiger Tiefe. */
     private fun attachments(node: PDNameTreeNode<PDComplexFileSpecification>, depth: Int = 0): HashMap<String, PDComplexFileSpecification> {
         val out = HashMap<String, PDComplexFileSpecification>()

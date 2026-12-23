@@ -97,4 +97,46 @@ class CloudSyncTest {
             File(root, "Uni/$name").delete()
         }
     }
+
+    /** Fremde Kopie, alter Stand nach Neuerem, „meine behalten“ und unveränderte Notizen: nichts verschwindet still. */
+    @Test fun serverCopiesAreNotLostOrReplacedByOlderNotes() {
+        if (url == null || root == null) return
+        NcSecrets.keyFile = File(tmp, "key.bin")
+        val n = System.nanoTime()
+        File(root, "Uni").mkdirs()
+        val f = File(root, "Uni/u-$n.pdf"); PDDocument().use { d -> d.addPage(PDPage()); d.save(f) }
+        val max = File(root, "Uni/max-$n.pdf"); f.copyTo(max)
+        try {
+            val (ca, sa) = device("a"); val (cb, sb) = device("b")
+            val a = open(ca, sa, "/Uni/u-$n.pdf")
+            Nextcloud.chooseMode(ca, a.sha, Nextcloud.Mode.ORIGINAL)
+            edit(a) { page(0).strokes.add(line(10f)) }
+            val old = sa.inkJson(a.sha)!!
+            CloudSync.pushPdf(a)
+            // alter Stand, der noch auf die Sperre gewartet hat, ersetzt den neuen nicht
+            edit(a) { page(0).strokes.add(line(20f)) }; CloudSync.pushNotes(a)
+            assertEquals(true, Nextcloud.pushInk(ca, a.sha, old))
+            assertEquals(sa.inkJson(a.sha), Nextcloud.pullInk(ca, a.sha)!!.json)
+            // noch einmal speichern ohne Änderung: gleicher Stempel
+            val t = sa.inkSavedAt(a.sha); CloudSync.pushPdf(a); assertEquals(t, sa.inkSavedAt(a.sha))
+
+            // „Diese hier behalten“: die Fassung des Servers bleibt als frühere Fassung
+            val b = open(cb, sb, "/Uni/u-$n.pdf")
+            edit(b) { page(0).strokes.add(line(777f)) }; CloudSync.pushNotes(b)
+            edit(a) { page(0).strokes.add(line(30f)) }
+            CloudSync.pushPdf(a, force = true)
+            assertEquals(true, sa.versions(a.sha).any { it.second.readText().contains("777") })
+            a.close()
+
+            // Kopie von jemand anderem im selben Konto: Verknüpfung und Notizen bleiben, deren Datei auch
+            val c2 = Context(File(tmp, "max")).also { Fonts.init(it) }
+            DocSession.open(c2, Store(c2), max).apply { doc.page(0).strokes.add(line(500f)); savePdf(); close() }
+            val bytes = max.readBytes()
+            val m = CloudSync.open(ca, sa, "", "/Uni/max-$n.pdf")
+            assertEquals(setOf(10f, 20f, 30f), xs(m.doc))
+            assertEquals("/Uni/u-$n.pdf", Nextcloud.link(ca, m.sha)!!.path)
+            CloudSync.pushPdf(m); m.close()
+            assertEquals(true, bytes.contentEquals(max.readBytes()))
+        } finally { f.delete(); max.delete() }
+    }
 }

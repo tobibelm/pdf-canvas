@@ -4,7 +4,7 @@
 **und daneben/daneben-fließend Aufgaben rechnen** — Ergebnis bleibt ein PDF, das
 auf dem PC in jedem Viewer aufgeht.
 
-Status: **Android-App und PC-Version 0.42.0 (2026-12-18)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
+Status: **Android-App und PC-Version 0.43.0 (2026-12-23)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
 offene Punkte und Bauen/Testen: **[docs/08-STAND-UEBERGABE.md](docs/08-STAND-UEBERGABE.md)** (Einstieg für
 Menschen und andere KIs). Änderungen je Version: Abschnitte „Neu in …“ unten.
 
@@ -120,6 +120,39 @@ dahinter** (Xournal++-Stil). Danach Android-MVP gegen `~/toolchains/apkbuild`.
 R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über die vorhandene App). `gradlew assembleRelease`
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
+
+### Neu in 0.43.0
+
+Bitte auf **allen** Geräten aktualisieren: Der neue Schutz beim gleichzeitigen Schreiben wirkt erst, wenn Tablet und PC ihn haben.
+
+**PC – neu:**
+- Aussehen und Startseite wie die App: Kacheln mit Vorschau, Dokumente anheften, Ordner verknüpfen, schwebende Leisten, Hell/Dunkel/Wie System, Papierkorb, alles auch auf Englisch.
+- Mehrere Dokumente als Tabs, zwei nebeneinander (Splitscreen); ein zweiter Doppelklick auf eine PDF öffnet sie im selben Fenster.
+- Screenshots, Bilder und Text mit Strg+V einfügen; PDFs und Bilder ins Fenster ziehen.
+- PDF-Werkzeuge wie in der App (Menü „PDF-Werkzeuge“), mit Vorschau; das Ergebnis ist immer eine neue Datei.
+- Hinweis auf neue Versionen (Startseite, Menü „Hilfe“).
+
+**PC und App – nichts geht verloren:**
+- Zwei Geräte haben gleichzeitig geschrieben (eins ohne Netz) und das Sync-Programm lässt nur eine Fassung in der Datei: Bisher galten die
+  Striche des anderen Geräts als gelöscht, oder die Datei wurde bei nachgehender Uhr still überschrieben. Jetzt merkt sich jeder Stand,
+  aus welchen er entstanden ist, und beides wird zusammengeführt.
+- Eine annotierte Kopie von jemand anderem wird nie zum Speicherziel; ein unbekannter Stand der Datei führt zu einer Frage statt zum Überschreiben.
+- PC: Eine umbenannte oder verschobene PDF wird dort gespeichert, wo sie jetzt liegt (bisher entstand die alte Datei neu). Ist die annotierte Kopie weg,
+  wird wieder gefragt, statt das Original zu überschreiben.
+- PC: Lässt sich die PDF nicht schreiben (z. B. noch im Adobe Reader offen), sagt ein Fenster warum, mit „Nochmal versuchen“ und
+  „Als Kopie speichern“ (bisher stand es nur klein in der Statuszeile). Auch ein gescheiterter Export oder Druck wird als Fenster gemeldet.
+- Beim Zusammenführen: Wurde eine Seite auf einem Gerät gedreht und auf dem anderen beschrieben, dreht das Geschriebene mit; eine auf dem
+  anderen Gerät geänderte Seitenreihenfolge bleibt.
+
+**Sicherheit (PC, auch 0.42.0 betroffen):** Text aus einer PDF, vom Server oder aus Dateinamen, der mit `<html>` beginnt, wurde als HTML gedeutet.
+Eine präparierte PDF konnte so unbemerkt eine Adresse im Netz abrufen, sobald man ihr Inhaltsverzeichnis öffnete. Solcher Text bleibt jetzt überall Text.
+
+**PDF-Werkzeuge (App und PC):** gehen auch bei PDFs mit „Bearbeiten verboten“; „Seiten pro Blatt“ und „Seitengröße“ behalten Handschrift und Formularinhalte;
+„Komprimieren“ lässt dünne Linien in Bildern stehen; Ergebnisse gelten als eigenes Dokument; „€“ im Passwort.
+
+**Weitere Fehler:** Text markieren auf Seiten mit quer stehendem Text; Rechner-Ergebnisse liegen nicht mehr aufeinander; am PC: zweite sichtbare Seite blieb
+manchmal leer, Abstürze beim Rückgängig während des Zeichnens, starker Zoom, Emoji löschen. Fehlermeldungen sind verständlicher (Passwort, kaputte oder gesperrte Datei),
+englische Systemmeldungen als „Technischer Fehler“ gekennzeichnet.
 
 ### Neu in 0.42.0
 

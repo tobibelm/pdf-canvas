@@ -7,6 +7,7 @@ import de.belm.pdfcanvas.L
 import de.belm.pdfcanvas.Nextcloud
 import de.belm.pdfcanvas.NoteMerge
 import de.belm.pdfcanvas.Store
+import de.belm.pdfcanvas.deutsch
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
@@ -35,65 +36,123 @@ import javax.swing.filechooser.FileNameExtensionFilter
 
 fun main(args: Array<String>) {
     System.setProperty("sun.java2d.uiScale.enabled", "true")
-    setupLook()
     val ctx = Context()
+    val files = args.map { File(it).absoluteFile }
+    // läuft schon ein Fenster, öffnet es die Dateien als Tabs
+    val handover = Handover(File(ctx.baseDir, "open"))
+    if (files.isNotEmpty() && !handover.claim() && handover.send(files)) return
+    setupLook(Theme.wantsDark(design(ctx)))
     L.init(ctx)
     Fonts.init(ctx)
-    SwingUtilities.invokeLater { MainWindow(ctx, Store(ctx)).apply { isVisible = true; args.firstOrNull()?.let { open(File(it)) } } }
+    SwingUtilities.invokeLater { MainWindow(ctx, Store(ctx), handover).apply { isVisible = true; files.forEach(::open) } }
 }
 
-/** Dunkles Graphit mit Akzent-Blau wie die App (FlatLaf). */
-fun setupLook() {
-    com.formdev.flatlaf.FlatDarkLaf.setup()
+/** Gewähltes Design (wie „Design“ in der App, Standard hell). */
+fun design(ctx: Context): String = ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).getString("design", "light") ?: "light"
+
+/** Hell oder dunkles Graphit, Akzent-Blau, runde Ecken wie die App (FlatLaf). Wechsel zur Laufzeit: danach FlatLaf.updateUI(). */
+fun setupLook(dark: Boolean = false) {
+    Theme.apply(dark)
+    if (dark) com.formdev.flatlaf.FlatDarkLaf.setup() else com.formdev.flatlaf.FlatLightLaf.setup()
     fun c(x: Color) = javax.swing.plaf.ColorUIResource(x)
     mapOf(
-        "Panel.background" to c(Theme.PANEL), "RootPane.background" to c(Theme.PANEL), "Component.accentColor" to c(Theme.ACCENT),
-        "Component.focusColor" to c(Theme.ACCENT), "Button.background" to c(Theme.PANEL), "Button.borderColor" to c(Theme.PANEL),
-        "ToggleButton.background" to c(Theme.PANEL), "ToggleButton.selectedBackground" to c(Color(0x2A3550)),
-        "ToggleButton.selectedForeground" to c(Theme.TEXT), "Label.foreground" to c(Theme.TEXT), "TextField.background" to c(Theme.BG),
-        "List.background" to c(Theme.BG), "List.selectionBackground" to c(Color(0x2A3550)), "OptionPane.background" to c(Theme.PANEL),
-        "ToolTip.background" to c(Theme.DESK), "ComboBox.background" to c(Theme.BG), "Spinner.background" to c(Theme.BG),
+        "Panel.background" to c(Theme.PANEL), "RootPane.background" to c(Theme.DEEP), "Component.accentColor" to c(Theme.ACCENT),
+        "Component.focusColor" to c(Theme.ACCENT), "Button.background" to c(Theme.TILE), "Button.borderColor" to c(Theme.LINE),
+        "Button.foreground" to c(Theme.TEXT), "Button.default.background" to c(Theme.TEXT), "Button.default.foreground" to c(Theme.PRIMARY_TEXT),
+        // (das helle FlatLaf färbt den Knopf mit Fokus hellblau: weiße Schrift darauf war unlesbar)
+        "Button.default.focusedBackground" to c(Theme.TEXT), "PasswordField.background" to c(Theme.TILE),
+        "Button.default.borderColor" to c(Theme.TEXT), "Button.default.focusedBorderColor" to c(Theme.ACCENT),
+        "ToggleButton.background" to c(Theme.PANEL), "ToggleButton.selectedBackground" to c(Theme.RAISED),
+        "ToggleButton.selectedForeground" to c(Theme.TEXT), "Label.foreground" to c(Theme.TEXT), "TextField.background" to c(Theme.TILE),
+        "TextField.foreground" to c(Theme.TEXT), "FormattedTextField.background" to c(Theme.TILE), "TextArea.background" to c(Theme.TILE),
+        "List.background" to c(Theme.PANEL), "List.selectionBackground" to c(Theme.RAISED), "List.selectionForeground" to c(Theme.TEXT),
+        "OptionPane.background" to c(Theme.PANEL), "ToolTip.background" to c(Theme.TILE), "ToolTip.foreground" to c(Theme.TEXT),
+        "ComboBox.background" to c(Theme.TILE), "Spinner.background" to c(Theme.TILE), "Component.borderColor" to c(Theme.LINE),
+        "PopupMenu.background" to c(Theme.PANEL), "MenuItem.background" to c(Theme.PANEL), "Menu.background" to c(Theme.PANEL),
+        "MenuItem.selectionBackground" to c(Theme.RAISED), "Menu.selectionBackground" to c(Theme.RAISED), "MenuItem.selectionForeground" to c(Theme.TEXT),
+        "Menu.selectionForeground" to c(Theme.TEXT), "MenuBar.background" to c(Theme.DEEP), "TitlePane.background" to c(Theme.DEEP),
+        "TitlePane.inactiveBackground" to c(Theme.DEEP), "PopupMenu.borderColor" to c(Theme.LINE), "Separator.foreground" to c(Theme.LINE),
+        "ScrollPane.background" to c(Theme.BG), "Viewport.background" to c(Theme.BG), "ScrollBar.track" to c(Theme.BG),
+        "ScrollBar.thumb" to c(Theme.LINE_STRONG), "Dialog.background" to c(Theme.PANEL), "CheckBox.background" to c(Theme.PANEL),
     ).forEach { (k, v) -> UIManager.put(k, v) }
-    UIManager.put("Button.arc", 10); UIManager.put("ToggleButton.arc", 10); UIManager.put("Component.arc", 8)
-    UIManager.put("Button.toolbar.hoverBackground", Color(0x26262A))
+    UIManager.put("Button.arc", 10); UIManager.put("ToggleButton.arc", 10); UIManager.put("Component.arc", 10); UIManager.put("TextComponent.arc", 10)
+    UIManager.put("PopupMenu.arc", 12); UIManager.put("ScrollBar.thumbArc", 999); UIManager.put("ScrollBar.width", 10)
+    UIManager.put("MenuItem.selectionArc", 8); UIManager.put("Button.toolbar.hoverBackground", Theme.TILE)
+    UIManager.put("Slider.trackValueColor", Theme.ACCENT); UIManager.put("Slider.thumbColor", Theme.TEXT); UIManager.put("Slider.trackColor", Theme.LINE)
+    UIManager.put("Slider.hoverThumbColor", Theme.TEXT); UIManager.put("Slider.pressedThumbColor", Theme.TEXT); UIManager.put("Slider.trackWidth", 3); UIManager.put("Slider.thumbSize", Dimension(15, 15))
+    UIManager.put("Button.toolbar.selectedBackground", Theme.RAISED); UIManager.put("TitlePane.unifiedBackground", true)
+    for (k in listOf("LabelUI", "ToolTipUI")) UIManager.put(k, PlainUI::class.java.name)
+    mapOf("background" to Theme.DEEP, "selectedBackground" to Theme.PANEL, "hoverColor" to Theme.RAISED, "focusColor" to Theme.PANEL, "underlineColor" to Theme.ACCENT,
+        "foreground" to Theme.TEXT2, "selectedForeground" to Theme.TEXT, "tabSeparatorColor" to Theme.LINE, "contentAreaColor" to Theme.LINE).forEach { (k, v) -> UIManager.put("TabbedPane.$k", c(v)) }
+    UIManager.put("TabbedPane.tabHeight", 34); UIManager.put("TabbedPane.showTabSeparators", true); UIManager.put("TabbedPane.tabInsets", java.awt.Insets(4, 12, 4, 10))
     com.formdev.flatlaf.FlatLaf.updateUI()
 }
 
 /**
- * Ein Fenster, ein Dokument. Notizen werden 1,5 s nach der letzten Änderung gesichert (wie in der App) und beim Schließen;
- * die PDF beim Speichern (Strg+S) und beim Schließen. WebDAV-Dokumente laden die Notizen ~15 s nach der letzten Änderung hoch.
+ * Das Fenster: alle offenen Dokumente als Tabs (wie in der App), eins oder zwei davon im Bild (Splitscreen), sonst die Bibliothek.
+ * Sichern, Speichern und WebDAV macht jedes Dokument für sich ([OpenDoc]).
  */
-class MainWindow(private val ctx: Context, private val store: Store) : JFrame("PDF Canvas") {
-    private var view: PageView? = null
-    private var pdf: PdfPages? = null
-    private var session: DocSession? = null
-    private var file: File? = null
-    /** Notizen ungesichert / PDF ungespeichert. */
-    private var dirty = false
-    private var pdfDirty = false
+class MainWindow internal constructor(private val ctx: Context, private val store: Store, handover: Handover? = null, private val updates: NewVersion = NewVersion(ctx)) : JFrame("PDF Canvas") {
+    /** Offene Dokumente in der Reihenfolge der Tabs. */
+    internal val docs = ArrayList<OpenDoc>()
+    /** Links und rechts im Bild (ohne Splitscreen eins); bleibt gemerkt, solange die Bibliothek davor liegt. */
+    internal var panes = emptyList<OpenDoc>(); private set
+    /** Das bediente Dokument; null = Bibliothek. */
+    internal var cur: OpenDoc? = null; private set
+    internal val view get() = cur?.view
+    /** Splitscreen mit nur einem offenen Dokument: das nächste geöffnete erscheint rechts neben diesem. */
+    private var beside: OpenDoc? = null
+    private var uses = 0
+    private val tools = Tools().apply { load(ctx) }
     private val status = JLabel(" ")
     private val pageLabel = JLabel(" ")
-    private val saveTimer = Timer(1500) { saveNow() }.apply { isRepeats = false }
-    /** WebDAV: Notizen ~15 s nach der letzten Änderung hochladen (wie die App). */
-    private val cloudTimer = Timer(15000) { pushNotesLater() }.apply { isRepeats = false }
     /** Ein Netz-Auftrag nach dem anderen (wie Nextcloud.ioLock in der App). */
-    private val cloudIo = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "cloud").apply { isDaemon = true } }
-    private val bar = JPanel(WrapLayout(FlowLayout.LEFT, 4, 4))
+    internal val cloudIo = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "cloud").apply { isDaemon = true } }
+    private val bar = Floating(WrapLayout(FlowLayout.LEFT, 1, 3))
+    /** Einstellungen des Werkzeugs unter der Leiste (Klick auf das gewählte Werkzeug, wie in der App). */
+    internal val panel = Floating(ColumnsLayout(), padV = 8)
+    private val note = Floating(BorderLayout(), 18f, 4, 8)
+    private val nav = Floating(FlowLayout(FlowLayout.CENTER, 0, 0), 18f, 0, 4)
+    private val zoomLabel = JLabel(" ", JLabel.CENTER)
+    internal lateinit var undoBtn: JButton
+    private lateinit var redoBtn: JButton
+    private var curTool = PcTool.PEN
+    /** Regler: erst sichern, wenn man kurz stillhält (jedes Sichern schreibt bis auf die Platte). */
+    private val toolTimer = Timer(400) { tools.save(ctx) }.apply { isRepeats = false }
+    /** Zuletzt gezeigte Einstellungen – das Panel wird nur neu gebaut, wenn es nötig ist. */
+    private var chip: Chip? = null
     private val toolGroup = ButtonGroup()
-    private val kindBox = javax.swing.JComboBox(KINDS.map { L.t(it.second) }.toTypedArray())
-    private val sizeBox = javax.swing.JSpinner(javax.swing.SpinnerNumberModel(12.0, 4.0, 96.0, 1.0))
     private var calc: CalcWindow? = null
     /** Nachtmodus (gemerkt); vor init deklariert, weil das Menü ihn beim Aufbau setzt. */
     private var night = false
-    private val toolButtons = HashMap<PcTool, JToggleButton>()
+    /** Menüpunkte, die ein offenes Dokument brauchen; vor init deklariert (siehe [night]). */
+    private val docItems = ArrayList<javax.swing.JMenuItem>()
+    internal val toolButtons = HashMap<PcTool, JToggleButton>()
     /** Einstellungen des gewählten Werkzeugs in der Leiste. */
-    private val options = JPanel(FlowLayout(FlowLayout.LEFT, 4, 0))
-    /** Startseite (zuletzt geöffnet), solange kein Dokument offen ist. */
-    private val start = JPanel(BorderLayout())
+    private val options = JPanel(FlowLayout(FlowLayout.LEFT, 1, 0))
+    /** Startseite (Bibliothek wie in der App), solange kein Dokument offen ist. */
+    private var library: Library? = null
+    /** Dokument mit schwebender Leiste, Panel, Status und Seitenanzeige (wie in der App). */
+    internal val stage = Stage(bar, panel, note, status, nav)
+    /** Tabs über Dokument und Bibliothek (ihre Seiten sind leer, die Dokument-Fläche liegt darunter); ohne offenes Dokument unsichtbar. */
+    internal val tabs = object : javax.swing.JTabbedPane(TOP, SCROLL_TAB_LAYOUT) {
+        /** Sonst wechselt jede Maustaste den Tab: die mittlere schließt, die rechte öffnet das Menü. */
+        override fun processMouseEvent(e: java.awt.event.MouseEvent) {
+            if (e.button <= java.awt.event.MouseEvent.BUTTON1) { super.processMouseEvent(e); return }
+            val d = docs.getOrNull(indexAtLocation(e.x, e.y)) ?: return
+            if (e.id == java.awt.event.MouseEvent.MOUSE_RELEASED) if (SwingUtilities.isMiddleMouseButton(e)) closeDoc(d) else tabMenu(d).show(this, e.x, e.y)
+        }
+    }
+    /** Eigene Änderungen an der Tab-Leiste sind kein Klick. */
+    private var tabSync = false
+    private val splitBtn = JToggleButton(LineIcon.split())
+    private val banner = JPanel(BorderLayout()).apply { isVisible = false }
 
-    private fun calcWindow() = calc ?: CalcWindow(this, ctx, { s -> view?.insertText(s) }) { f ->
+    internal val pdfTools = PdfToolsPc(this, ctx)
+    internal fun calcWindow() = calc ?: CalcWindow(this, ctx, { s -> view?.insertText(s); view != null }) { f ->
         // „plot …“: Graph der Funktion mitten auf die Seite (wie die Schnelleingabe der App)
         view?.insertText(de.belm.pdfcanvas.GraphSpec(listOf(de.belm.pdfcanvas.GraphFn(f, 0xFF0D33BF.toInt())), -5.0, 5.0, -5.0, 5.0, BooleanArray(4) { it != 2 }, false).toJson(), de.belm.pdfcanvas.TextKind.GRAPH)
+        view != null
     }.also { calc = it }
 
     init {
@@ -101,21 +160,19 @@ class MainWindow(private val ctx: Context, private val store: Store) : JFrame("P
         javaClass.getResource("/pdf-canvas.png")?.let { iconImage = javax.imageio.ImageIO.read(it) }
         size = Dimension(1200, 900)
         setLocationRelativeTo(null)
-        bar.background = Theme.PANEL
-        bar.border = BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.LINE)
-        add(bar, BorderLayout.NORTH)
-        val south = JPanel(BorderLayout()).apply { background = Theme.PANEL; border = BorderFactory.createEmptyBorder(4, 10, 4, 10) }
-        listOf(status, pageLabel).forEach { it.foreground = Theme.MUTED }
-        south.add(status, BorderLayout.WEST); south.add(pageLabel, BorderLayout.EAST)
-        add(south, BorderLayout.SOUTH)
+        minimumSize = Dimension(620, 480)
+        note.add(status)
+        buildNav()
+        restyle()
 
         // Symbole statt Text (Namen und Kürzel im Hinweis beim Darüberfahren); Knöpfe fest 44 px wie in der App
-        button(LineIcon.open(), "ctrl O", L.t("Öffnen") + "  (Strg+O)") { chooseAndOpen() }
-        button(LineIcon.cloud(), "ctrl shift O", L.t("Datei auf dem Server öffnen") + "  (Strg+Umschalt+O)") { openCloud() }
-        button(LineIcon.save(), "ctrl S", L.t("Speichern") + "  (Strg+S)") { savePdf() }
+        button(LineIcon.library(), "ctrl T", L.t("Bibliothek") + "  (" + L.t("Strg") + "+T)") { toLibrary() }
+        button(LineIcon.save(), "ctrl S", L.t("Speichern") + "  (" + L.t("Strg") + "+S)") { cur?.savePdf() }
+        key("ctrl O") { chooseAndOpen() }
+        key("ctrl shift O") { openCloud() }
         gap()
-        button(LineIcon.undo(), "ctrl Z", L.t("Rückgängig") + "  (Strg+Z)") { view?.undo() }
-        button(LineIcon.redo(), "ctrl Y", L.t("Wiederholen") + "  (Strg+Y)") { view?.redo() }
+        undoBtn = button(LineIcon.undo(), "ctrl Z", L.t("Rückgängig") + "  (" + L.t("Strg") + "+Z)") { view?.undo(); refreshState() }
+        redoBtn = button(LineIcon.redo(), "ctrl Y", L.t("Wiederholen") + "  (" + L.t("Strg") + "+Y)") { view?.redo(); refreshState() }
         gap()
         toolButton(LineIcon.pen { view?.let { Color(it.pen.color) } }, L.t("Stift") + "  (P)", PcTool.PEN, "P", selected = true)
         toolButton(LineIcon.marker { view?.let { Color(it.marker.color) } }, L.t("Textmarker") + "  (M)", PcTool.MARKER, "M")
@@ -125,87 +182,99 @@ class MainWindow(private val ctx: Context, private val store: Store) : JFrame("P
         toolButton(LineIcon.lasso(), "Lasso  (L)", PcTool.LASSO, "L")
         toolButton(LineIcon.text(), "Text  (T)", PcTool.TEXT, "T")
         toolButton(LineIcon.hand(), L.t("Verschieben") + "  (" + L.t("Leertaste") + ")", PcTool.HAND, "SPACE")
-        button(LineIcon.color { view?.let { v -> Color(currentColor(v)) } ?: Theme.TEXT }, null, L.t("Farbe")) { pickColor(); bar.repaint() }
-        // Art und Größe neuer Textfelder (bzw. des gerade getippten)
-        kindBox.addActionListener { view?.textKind = KINDS[kindBox.selectedIndex].first }
-        sizeBox.addChangeListener { view?.textSize = (sizeBox.value as Number).toFloat() }
-        listOf(kindBox, sizeBox).forEach { it.isFocusable = false }
-        (sizeBox.editor as? javax.swing.JSpinner.DefaultEditor)?.textField?.isFocusable = false
-        // Einstellungen des gewählten Werkzeugs (Breite, Art, Größe …) – wechselt mit dem Werkzeug
+        gap()
+        button(LineIcon.calc(), "ctrl R", L.t("Rechner") + "  (" + L.t("Strg") + "+R)") { calcWindow().isVisible = true }
+        // Farben und Einstellung des gewählten Werkzeugs ganz rechts: so bleiben die Werkzeuge stehen, wenn sie wechseln
         options.isOpaque = false
         bar.add(options)
-        gap()
-        button(LineIcon.calc(), "ctrl R", L.t("Rechner") + "  (Strg+R)") { calcWindow().isVisible = true }
-        gap()
-        button(LineIcon.minus(), "ctrl MINUS", L.t("Verkleinern") + "  (Strg+−)") { view?.let { it.zoomAt(1 / 1.25f, it.width / 2f, it.height / 2f) } }
-        button(LineIcon.plus(), "ctrl PLUS", L.t("Vergrößern") + "  (Strg++)") { view?.let { it.zoomAt(1.25f, it.width / 2f, it.height / 2f) } }
-        button(LineIcon.fit(), "ctrl 0", L.t("An Breite anpassen") + "  (Strg+0)") { view?.fitWidth() }
-        key("ctrl EQUALS") { view?.let { it.zoomAt(1.25f, it.width / 2f, it.height / 2f) } }
+        key("ctrl EQUALS") { zoom(1.25f) }
+        key("ctrl ADD") { zoom(1.25f) }
+        key("ctrl SUBTRACT") { zoom(1 / 1.25f) }
+        key("ctrl SPACE") { calcWindow().isVisible = true }
+        key("ESCAPE") { stage.panelOpen = false }
         key("DELETE") { view?.deleteSelection() }
-        key("PAGE_DOWN") { view?.let { it.goToPage(it.currentPage() + 1) } }
-        key("PAGE_UP") { view?.let { it.goToPage(it.currentPage() - 1) } }
+        key("PAGE_DOWN") { view?.let { it.turnPage(1) } }
+        key("PAGE_UP") { view?.let { it.turnPage(-1) } }
+        // Strg+Tab wechselt den Tab – auch aus dem Suchfeld heraus, wo Swing damit sonst nur den Fokus weitergibt
+        key("ctrl TAB") { step(1) }
+        key("ctrl shift TAB") { step(-1) }
+        setFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS, setOf(KeyStroke.getKeyStroke("TAB")))
+        setFocusTraversalKeys(java.awt.KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS, setOf(KeyStroke.getKeyStroke("shift TAB")))
 
         jMenuBar = menus()
+        buildTabs()
+        transferHandler = Drop()
         addWindowListener(object : WindowAdapter() {
-            override fun windowClosing(e: WindowEvent) { if (closeDoc()) { dispose(); System.exit(0) } }
+            override fun windowClosing(e: WindowEvent) = quit()
             // zurück im Fenster: am Server könnte inzwischen das Tablet gespeichert haben
-            override fun windowActivated(e: WindowEvent) {
-                if (session?.cloud == true && System.currentTimeMillis() - lastSync > 30_000) syncLater()
-            }
+            override fun windowActivated(e: WindowEvent) { if (cur != null) panes.forEach { it.shown() } }
         })
-        Timer(400) { view?.let { pageLabel.text = L.t("Seite {0} von {1}", it.currentPage() + 1, it.pageCount) } }.start()
+        Timer(250) { refreshState() }.start()
+        // Doppelklick auf weitere PDFs; nicht, solange hier eine Frage offen ist (der zweite Start macht dann ein eigenes Fenster auf)
+        handover?.let { h -> Timer(400) {
+            if (getWindows().none { it is java.awt.Dialog && it.isModal && it.isShowing }) h.take().let { if (it.isNotEmpty()) { toTop(); it.forEach(::open) } }
+        }.start() }
+        // Abmelden, Herunterfahren, Beenden von außen: die letzten Sekunden noch sichern (nach normalem Schließen ist kein Dokument mehr offen)
+        Runtime.getRuntime().addShutdownHook(Thread {
+            if (docs.isEmpty()) return@Thread
+            val done = java.util.concurrent.CountDownLatch(1)
+            SwingUtilities.invokeLater { try { docs.forEach { it.saveNow() } } finally { done.countDown() } }
+            done.await(4, java.util.concurrent.TimeUnit.SECONDS)
+        })
         showStart()
     }
 
-
     /** Meldung nach einer Seiten-Aktion in der Statuszeile. */
-    private fun say(msg: String) { if (msg.isNotEmpty()) status.text = msg }
+    private fun say(msg: String) { if (msg.isNotEmpty()) cur?.status = msg }
+
+    /** Statuszeile von [d] hat sich geändert; zu sehen ist die des bedienten Dokuments. */
+    internal fun showStatus(d: OpenDoc) { if (cur === d) status.text = d.status }
 
     /** Menüs wie das Haupt-/Seitenmenü der App; Kürzel stehen dabei. Aktionen ohne offenes Dokument tun nichts. */
     private fun menus(): javax.swing.JMenuBar {
         val mb = javax.swing.JMenuBar()
-        fun menu(t: String, build: javax.swing.JMenu.() -> Unit) = mb.add(javax.swing.JMenu(L.t(t)).apply(build))
-        fun javax.swing.JMenu.item(t: String, ks: String? = null, run: () -> Unit) = add(javax.swing.JMenuItem(L.t(t)).apply {
-            ks?.let { accelerator = KeyStroke.getKeyStroke(it) }; addActionListener { run() }
+        docItems.clear()
+        fun menu(t: String, doc: Boolean = false, build: javax.swing.JMenu.() -> Unit) = mb.add(javax.swing.JMenu(L.t(t)).apply(build).also { if (doc) docItems.add(it) })
+        /** [doc]: braucht ein offenes Dokument (sonst grau). */
+        fun javax.swing.JMenu.item(t: String, ks: String?, run: () -> Unit, doc: Boolean = false) = add(javax.swing.JMenuItem(L.t(t)).apply {
+            ks?.let { accelerator = KeyStroke.getKeyStroke(it) }; addActionListener { run() }; if (doc) docItems.add(this)
         })
         fun withView(run: (PageView) -> Unit) = { view?.let(run); Unit }
-        fun withSession(run: (DocSession) -> Unit) = { session?.let(run); Unit }
+        fun withDoc(run: (OpenDoc) -> Unit) = { cur?.let(run); Unit }
         menu("Datei") {
-            item("Öffnen …", "ctrl O") { chooseAndOpen() }
-            item("Datei auf dem Server öffnen …", "ctrl shift O") { openCloud() }
-            item("Leeres Heft …", null) { newNotebook() }
-            item("Speichern", "ctrl S") { savePdf() }
+            item("Öffnen …", "ctrl O", { chooseAndOpen() })
+            item("Datei auf dem Server öffnen …", "ctrl shift O", { openCloud() })
+            item("Leeres Heft …", null, { newNotebook() })
+            item("Speichern", "ctrl S", withDoc { it.savePdf() }, true)
             addSeparator()
-            item("Exportieren …", "ctrl E", withSession { s -> Features.export(this@MainWindow, ctx, s, title.substringBefore(" – ").removeSuffix(" (Nextcloud)")) { say(it) } })
-            item("Drucken …", "ctrl P", withSession { s -> Features.print(this@MainWindow, ctx, s) { say(it) } })
+            item("Exportieren …", "ctrl E", withDoc { d -> Features.export(this@MainWindow, ctx, d.session, d.name) { say(it) } }, true)
+            item("Drucken …", "ctrl P", withDoc { d -> Features.print(this@MainWindow, ctx, d.session) { say(it) } }, true)
             addSeparator()
-            item("Frühere Fassungen …", null, withSession { s -> Features.versions(this@MainWindow, s) { view?.layoutChanged(); pdfDirty = true; say(L.t("Fassung wiederhergestellt")) } })
-            item("Schließen", "ctrl W") { closeDoc() }
+            item("Papierkorb …", null, { trash() })
+            item("Frühere Fassungen …", null, withDoc { d -> Features.versions(this@MainWindow, d.session) { d.view.layoutChanged(); d.pdfDirty = true; d.status = L.t("Fassung wiederhergestellt") } }, true)
+            item("Schließen", "ctrl W", { closeDoc() }, true)
             addSeparator()
-            item("Nextcloud abmelden", null) {
-                Nextcloud.accounts(ctx).forEach { Nextcloud.forget(ctx, it.id) }
-                say(L.t("Abgemeldet"))
-            }
-            item("Beenden", "ctrl Q") { if (closeDoc()) { dispose(); System.exit(0) } }
+            item("Beenden", "ctrl Q", ::quit)
         }
-        menu("Bearbeiten") {
+        menu("Bearbeiten", doc = true) {
             item("Rückgängig", "ctrl Z", withView { it.undo() })
             item("Wiederholen", "ctrl Y", withView { it.redo() })
             addSeparator()
             item("Ausschneiden", "ctrl X", withView { it.copySelection(cut = true) })
             item("Kopieren", "ctrl C", withView { it.copySelection() })
-            item("Einfügen", "ctrl V", withView { it.paste() })
+            item("Einfügen", "ctrl V", { paste() })
             item("Alles auf der Seite auswählen", "ctrl A", withView { it.selectAll(); setTool(PcTool.LASSO) })
             item("Auswahl löschen", null, withView { it.deleteSelection() })
-            addSeparator()
-            item("Bild einfügen …", "ctrl I", withView { v ->
-                val fc = JFileChooser().apply { fileFilter = FileNameExtensionFilter(L.t("Bilder"), "png", "jpg", "jpeg", "gif", "bmp") }
+        }
+        menu("Einfügen", doc = true) {
+            item("Bild …", "ctrl I", withView { v ->
+                val fc = JFileChooser().apply { fileFilter = FileNameExtensionFilter(L.t("Bilder"), *Pics.EXT) }
                 if (fc.showOpenDialog(this@MainWindow) == JFileChooser.APPROVE_OPTION) { if (v.insertImage(fc.selectedFile)) setTool(PcTool.LASSO) else say(L.t("Bild unlesbar: {0}", fc.selectedFile.name)) }
             })
             item("Tabelle …", null, withView { Features.table(this@MainWindow, it) })
             item("Graph …", "ctrl G", withView { Features.graph(this@MainWindow, it) })
         }
-        menu("Seite") {
+        menu("Seite", doc = true) {
             item("Rand rechts anbauen / einfahren", "ctrl M", withView { say(PageOps.cycleMargin(it)) })
             item("Ränder einstellen …", null, withView { marginsDialog(it) })
             addSeparator()
@@ -227,34 +296,60 @@ class MainWindow(private val ctx: Context, private val store: Store) : JFrame("P
             })
         }
         menu("Ansicht") {
-            item("Suchen …", "ctrl F", withView { Features.search(this@MainWindow, it) })
-            item("Inhalt und Lesezeichen …", "ctrl B", withView { Features.outline(this@MainWindow, it) { changed() } })
-            item("Gehe zu Seite …", "ctrl J", withView { Features.goTo(this@MainWindow, it) })
+            item("Suchen …", "ctrl F", { view?.let { Features.search(this@MainWindow, it) } ?: library?.focusSearch() })
+            item("Inhalt und Lesezeichen …", "ctrl B", withDoc { d -> Features.outline(this@MainWindow, d.view) { d.changed() } }, true)
+            item("Gehe zu Seite …", "ctrl J", withView { Features.goTo(this@MainWindow, it) }, true)
             addSeparator()
-            item("Vergrößern", "ctrl PLUS", withView { it.zoomAt(1.25f, it.width / 2f, it.height / 2f) })
-            item("Verkleinern", "ctrl MINUS", withView { it.zoomAt(1 / 1.25f, it.width / 2f, it.height / 2f) })
-            item("An Breite anpassen", "ctrl 0", withView { it.fitWidth() })
+            item("Vergrößern", "ctrl PLUS", withView { it.zoomAt(1.25f, it.width / 2f, it.height / 2f) }, true)
+            item("Verkleinern", "ctrl MINUS", withView { it.zoomAt(1 / 1.25f, it.width / 2f, it.height / 2f) }, true)
+            item("An Breite anpassen", "ctrl 0", withView { it.fitWidth() }, true)
+            addSeparator()
+            item("Splitscreen an / aus", null, { split() }, true)
+            item("Seiten tauschen", null, withDoc { d -> if (panes.size > 1) { panes = panes.reversed(); arrange(d) } }, true)
+            item("Nächster Tab", "ctrl TAB", { step(1) }, true)
+            addSeparator()
+            add(javax.swing.JMenu(L.t("Design")).apply {
+                addMenuListener(object : javax.swing.event.MenuListener {
+                    override fun menuSelected(e: javax.swing.event.MenuEvent?) {
+                        removeAll(); designMenu().components.filterIsInstance<javax.swing.JMenuItem>().forEach { add(it) }
+                    }
+                    override fun menuDeselected(e: javax.swing.event.MenuEvent?) {}
+                    override fun menuCanceled(e: javax.swing.event.MenuEvent?) {}
+                })
+            })
             add(javax.swing.JCheckBoxMenuItem(L.t("Nachtmodus")).apply {
                 accelerator = KeyStroke.getKeyStroke("ctrl D")
-                addActionListener { night = isSelected; view?.night = night; ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).edit().putBoolean("night", night).apply() }
+                addActionListener { night = isSelected; panes.forEach { it.view.night = night }; ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).edit().putBoolean("night", night).apply() }
                 night = ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).getBoolean("night", false); isSelected = night
             })
         }
         menu("Werkzeuge") {
-            item("Rechner", "ctrl R") { calcWindow().isVisible = true }
-            item("Schnelleingabe (Rechnen, Umrechnen, plot …)", "ctrl SPACE") { calcWindow().isVisible = true }
-            item("Graph …", null, withView { Features.graph(this@MainWindow, it) })
-            item("Tabelle …", null, withView { Features.table(this@MainWindow, it) })
+            // Taste steht nur dabei: als Menü-Kürzel griffe sie auch beim Tippen in Eingabefelder
+            for ((t, n, k) in listOf(Triple(PcTool.PEN, "Stift", "P"), Triple(PcTool.MARKER, "Textmarker", "M"), Triple(PcTool.HILITE, "Text markieren", "H"), Triple(PcTool.SHAPE, "Formen", "F"),
+                Triple(PcTool.ERASER, "Radierer", "E"), Triple(PcTool.LASSO, "Lasso", "L"), Triple(PcTool.TEXT, "Text", "T"), Triple(PcTool.HAND, "Verschieben", "Leertaste")))
+                add(javax.swing.JMenuItem(L.t(n) + "  (" + L.t(k) + ")").apply { addActionListener { setTool(t) }; docItems.add(this) })
+            addSeparator()
+            item("Rechner (Rechnen, Umrechnen, plot …)", "ctrl R", { calcWindow().isVisible = true })
         }
-        menu("Lernen") {
-            item("Abdeckband", "ctrl shift T") { setTool(PcTool.TAPE) }
+        menu("PDF-Werkzeuge") { pdfTools.items().forEach { if (it == null) addSeparator() else add(it) } }
+        menu("Lernen", doc = true) {
+            item("Abdeckband", "ctrl shift T", { setTool(PcTool.TAPE) })
             add(javax.swing.JCheckBoxMenuItem(L.t("Textmarkierungen verdecken")).apply {
-                addActionListener { Learn.hideMarks = isSelected; Learn.open.clear(); view?.repaint() }
+                addActionListener { Learn.hideMarks = isSelected; Learn.open.clear(); stage.repaint() }
             })
-            item("Alles wieder zudecken", null) { Learn.open.clear(); Ink2D.tapeOpen.clear(); view?.repaint() }
+            item("Alles wieder zudecken", null, { Learn.open.clear(); Ink2D.tapeOpen.clear(); stage.repaint() })
             addSeparator()
             add(javax.swing.JMenuItem(L.t("Strg+Klick deckt ein Band oder eine Markierung auf")).apply { isEnabled = false })
         }
+        menu("Hilfe") {
+            item("Nach neuer Version suchen …", null, { updates.ask(this@MainWindow); refreshBanner() })
+            add(javax.swing.JCheckBoxMenuItem(L.t("Automatisch nachsehen") + " (" + L.t("einmal am Tag beim Start") + ")", updates.auto).apply {
+                addActionListener { updates.auto = isSelected; updates.check(::refreshBanner); refreshBanner() }
+            })
+            addSeparator()
+            item("Über PDF Canvas …", null, { updates.about(this@MainWindow) })
+        }
+        docItems.forEach { it.isEnabled = cur != null }
         return mb
     }
 
@@ -262,26 +357,33 @@ class MainWindow(private val ctx: Context, private val store: Store) : JFrame("P
      * Leeres Heft wie in der App: PDF mit leeren A4-Seiten anlegen; die Seiten bekommen das gewählte Papier (als eingefügte
      * Seiten, das Heft merkt sich sein Papier für neue Seiten und Ränder).
      */
-    private fun newNotebook() {
-        val paper = Features.pickPaper(this) ?: return
-        val n = JOptionPane.showInputDialog(this, L.t("Seiten"), "10")?.trim()?.toIntOrNull()?.coerceIn(1, 500) ?: return
-        val fc = JFileChooser().apply { selectedFile = File(L.t("Heft") + ".pdf"); fileFilter = FileNameExtensionFilter("PDF", "pdf") }
-        if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return
-        val f = fc.selectedFile.let { if (it.extension.equals("pdf", true)) it else File(it.path + ".pdf") }
-        if (f.exists()) { JOptionPane.showMessageDialog(this, L.t("„{0}“ gibt es schon", f.name)); return }
-        if (!closeDoc()) return
+    internal fun newNotebook() {
+        val sp = javax.swing.JSpinner(javax.swing.SpinnerNumberModel(10, 1, 500, 1))
+        val paper = Features.pickPaper(this, title = L.t("Leeres Heft"), pages = sp) ?: return
+        val n = sp.value as Int
+        val fc = Features.chooser(ctx).apply { selectedFile = File(L.t("Heft") + ".pdf"); fileFilter = FileNameExtensionFilter("PDF", "pdf") }
+        var f: File
+        while (true) {
+            if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return
+            f = fc.selectedFile.let { if (it.extension.equals("pdf", true)) it else File(it.path + ".pdf") }
+            if (!f.exists()) break
+            JOptionPane.showMessageDialog(this, L.t("„{0}“ gibt es schon", f.name))   // noch einmal, anderer Name
+        }
+        Features.remember(ctx, f)
         val r = CloudDialogs.busy(this, L.t("Lege Heft an …")) {
             org.apache.pdfbox.pdmodel.PDDocument().use { d -> repeat(n) { d.addPage(org.apache.pdfbox.pdmodel.PDPage(org.apache.pdfbox.pdmodel.common.PDRectangle.A4)) }; d.save(f) }
             val s = DocSession.open(ctx, store, f)
             for (i in s.doc.layout.indices) { val ref = s.doc.layout[i]; s.doc.layout[i] = de.belm.pdfcanvas.PageRef(ref.id, -1, 0, 595.27563f, 841.8898f, paper) }
             s.doc.paper = paper
-            s.edits++; s.saveNotes(); s
+            s.edits++; s.saveNotes()
+            // die eigene, gerade angelegte Datei: nicht erst fragen, ob das „Original“ überschrieben werden darf
+            ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().putString("pcTarget_" + s.sha, f.path).commit(); s
         }
-        r.onSuccess { s -> store.touchRecent("file:" + f.absolutePath, f.name, s.sha); show(s, f, f.name); pdfDirty = true; savePdf() }.onFailure { openFailed(it) }
+        r.onSuccess { s -> store.touchRecent(s.uri, f.name, s.sha); show(s, f, f.name)?.let { it.pdfDirty = true; it.savePdf() } }.onFailure { openFailed(it) }
     }
 
     /** Ränder in mm für die aktuelle Seite (oder alle). */
-    private fun marginsDialog(v: PageView) {
+    internal fun marginsDialog(v: PageView) {
         val p = v.currentPage(); val pg = v.doc.page(v.pid(p))
         val mm = de.belm.pdfcanvas.MM
         val f = listOf(pg.marginL, pg.marginT, pg.marginPt, pg.marginB).map { javax.swing.JSpinner(javax.swing.SpinnerNumberModel((it / mm).toDouble().let { d -> Math.round(d * 10) / 10.0 }, 0.0, 600.0, 5.0)) }
@@ -290,56 +392,98 @@ class MainWindow(private val ctx: Context, private val store: Store) : JFrame("P
             listOf("Links", "Oben", "Rechts", "Unten").forEachIndexed { i, n -> add(JLabel(L.t(n) + " (mm)")); add(f[i]) }
             add(all)
         }
-        if (JOptionPane.showConfirmDialog(this, panel, L.t("Ränder"), JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+        if (!Features.ask(this, panel, L.t("Ränder"), L.t("Übernehmen"), f[0])) return
         val m = f.map { (it.value as Number).toFloat() * mm }
         say(PageOps.setMargins(v, if (all.isSelected) (0 until v.pageCount).toList() else listOf(p), m[0], m[1], m[2], m[3], null))
     }
 
-    /** Leeres Fenster: zuletzt geöffnete Dokumente (lokal und Nextcloud), Doppelklick öffnet. */
+    /** Zur Bibliothek; die Dokumente bleiben als Tabs offen. */
+    internal fun toLibrary() {
+        if (cur == null) return
+        docs.toList().forEach { it.park() }
+        showStart()
+    }
+
+    /** Bibliothek wie in der App (Kacheln, Ordner, WebDAV); ohne Werkzeugleiste. */
     private fun showStart() {
-        val model = javax.swing.DefaultListModel<Store.Recent>()
-        store.recents().filter { it.uri.startsWith("file:") || it.uri.startsWith("nextcloud:") }.take(30).forEach { model.addElement(it) }
-        val list = javax.swing.JList(model).apply {
-            background = Theme.BG; fixedCellHeight = 44
-            cellRenderer = object : javax.swing.DefaultListCellRenderer() {
-                override fun getListCellRendererComponent(l: javax.swing.JList<*>?, v: Any?, i: Int, sel: Boolean, foc: Boolean): java.awt.Component {
-                    val r = v as Store.Recent
-                    val where = if (r.uri.startsWith("nextcloud:")) "Nextcloud · " + r.uri.substringAfterLast(':').substringBeforeLast('/')
-                        else File(r.uri.removePrefix("file:")).parent ?: ""
-                    return super.getListCellRendererComponent(l, "<html>${esc(r.name)}<br><span style='color:#85858B'>${esc(where)}</span></html>", i, sel, foc)
-                        .also { border = BorderFactory.createEmptyBorder(4, 14, 4, 14) }
-                }
-            }
-            addMouseListener(object : java.awt.event.MouseAdapter() {
-                override fun mouseClicked(e: java.awt.event.MouseEvent) { if (e.clickCount == 2) selectedValue?.let { openRecent(it) } }
-            })
-        }
-        start.removeAll()
-        start.background = Theme.DESK
-        start.add(JLabel(if (model.isEmpty) L.t("PDF öffnen: Ordner-Symbol oben links (Strg+O) oder Nextcloud") else L.t("Zuletzt geöffnet")).apply {
-            foreground = Theme.MUTED; border = BorderFactory.createEmptyBorder(16, 16, 8, 16)
-        }, BorderLayout.NORTH)
-        if (!model.isEmpty) start.add(javax.swing.JScrollPane(list).apply { border = BorderFactory.createEmptyBorder(0, 16, 16, 16); viewport.background = Theme.BG }, BorderLayout.CENTER)
-        contentPane.add(start, BorderLayout.CENTER)
+        cur?.view?.leave(); cur = null
+        stage.panelOpen = false
+        closeDialogs()
+        // Vorschaubilder immer in echten Farben (der Nachtmodus gilt nur im Dokument); jetzt dürfen sie wieder entstehen
+        Ink2D.night = false
+        Thumbs.paused = false
+        library?.let { contentPane.remove(it) }
+        contentPane.remove(stage)
+        val lib = Library(ctx, store, Library.Actions(
+            openRecent = ::openRecent, openFile = ::open, openCloud = ::openCloudPath, chooseFile = ::chooseAndOpen,
+            newNotebook = ::newNotebook, pickCloud = ::openCloud, login = { CloudDialogs.login(this, ctx) },
+            tools = { c -> javax.swing.JPopupMenu().apply { pdfTools.items().forEach { if (it == null) addSeparator() else add(it) } }.show(c, 0, c.height + 4) },
+            settings = { c -> designMenu().apply { addSeparator(); add(javax.swing.JMenuItem(L.t("Papierkorb …")).apply { addActionListener { trash() } }) }.show(c, 0, c.height + 4) }))
+        library = lib
+        docItems.forEach { it.isEnabled = false }
+        contentPane.add(lib, BorderLayout.CENTER)
+        title = "PDF Canvas"
+        refreshTabs(); refreshBanner(); updates.check(::refreshBanner)
         revalidate(); repaint()
     }
 
-    private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;")
+    /** Zeile unter den Tabs: was die Bibliothek gerade wissen oder fragen will. */
+    private fun refreshBanner() {
+        banner.removeAll()
+        if (library != null) (beside?.let { d -> Banner(L.t("Dokument wählen – es erscheint rechts neben „{0}“", d.name), L.t("Abbrechen"), { select(d) }) }
+            ?: updates.banner(::refreshBanner))?.let(banner::add)
+        banner.isVisible = banner.componentCount > 0
+        banner.revalidate(); banner.repaint()
+    }
+
+    /** Farben nach dem Design – auch nach einem Wechsel zur Laufzeit (FlatLaf färbt nur seine eigenen Teile um). */
+    private fun restyle() {
+        contentPane.background = Theme.DESK
+        listOf(status, pageLabel, zoomLabel).forEach { it.foreground = Theme.TEXT2 }
+        // auf der Startseite hängt die Dokument-Fläche nicht im Fenster: FlatLaf erreicht sie dann nicht selbst
+        if (stage.parent == null) SwingUtilities.updateComponentTreeUI(stage)
+        if (library != null) showStart()
+        if (view != null) showOptions()
+        bar.repaint(); stage.repaint()
+    }
+
+    /** Design wie in der App: Hell, Dunkel oder wie Windows; gilt sofort. */
+    private fun designMenu() = javax.swing.JPopupMenu().apply {
+        val cur = design(ctx)
+        val group = ButtonGroup()
+        add(JLabel("  " + L.t("Design")).apply { foreground = Theme.MUTED; border = BorderFactory.createEmptyBorder(4, 6, 4, 6) })
+        for ((k, t) in listOf("light" to "Hell", "dark" to "Dunkel", "system" to "Wie System")) add(javax.swing.JRadioButtonMenuItem(L.t(t), k == cur).apply {
+            group.add(this); addActionListener { setDesign(k) }
+        })
+    }
+
+    private fun trash() = TrashDialog.show(this, store) { library?.rebuild() }
+
+    private fun setDesign(mode: String) {
+        ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).edit().putString("design", mode).apply()
+        setupLook(Theme.wantsDark(mode))
+        restyle()
+    }
 
     private fun openRecent(r: Store.Recent) {
         if (r.uri.startsWith("file:")) {
             val f = File(r.uri.removePrefix("file:"))
-            if (!f.exists()) { JOptionPane.showMessageDialog(this, L.t("Datei nicht gefunden") + ":\n" + f.path, "PDF Canvas", JOptionPane.WARNING_MESSAGE); return }
+            if (!f.exists() && docs.none { it.session.uri == r.uri }) { JOptionPane.showMessageDialog(this, L.t("Datei nicht gefunden") + ":\n" + f.path, "PDF Canvas", JOptionPane.WARNING_MESSAGE); return }
             open(f); return
         }
         // nextcloud:<pfad> oder nextcloud:<konto>:<pfad>
         val rest = r.uri.removePrefix("nextcloud:")
         val (acc, path) = if (rest.startsWith("/")) "" to rest else rest.substringBefore(':') to rest.substringAfter(':')
-        if (Nextcloud.config(ctx, acc) == null && CloudDialogs.login(this, ctx) == null) return
-        if (!closeDoc()) return
-        CloudDialogs.busy(this, L.t("Lade vom Server …")) { CloudSync.open(ctx, store, acc, path) }
-            .onSuccess { s -> show(s, null, path.substringAfterLast('/')); syncLater() }
-            .onFailure { openFailed(it) }
+        openCloudPath(acc, path)
+    }
+
+    /** Datei vom WebDAV-Server öffnen (meldet bei Bedarf erst an). */
+    private fun openCloudPath(acc: String, path: String) {
+        docs.firstOrNull { it.session.uri == Nextcloud.recentUri(acc, path) }?.let { select(it); it.shown(); return }
+        if (Nextcloud.config(ctx, acc) == null && CloudDialogs.login(this, ctx, acc) == null) return
+        val s = load(L.t("Lade vom Server …")) { CloudSync.open(ctx, store, acc, path) } ?: return
+        store.touchRecent(s.uri, path.substringAfterLast('/'), s.sha)
+        show(s, null, path.substringAfterLast('/'))
     }
 
     private fun gap() = bar.add(javax.swing.Box.createHorizontalStrut(12))
@@ -352,29 +496,68 @@ class MainWindow(private val ctx: Context, private val store: Store) : JFrame("P
         b.preferredSize = d; b.minimumSize = d; b.maximumSize = d
     }
 
-    private fun button(icon: javax.swing.Icon, keyStroke: String?, tip: String?, run: () -> Unit) {
+    private fun button(icon: javax.swing.Icon, keyStroke: String?, tip: String?, run: () -> Unit): JButton {
         val b = JButton(icon); style(b, tip)
         b.addActionListener { run() }
         bar.add(b)
         keyStroke?.let { key(it, run) }
+        return b
+    }
+
+    private fun zoom(f: Float) { view?.let { it.zoomAt(f, it.width / 2f, it.height / 2f) }; refreshState() }
+
+    /** Unten rechts: blättern, Seite, Zoom. Klick auf die Seitenzahl springt zu einer Seite. */
+    private fun buildNav() {
+        fun small(icon: javax.swing.Icon, tip: String, run: () -> Unit) = nav.add(JButton(icon).apply {
+            style(this, tip); val d = Dimension(32, 32); preferredSize = d; minimumSize = d; maximumSize = d; addActionListener { run(); refreshState() }
+        })
+        fun text(l: JLabel, tip: String, run: () -> Unit) = nav.add(l.apply {
+            toolTipText = tip; cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
+            addMouseListener(object : java.awt.event.MouseAdapter() { override fun mousePressed(e: java.awt.event.MouseEvent) { run(); refreshState() } })
+        })
+        pageLabel.horizontalAlignment = JLabel.CENTER
+        small(LineIcon.prev(), L.t("Vorherige Seite")) { view?.let { it.turnPage(-1) } }
+        text(pageLabel, L.t("Gehe zu Seite …") + "  (" + L.t("Strg") + "+J)") { view?.let { Features.goTo(this, it) } }
+        small(LineIcon.next(), L.t("Nächste Seite")) { view?.let { it.turnPage(1) } }
+        nav.add(javax.swing.Box.createHorizontalStrut(10))
+        small(LineIcon.zoomOut(), L.t("Verkleinern") + "  (" + L.t("Strg") + "+−)") { zoom(1 / 1.25f) }
+        zoomLabel.preferredSize = Dimension(46, 32)
+        text(zoomLabel, L.t("An Breite anpassen") + "  (" + L.t("Strg") + "+0)") { view?.fitWidth() }
+        small(LineIcon.zoomIn(), L.t("Vergrößern") + "  (" + L.t("Strg") + "++)") { zoom(1.25f) }
+        small(LineIcon.fitW(), L.t("An Breite anpassen") + "  (" + L.t("Strg") + "+0)") { view?.fitWidth() }
+    }
+
+    /** Seitenzahl, Zoom, Rückgängig/Wiederholen (grau, wenn es nichts gibt). */
+    internal fun refreshState() {
+        refreshTabs()
+        val v = view ?: return
+        val p = "${v.currentPage() + 1} / ${v.pageCount}"
+        if (pageLabel.text != p) { pageLabel.text = p; pageLabel.preferredSize = Dimension(maxOf(48, pageLabel.getFontMetrics(pageLabel.font).stringWidth(p) + 12), 32) }
+        "${v.zoomPercent} %".let { if (zoomLabel.text != it) zoomLabel.text = it }
+        undoBtn.isEnabled = v.history.canUndo || v.edit != null; redoBtn.isEnabled = v.history.canRedo
     }
 
     private fun toolButton(icon: javax.swing.Icon, tip: String, t: PcTool, keyStroke: String?, selected: Boolean = false) {
-        val b = JToggleButton(icon, selected); style(b, tip)
-        b.addActionListener { setTool(t) }
+        val panel = t !in setOf(PcTool.ERASER, PcTool.HAND, PcTool.LASSO)
+        val b = ToolButton(icon, panel); style(b, if (panel) tip + " – " + L.t("nochmal klicken: Einstellungen") else tip); b.isSelected = selected
+        // das gewählte Werkzeug nochmal angeklickt: Einstellungen auf/zu
+        b.addActionListener { if (curTool == t && panel) stage.panelOpen = !stage.panelOpen; setTool(t) }
         toolGroup.add(b); bar.add(b); toolButtons[t] = b
         keyStroke?.let { key(it) { setTool(t) } }
     }
 
     /** Werkzeug wählen: Knopf markieren, Einstellungen dazu zeigen. */
-    private fun setTool(t: PcTool) {
+    internal fun setTool(t: PcTool) {
         toolButtons[t]?.isSelected = true
         if (t == PcTool.TAPE) toolGroup.clearSelection()
-        view?.tool = t
+        curTool = t
+        panes.forEach { it.view.tool = t }
+        if (t == PcTool.ERASER || t == PcTool.HAND || t == PcTool.LASSO) stage.panelOpen = false
         showOptions()
     }
 
 
+    /** Farbe des gewählten Werkzeugs lesen und setzen (Lasso: Auswahl umfärben). */
     private fun currentColor(v: PageView) = when (v.tool) {
         PcTool.MARKER -> v.marker.color
         PcTool.HILITE -> if (v.hiliteKind == de.belm.pdfcanvas.Highlight.HL_MARK) v.hilite.color else v.underline.color
@@ -382,348 +565,415 @@ class MainWindow(private val ctx: Context, private val store: Store) : JFrame("P
         else -> v.pen.color
     }
 
-    /** Leisten-Teil mit den Einstellungen des Werkzeugs (wie die Werkzeug-Panels der App, nur flach). */
+    private fun setColor(v: PageView, c: Int) {
+        val argb = c or 0xFF000000.toInt()
+        when (v.tool) {
+            PcTool.LASSO -> { if (v.selection != null) v.recolorSelection(argb); return }
+            PcTool.MARKER -> v.marker.color = argb
+            PcTool.HILITE -> (if (v.hiliteKind == de.belm.pdfcanvas.Highlight.HL_MARK) v.hilite else v.underline).color = argb
+            PcTool.TEXT -> v.textColor = argb
+            PcTool.SHAPE -> { v.shape.color = argb; if (v.shapeFill != 0) v.shapeFill = Tools.fillOf(argb) }
+            PcTool.TAPE -> v.tape.color = argb
+            else -> v.pen.color = argb
+        }
+        tools.save(ctx); showOptions(); bar.repaint()
+    }
+
+    private fun customColor(v: PageView) { JColorChooser.showDialog(this, L.t("Eigene Farbe"), Color(currentColor(v)))?.let { setColor(v, it.rgb) } }
+
+    private fun palette(v: PageView) = when {
+        v.tool == PcTool.MARKER || (v.tool == PcTool.HILITE && v.hiliteKind == de.belm.pdfcanvas.Highlight.HL_MARK) -> de.belm.pdfcanvas.ToolConfig.MARKER_COLORS
+        v.tool == PcTool.TAPE -> de.belm.pdfcanvas.ToolConfig.TAPE_COLORS
+        else -> de.belm.pdfcanvas.ToolConfig.PEN_COLORS
+    }
+
+    /** Die vier schnellen Farben in der Leiste; die gewählte ist immer dabei. */
+    private fun quickColors(v: PageView): List<Int> {
+        val q = if (palette(v) === de.belm.pdfcanvas.ToolConfig.PEN_COLORS) QUICK_PEN else palette(v).take(4)
+        val cur = currentColor(v)
+        return if (v.tool == PcTool.LASSO || q.any { it and 0xFFFFFF == cur and 0xFFFFFF }) q else q.dropLast(1) + cur
+    }
+
+    private fun mm(w: Float) = "%.2f mm".format(L.locale, w)
+    private fun pt(s: Float) = (if (s % 1f == 0f) "%.0f pt" else "%.1f pt").format(L.locale, s)
+
+    private fun summary(v: PageView): String? = when (v.tool) {
+        PcTool.PEN -> mm(v.pen.widthMm); PcTool.MARKER -> mm(v.marker.widthMm); PcTool.TAPE -> mm(v.tape.widthMm)
+        PcTool.HILITE -> L.t(MARKS.first { it.first == v.hiliteKind }.second)
+        PcTool.SHAPE -> L.t(v.shapeKind.label)
+        PcTool.TEXT -> L.t(KINDS.firstOrNull { it.first == v.textKind }?.second ?: "Text") + " · " + pt(v.textSize)
+        else -> null
+    }
+
+    /** Rechter Teil der Leiste (schnelle Farben, Einstellung) und das Panel zum gewählten Werkzeug. */
     private fun showOptions() {
-        options.removeAll()
+        options.removeAll(); panel.removeAll(); chip = null
         val v = view
-        fun label(t: String) = JLabel(t).apply { foreground = Theme.MUTED }
-        fun spinner(value: Double, min: Double, max: Double, step: Double, set: (Float) -> Unit) = javax.swing.JSpinner(javax.swing.SpinnerNumberModel(value, min, max, step)).apply {
-            isFocusable = false; (editor as? javax.swing.JSpinner.DefaultEditor)?.textField?.apply { isFocusable = false; columns = 3 }
-            addChangeListener { set((value as Number).toFloat()); saveTools() }
+        if (v != null && v.tool != PcTool.ERASER && v.tool != PcTool.HAND) {
+            options.add(Divider())
+            val lasso = v.tool == PcTool.LASSO; val any = !lasso || v.selection != null
+            if (lasso) {
+                fun act(icon: javax.swing.Icon, tip: String, on: Boolean, run: () -> Unit) = options.add(JButton(icon).apply { style(this, tip); preferredSize = Dimension(38, 44); isEnabled = on; addActionListener { run() } })
+                act(LineIcon.copy(), L.t("Kopieren") + "  (" + L.t("Strg") + "+C)", any) { v.copySelection() }
+                act(LineIcon.cut(), L.t("Ausschneiden") + "  (" + L.t("Strg") + "+X)", any) { v.copySelection(cut = true) }
+                act(LineIcon.paste(), L.t("Einfügen") + "  (" + L.t("Strg") + "+V)", true) { paste() }
+                act(LineIcon.trash(), L.t("Löschen") + "  (" + L.t("Entf") + ")", any) { v.deleteSelection() }
+            }
+            val cur = currentColor(v)
+            quickColors(v).forEach { c -> options.add(Swatch(c, !lasso && c and 0xFFFFFF == cur and 0xFFFFFF, 20) { setColor(v, c) }.apply { isEnabled = any }) }
+            if (lasso) options.add(Swatch(null, false, 20, spectrum = true) { customColor(v) }.apply { isEnabled = any })
+            summary(v)?.let { t -> options.add(javax.swing.Box.createHorizontalStrut(6)); options.add(Chip(t) { stage.panelOpen = !stage.panelOpen }.also { chip = it }) }
+            if (!lasso) buildPanel(v)
         }
-        fun <T> combo(items: List<Pair<T, String>>, cur: T, set: (T) -> Unit) = javax.swing.JComboBox(items.map { L.t(it.second) }.toTypedArray()).apply {
-            isFocusable = false; selectedIndex = items.indexOfFirst { it.first == cur }.coerceAtLeast(0)
-            addActionListener { set(items[selectedIndex].first); bar.repaint() }
+        panel.revalidate(); panel.repaint(); bar.revalidate(); bar.repaint(); stage.revalidate(); stage.repaint()
+    }
+
+    /** Wert geändert, Aufbau gleich: nur Text und Vorschau auffrischen (das Panel bleibt stehen, während man zieht). */
+    private fun tuned() { toolTimer.restart(); view?.let { v -> summary(v)?.let { chip?.text = it } }; options.revalidate(); panel.repaint() }
+
+    /** Einstellungen wie die Werkzeug-Panels der App. */
+    private fun buildPanel(v: PageView) {
+        val pen = de.belm.pdfcanvas.Tool.PEN; val mk = de.belm.pdfcanvas.Tool.MARKER
+        fun column(t: String, build: PanelColumn.() -> Unit) { if (panel.componentCount > 0) panel.add(Divider(110)); panel.add(PanelColumn(L.t(t)).apply(build)) }
+        fun PanelColumn.palette() = colors(this@MainWindow.palette(v), currentColor(v), custom = { customColor(v) }) { setColor(v, it) }
+        fun <T> PanelColumn.pick(items: List<Pair<T, String>>, cur: T, set: (T) -> Unit) {
+            put(Segmented(items.map { L.t(it.second) }, items.indexOfFirst { it.first == cur }) { i -> set(items[i].first); tools.save(ctx); showOptions() }.apply { isFocusable = false })
+            add(javax.swing.Box.createVerticalStrut(8))
         }
-        if (v != null) when (v.tool) {
-            PcTool.PEN -> { options.add(label(L.t("Breite"))); options.add(spinner(v.pen.widthMm.toDouble(), 0.1, 5.0, 0.05) { v.pen.widthMm = it }); options.add(label("mm")) }
-            PcTool.MARKER -> { options.add(label(L.t("Breite"))); options.add(spinner(v.marker.widthMm.toDouble(), 1.0, 20.0, 0.5) { v.marker.widthMm = it }); options.add(label("mm")) }
-            PcTool.HILITE -> options.add(combo(listOf(de.belm.pdfcanvas.Highlight.HL_MARK to "Markieren", de.belm.pdfcanvas.Highlight.HL_UNDER to "Unterstreichen",
-                de.belm.pdfcanvas.Highlight.HL_STRIKE to "Durchstreichen", de.belm.pdfcanvas.Highlight.HL_WAVY to "Wellenlinie"), v.hiliteKind) { v.hiliteKind = it })
+        fun preview(make: () -> de.belm.pdfcanvas.Stroke) = column("Vorschau") { put(StrokePreview(make)) }
+        when (v.tool) {
+            PcTool.PEN -> {
+                column("Aussehen") {
+                    palette()
+                    slider("Breite", v.pen.widthMm, 0.1f, 5f, 0.05f, ::mm) { v.pen.widthMm = it; tuned() }
+                    slider("Deckkraft", v.pen.opacity, 0.1f, 1f, 0.05f, { "${Math.round(it * 100)} %" }) { v.pen.opacity = it; tuned() }
+                }
+                preview { StrokePreview.wave(pen, v.pen.inkColor, v.pen.widthPt) }
+            }
+            PcTool.MARKER -> {
+                column("Aussehen") { palette(); slider("Breite", v.marker.widthMm, 1f, 20f, 0.5f, ::mm) { v.marker.widthMm = it; tuned() } }
+                preview { StrokePreview.wave(mk, v.marker.color, v.marker.widthPt) }
+            }
+            PcTool.TAPE -> column("Abdeckband") { palette(); slider("Höhe", v.tape.widthMm, 2f, 20f, 0.5f, ::mm) { v.tape.widthMm = it; tuned() } }
+            PcTool.HILITE -> column("Text markieren") { pick(MARKS, v.hiliteKind) { v.hiliteKind = it }; palette() }
             PcTool.SHAPE -> {
-                options.add(combo(de.belm.pdfcanvas.Shape.entries.map { it to it.label }, v.shapeKind) { v.shapeKind = it })
-                options.add(label(L.t("Breite"))); options.add(spinner(v.shape.widthMm.toDouble(), 0.1, 5.0, 0.05) { v.shape.widthMm = it })
-                options.add(javax.swing.JCheckBox(L.t("Gefüllt"), v.shapeFill != 0).apply { isFocusable = false; isOpaque = false
-                    addActionListener { v.shapeFill = if (isSelected) ((v.shape.color and 0xFFFFFF) or 0x40000000) else 0 } })
-                options.add(javax.swing.JCheckBox(L.t("Gestrichelt"), v.shapeDash).apply { isFocusable = false; isOpaque = false; addActionListener { v.shapeDash = isSelected } })
+                val (circuit, plain) = de.belm.pdfcanvas.Shape.entries.partition { it.circuit }
+                fun set(k: de.belm.pdfcanvas.Shape) { v.shapeKind = k; tools.save(ctx); showOptions() }
+                column("Formen") { shapes(plain, v.shapeKind, 3, { v.shape.color }, ::set) }
+                column("Schaltzeichen") { shapes(circuit, v.shapeKind, 3, { v.shape.color }, ::set) }
+                column("Aussehen") {
+                    palette()
+                    slider("Breite", v.shape.widthMm, 0.1f, 5f, 0.05f, ::mm) { v.shape.widthMm = it; tuned() }
+                    put(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+                        isOpaque = false
+                        fun sw(t: String, on: Boolean, set: (Boolean) -> Unit) { add(JLabel(L.t(t))); add(javax.swing.Box.createHorizontalStrut(8)); add(Switch(on, L.t(t), set)); add(javax.swing.Box.createHorizontalStrut(24)) }
+                        sw("Gestrichelt", v.shapeDash) { v.shapeDash = it; tools.save(ctx) }
+                        // Füllung gibt es nur bei Rechteck und Ellipse
+                        if (v.shapeKind.closed) sw("Gefüllt", v.shapeFill != 0) { v.shapeFill = if (it) Tools.fillOf(v.shape.color) else 0; tools.save(ctx) }
+                    })
+                }
             }
-            PcTool.TEXT -> {
-                options.add(kindBox); options.add(sizeBox)
-                options.add(JButton(L.t("Tabelle")).apply { isFocusable = false; addActionListener { view?.let { Features.table(this@MainWindow, it) } } })
+            PcTool.TEXT -> column("Text") {
+                pick(KINDS, v.textKind) { v.textKind = it }
+                palette()
+                slider("Größe", v.textSize, 4f, 96f, 1f, ::pt) { v.textSize = it; tuned() }
+                add(javax.swing.Box.createVerticalStrut(6))
+                put(JButton(L.t("Tabelle …")).apply { isFocusable = false; addActionListener { stage.panelOpen = false; Features.table(this@MainWindow, v) } })
             }
-            PcTool.LASSO -> {
-                fun act(t: String, run: () -> Unit) = JButton(t).apply { isFocusable = false; addActionListener { run() } }
-                options.add(act(L.t("Kopieren")) { v.copySelection() }); options.add(act(L.t("Ausschneiden")) { v.copySelection(cut = true) })
-                options.add(act(L.t("Einfügen")) { v.paste() }); options.add(act(L.t("Löschen")) { v.deleteSelection() })
-            }
-            PcTool.TAPE -> { options.add(label(L.t("Abdeckband") + " · " + L.t("Höhe"))); options.add(spinner(v.tape.widthMm.toDouble(), 2.0, 20.0, 0.5) { v.tape.widthMm = it }); options.add(label("mm")) }
             else -> {}
         }
-        bar.revalidate(); bar.repaint()
     }
 
     private fun key(stroke: String, run: () -> Unit) {
         val root = rootPane
         root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(stroke), stroke)
-        root.actionMap.put(stroke, object : javax.swing.AbstractAction() { override fun actionPerformed(e: java.awt.event.ActionEvent?) = run() })
-    }
-
-    private fun saveTools() {
-        val v = view ?: return
-        ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).edit().putInt("pen", v.pen.color).putInt("marker", v.marker.color)
-            .putInt("hilite", v.hilite.color).putInt("text", v.textColor).putFloat("penW", v.pen.widthMm).putFloat("markerW", v.marker.widthMm)
-            .putInt("under", v.underline.color).putInt("shape", v.shape.color).putFloat("shapeW", v.shape.widthMm).putInt("tape", v.tape.color).putFloat("tapeW", v.tape.widthMm).apply()
-    }
-
-    private fun pickColor() {
-        val v = view ?: return
-        if (v.tool == PcTool.LASSO && v.selection != null) {
-            val c = JColorChooser.showDialog(this, L.t("Farbe"), Color(v.pen.color)) ?: return
-            v.recolorSelection(c.rgb or 0xFF000000.toInt()); return
-        }
-        if (v.tool in setOf(PcTool.SHAPE, PcTool.TAPE) || (v.tool == PcTool.HILITE && v.hiliteKind != de.belm.pdfcanvas.Highlight.HL_MARK)) {
-            val st = when (v.tool) { PcTool.SHAPE -> v.shape; PcTool.TAPE -> v.tape; else -> v.underline }
-            val c = JColorChooser.showDialog(this, L.t("Farbe"), Color(st.color)) ?: return
-            st.color = c.rgb or 0xFF000000.toInt(); saveTools(); return
-        }
-        if (v.tool == PcTool.TEXT) {
-            val c = JColorChooser.showDialog(this, L.t("Farbe"), Color(v.textColor)) ?: return
-            v.textColor = c.rgb or 0xFF000000.toInt(); saveTools(); return
-        }
-        val style = when (v.tool) { PcTool.MARKER -> v.marker; PcTool.HILITE -> v.hilite; else -> v.pen }
-        val c = JColorChooser.showDialog(this, L.t("Farbe"), Color(style.color)) ?: return
-        style.color = c.rgb or 0xFF000000.toInt()
-        saveTools()
+        val plain = KeyStroke.getKeyStroke(stroke).modifiers and (java.awt.event.InputEvent.CTRL_DOWN_MASK or java.awt.event.InputEvent.ALT_DOWN_MASK or java.awt.event.InputEvent.META_DOWN_MASK) == 0
+        root.actionMap.put(stroke, object : javax.swing.AbstractAction() {
+            override fun actionPerformed(e: java.awt.event.ActionEvent?) = run()
+            // einfache Tasten (P, M, Leertaste, Entf …) gehören beim Tippen in ein Feld dem Feld
+            override fun isEnabled() = !(plain && java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().focusOwner is javax.swing.text.JTextComponent)
+        })
     }
 
     companion object {
+        private const val NEED_DOC = "Für ein Bild zuerst ein Dokument öffnen, dann hineinziehen"
         /** Arten von Textfeldern, die man am PC tippen kann (Formel: an LaTeX angelehnt wie in der App, z. B. \frac{U}{R}). */
         val KINDS = listOf(de.belm.pdfcanvas.TextKind.TEXT to "Text", de.belm.pdfcanvas.TextKind.FORMULA to "Formel", de.belm.pdfcanvas.TextKind.CODE to "Code",
             de.belm.pdfcanvas.TextKind.NOTE to "Notiz")
+        val MARKS = listOf(de.belm.pdfcanvas.Highlight.HL_MARK to "Markieren", de.belm.pdfcanvas.Highlight.HL_UNDER to "Unterstreichen",
+            de.belm.pdfcanvas.Highlight.HL_STRIKE to "Durchstreichen", de.belm.pdfcanvas.Highlight.HL_WAVY to "Wellenlinie")
+        /** Schwarz, Blau, Rot, Grün: die Stiftfarben, die man ständig braucht (alle aus PEN_COLORS). */
+        val QUICK_PEN = listOf(0xFF1A1A1A.toInt(), 0xFF0D33BF.toInt(), 0xFFD32F2F.toInt(), 0xFF2E7D32.toInt())
     }
 
     // ---------------------------------------------------------------- Öffnen
 
     private fun chooseAndOpen() {
-        val fc = JFileChooser(file?.parentFile).apply { fileFilter = FileNameExtensionFilter("PDF", "pdf") }
-        if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) open(fc.selectedFile)
+        val fc = Features.chooser(ctx).apply { cur?.file?.parentFile?.let { currentDirectory = it }; fileFilter = FileNameExtensionFilter("PDF", "pdf"); isMultiSelectionEnabled = true }
+        if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) { Features.remember(ctx, fc.selectedFile); fc.selectedFiles.forEach(::open) }
     }
 
+    /** Datei als Tab öffnen; ist sie schon offen, den Tab zeigen. */
     fun open(f: File) {
-        if (!closeDoc()) return
-        CloudDialogs.busy(this, L.t("Öffne …")) { DocSession.open(ctx, store, f) }
-            .onSuccess { store.touchRecent("file:" + f.absolutePath, f.name, it.sha); show(it, f, f.name) }.onFailure { openFailed(it) }
+        val uri = "file:" + f.absolutePath
+        // auf der Platte unverändert (oder gerade nicht da): nichts neu einlesen
+        docs.firstOrNull { it.session.holds(f) || (it.session.uri == uri && !f.exists()) }?.let { select(it); return }
+        // inzwischen woanders geändert: sichern, schließen, neu einlesen – dabei werden die Notizen zusammengeführt
+        docs.firstOrNull { it.session.uri == uri }?.let { if (!closeDoc(it)) return }
+        val s = load(L.t("Öffne …"), f) { DocSession.open(ctx, store, f) } ?: return
+        // Kopie mit fremden Notizen: der Eintrag der Bibliothek zeigt weiter auf die eigene Datei
+        val own = store.recent(s.sha)?.takeIf { s.otherNotes != null }
+        store.touchRecent(own?.uri ?: uri, own?.name ?: f.name, s.sha)
+        show(s, f, f.name)
+    }
+
+    /** Dokument laden. Liegt es unter anderem Namen schon in einem Tab (Original und annotierte Kopie), wird der erst gesichert und geschlossen. */
+    private fun load(text: String, f: File? = null, job: () -> DocSession): DocSession? {
+        val r = CloudDialogs.busy(this, text, job)
+        val e = r.exceptionOrNull() ?: return r.getOrThrow()
+        val tab = (e as? AlreadyOpenPc)?.let { a -> docs.firstOrNull { it.session.sha == a.sha } }
+        if (tab == null) { if (f != null && e is org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException) pdfTools.unlock(f) else openFailed(e); return null }
+        return if (closeDoc(tab)) load(text, f, job) else null
     }
 
     private fun openCloud() {
         val acc = Nextcloud.accounts(ctx).firstOrNull { Nextcloud.config(ctx, it.id) != null }?.id ?: CloudDialogs.login(this, ctx) ?: return
         val (a, path) = CloudDialogs.pick(this, ctx, acc) ?: return
-        if (!closeDoc()) return
-        CloudDialogs.busy(this, L.t("Lade vom Server …")) { CloudSync.open(ctx, store, a, path) }
-            .onSuccess { s -> store.touchRecent(Nextcloud.recentUri(a, path), path.substringAfterLast('/'), s.sha); show(s, null, path.substringAfterLast('/')); syncLater() }
-            .onFailure { openFailed(it) }
+        openCloudPath(a, path)
     }
 
     private fun openFailed(e: Throwable) {
-        val msg = if (e is InkUnreadable || e is AlreadyOpenPc) e.message else L.t("Datei nicht lesbar") + ": " + (e.message ?: e.javaClass.simpleName)
+        val msg = if (e is InkUnreadable || e is AlreadyOpenPc) e.message
+            else if (e is org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException) L.t("Die PDF ist mit einem Passwort geschützt. Lade sie auf den PC und öffne sie dort: PDF Canvas legt dann eine Kopie ohne Passwort an.")
+            else L.t("Datei nicht lesbar") + ": " + e.deutsch()
         JOptionPane.showMessageDialog(this, msg, "PDF Canvas", JOptionPane.ERROR_MESSAGE)
     }
 
-    private fun show(sess: DocSession, f: File?, name: String) {
-        try {
-            val p = PdfPages(sess.shownPdf)
-            pdf = p; session = sess; file = f
-            dirty = false; pdfDirty = sess.pdfStale
-            val v = PageView(sess.doc, p, sess.imgDir) { changed() }
-            v.textKind = KINDS[kindBox.selectedIndex].first; v.textSize = (sizeBox.value as Number).toFloat()
-            // Farben und Breiten der Werkzeuge gelten für alle Dokumente und bleiben nach dem Beenden
-            val tp = ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE)
-            v.pen.color = tp.getInt("pen", v.pen.color); v.marker.color = tp.getInt("marker", v.marker.color)
-            v.hilite.color = tp.getInt("hilite", v.hilite.color); v.textColor = tp.getInt("text", v.textColor)
-            v.pen.widthMm = tp.getFloat("penW", v.pen.widthMm); v.marker.widthMm = tp.getFloat("markerW", v.marker.widthMm)
-            v.underline.color = tp.getInt("under", v.underline.color); v.shape.color = tp.getInt("shape", v.shape.color)
-            v.shape.widthMm = tp.getFloat("shapeW", v.shape.widthMm); v.tape.color = tp.getInt("tape", v.tape.color); v.tape.widthMm = tp.getFloat("tapeW", v.tape.widthMm)
-            v.night = night
-            v.onSelectionChanged = { sel -> if (sel != null && v.tool == PcTool.LASSO) status.text = L.t("Ausgewählt – ziehen verschiebt, Ecke skaliert, Entf löscht") }
-            v.onGraph = { k, t -> Features.graph(this, v, k to t) }
-            // Notizen von außen ersetzt: erst getipptes Feld abschließen, danach Verlauf verwerfen und neu zeichnen
-            sess.beforeReplace = { v.commitText(); v.clearSelection() }
-            sess.afterReplace = { v.notesReplaced(); pdfDirty = true }
-            // getipptes Feld gewählt: Leiste zeigt seine Art und Größe
-            v.onEditChanged = { e -> e?.let { ed ->
-                KINDS.indexOfFirst { it.first == ed.kind }.takeIf { it >= 0 }?.let { kindBox.selectedIndex = it }
-                sizeBox.value = ed.size.toDouble()
-            } }
-            view?.let { contentPane.remove(it) }
-            contentPane.remove(start)
-            view = v
-            contentPane.add(v, BorderLayout.CENTER)
-            (toolGroup.elements.toList().firstOrNull { it.isSelected })?.doClick()
+    /** Gehört [f] zu einem offenen Dokument (geöffnete Datei oder die, in die es gespeichert wird)? */
+    internal fun uses(f: File) = docs.any { d -> d.file?.absoluteFile == f.absoluteFile || !d.session.cloud && DocSession.samePath(d.session.target, f) }
+
+    /** Geladenes Dokument als neuen Tab zeigen. */
+    internal fun show(sess: DocSession, f: File?, name: String): OpenDoc? {
+        var p: PdfPages? = null
+        val d = try { p = PdfPages(sess.shownPdf); OpenDoc(this, ctx, store, sess, p, f, name, tools) }
+            catch (e: Exception) { p?.close(); sess.close(); openFailed(e); return null }
+        val v = d.view
+        // auf der Seite weiterarbeiten schließt die Einstellungen (wie in der App); im Splitscreen wird sie die bediente
+        v.onPress = { stage.panelOpen = false; select(d) }
+        v.onSelectionChanged = { sel -> if (cur === d) {
+            // Einfügen, Bild einfügen: die Seite hat selbst auf Lasso gewechselt
+            if (sel != null && curTool != v.tool) setTool(v.tool) else if (v.tool == PcTool.LASSO) showOptions()
+            val hint = L.t("Ausgewählt – ziehen verschiebt, Ecke skaliert, Entf löscht")
+            if (sel != null) d.status = hint else if (d.status == hint) d.status = d.stateText()
+        } }
+        v.onGraph = { k, t -> Features.graph(this, v, k to t) }
+        // getipptes Feld gewählt: Leiste zeigt seine Art und Größe
+        v.onEditChanged = { e -> if (cur === d) e?.let { ed ->
+            if (curTool != PcTool.TEXT) setTool(PcTool.TEXT)   // z. B. Tabelle aus dem Menü
+            if (KINDS.any { it.first == ed.kind }) v.textKind = ed.kind
+            v.textSize = ed.size
             showOptions()
-            title = name + (if (sess.cloud) " (Nextcloud)" else "") + " – PDF Canvas"
-            status.text = sess.openNote?.let { L.t(it) } ?: L.t("Gespeichert")
-            revalidate(); repaint()
-        } catch (e: Exception) { sess.close(); session = null; openFailed(e) }
+        } }
+        docs += d
+        select(d)
+        if (sess.otherNotes != null) SwingUtilities.invokeLater { d.askOther() }
+        return d
     }
 
-    // ---------------------------------------------------------------- Sichern
+    // ---------------------------------------------------------------- Einfügen und Hineinziehen
 
-    private fun changed() {
-        session?.let { it.edits++ }
-        dirty = true; pdfDirty = true
-        status.text = L.t("Nicht gespeichert")
-        saveTimer.restart()
-        if (session?.cloud == true) cloudTimer.restart()
-    }
-
-    /** Notizen sichern; true = gesichert (oder nichts zu tun). Ein Fehler bleibt sichtbar stehen. */
-    private fun saveNow(): Boolean {
-        val s = session ?: return true
-        if (!dirty) return true
-        saveTimer.stop()
-        return try {
-            s.saveNotes(); dirty = false
-            status.text = if (pdfDirty) L.t("Notizen gesichert – PDF noch nicht gespeichert (Strg+S)") else L.t("Gespeichert")
-            true
-        } catch (e: Exception) {
-            status.text = L.t("Nicht gespeichert") + ": " + (e.message ?: e.javaClass.simpleName); false
-        }
-    }
-
-    /**
-     * Notizen in die PDF schreiben. Beim ersten Mal für eine fremde PDF fragen: Original überschreiben oder daneben
-     * „… annotiert.pdf“ (wie die App). Wurde die Datei inzwischen in einem anderen Programm geändert: fragen.
-     */
-    private fun savePdf(): Boolean {
-        val s = session ?: return true
-        view?.commitText()
-        if (s.cloud) return cloudSave()
-        if (!saveNow()) return false
-        val prefs = ctx.getSharedPreferences("editor", Context.MODE_PRIVATE)
-        val f = file ?: return false
-        val key = "pcTarget_" + s.sha
-        var to = prefs.getString(key, null)?.let { File(it) }
-        if (to == null) {
-            val ours = prefs.getString("ownSha_" + s.sha, null) != null || prefs.getString("exSha_" + s.sha, null) != null
-            to = if (ours) f else {
-                val copy = File(f.parentFile, f.nameWithoutExtension + " annotiert.pdf")
-                val opts = arrayOf(L.t("Original überschreiben"), L.t("Daneben speichern"), L.t("Abbrechen"))
-                when (JOptionPane.showOptionDialog(this, L.t("Wohin sollen die Notizen gespeichert werden?") + "\n\n" + L.t("Daneben: {0}", copy.name),
-                    "PDF Canvas", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opts, opts[1])) {
-                    0 -> f
-                    1 -> copy
-                    else -> return false
-                }
-            }
-            prefs.edit().putString(key, to.path).commit()
-        }
-        if (s.target != to) {
-            // anderes Ziel als bisher: dessen Stand gilt (Fremdänderungen dort erst ab jetzt erkennen)
-            s.target = to
-            // gibt es die Datei schon, wurde sie evtl. inzwischen von einem anderen Gerät gespeichert: nie als „unser Stand“
-            // annehmen – ein Merker, der nie passt, schickt das Speichern durch die Prüfung (eigene Fassung → zusammenführen,
-            // fremde → fragen)
-            if (to.exists()) prefs.edit().putString("exTail_" + s.sha, "").commit()
-            else prefs.edit().remove("exTail_" + s.sha).commit()
-        }
-        return writePdf(s, to, overwrite = false)
-    }
-
-    private fun writePdf(s: DocSession, to: File, overwrite: Boolean): Boolean {
-        val r = CloudDialogs.busy(this, L.t("Speichere …")) { s.savePdf(overwrite, to) }
-        r.onSuccess {
-            pdfDirty = false
-            view?.relayout()
-            status.text = (s.openNote?.let { L.t(it) + " · " } ?: "") + L.t("Gespeichert: {0}", to.name)
-            return true
-        }
-        val e = r.exceptionOrNull()!!
-        if (e is TargetChangedPc) {
-            val opts = arrayOf(L.t("Überschreiben"), L.t("Als Kopie speichern"), L.t("Abbrechen"))
-            return when (JOptionPane.showOptionDialog(this, L.t("Die PDF wurde inzwischen in einem anderen Programm geändert."),
-                "PDF Canvas", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, opts, opts[1])) {
-                0 -> writePdf(s, to, overwrite = true)
-                1 -> {
-                    val fc = JFileChooser(to.parentFile).apply { selectedFile = File(to.parentFile, to.nameWithoutExtension + " (Kopie).pdf") }
-                    if (fc.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) writePdf(s, fc.selectedFile, overwrite = true) else false
-                }
-                else -> { status.text = L.t("Nicht gespeichert"); false }
-            }
-        }
-        e.printStackTrace()
-        status.text = L.t("Nicht gespeichert") + ": " + (e.message ?: e.javaClass.simpleName)
-        return false
-    }
-
-    // ---------------------------------------------------------------- WebDAV
-
-    /** Ansicht nach Übernehmen/Zusammenführen auffrischen (Oberflächen-Thread). */
-    private fun refreshAfter(r: CloudSync.Sync) {
-        val s = session ?: return
-        when (r) {
-            CloudSync.Sync.ADOPTED, CloudSync.Sync.MERGED -> {
-                view?.relayout(); pdfDirty = true
-                status.text = if (r == CloudSync.Sync.MERGED) L.t("Änderungen vom anderen Gerät eingearbeitet") else L.t("Neuere Notizen vom WebDAV-Server geladen")
-            }
-            CloudSync.Sync.CLASH -> askClash(s, pdfOnly = false)
-            else -> Unit
-        }
-    }
-
-    private fun offline() { status.text = L.t("WebDAV nicht erreichbar") + " – " + L.t("Notizen sind hier gesichert") }
-
-    /** Zwei-Fassungen-Frage offen: nicht erneut abgleichen/fragen, bis entschieden ist. */
-    private var clashPending = false
-    private var lastSync = 0L
-
-    private fun syncLater() {
-        val s = session ?: return
-        if (clashPending) return
-        lastSync = System.currentTimeMillis()
-        cloudIo.execute {
-            val r = runCatching { CloudSync.syncNotes(s, s.dirty()) }
-            SwingUtilities.invokeLater { if (session === s) r.onSuccess { refreshAfter(it) }.onFailure { offline() } }
-        }
-    }
-
-    private fun pushNotesLater() {
-        val s = session ?: return
-        if (!s.cloud) return
-        saveNow()
-        cloudIo.execute {
-            val ok = runCatching { CloudSync.pushNotes(s) }
-            SwingUtilities.invokeLater {
-                if (session !== s) return@invokeLater
-                ok.onSuccess { up -> if (!up && !clashPending) syncLater() }.onFailure { offline() }
-            }
-        }
-    }
-
-    /** Zwei Fassungen, die sich nicht von selbst zusammenführen lassen: fragen (wie showClash in der App). */
-    private fun askClash(s: DocSession, pdfOnly: Boolean) {
-        if (clashPending) return
-        clashPending = true
-        try { askClash0(s, pdfOnly) } finally { clashPending = false }
-    }
-
-    private fun askClash0(s: DocSession, pdfOnly: Boolean) {
-        val opts = if (pdfOnly) arrayOf(L.t("Diese hier behalten"), L.t("Abbrechen"))
-            else arrayOf(L.t("Zusammenführen"), L.t("Diese hier behalten"), L.t("Die vom Server"))
-        val msg = if (pdfOnly) L.t("Die PDF auf dem Server wurde inzwischen in einem anderen Programm geändert.")
-            else L.t("Auf dem Server liegen andere Notizen als hier (zwei Fassungen).")
-        val r = JOptionPane.showOptionDialog(this, msg, L.t("Zwei Fassungen"), JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, opts, opts[0])
+    /** Strg+V: das zuletzt Kopierte – eigene Notizen, sonst Dateien, Text oder Bild aus anderen Programmen. */
+    internal fun paste() {
+        val d = cur ?: return; val v = d.view
+        val t = Clip.get()
+        val text = t?.let(Clip::text)
+        if (v.edit != null && text != null) { v.typeText(text); return }
+        if (Clip.isNotes(t)) { v.paste(); return }
+        val files = Clip.files(t ?: return)
         when {
-            pdfOnly && r == 0 -> cloudSave(force = true)
-            !pdfOnly && r == 0 -> CloudDialogs.busy(this, L.t("Führe zusammen …")) { CloudSync.mergeRemote(s) }
-                .onSuccess { refreshAfter(CloudSync.Sync.MERGED) }.onFailure { status.text = L.t("Nicht zusammengeführt: {0}", it.message ?: "") }
-            !pdfOnly && r == 1 -> cloudSave(force = true)
-            !pdfOnly && r == 2 -> CloudDialogs.busy(this, L.t("Lade vom Server …")) { CloudSync.takeRemote(s) }
-                .onSuccess { refreshAfter(CloudSync.Sync.ADOPTED) }.onFailure { status.text = it.message ?: "" }
+            files.isNotEmpty() -> insertFiles(files, d, null)
+            text != null -> if (text.length > 20_000) say(L.t("Der Text ist zu lang für eine Seite")) else v.pasteText(text)
+            else -> Clip.image(t)?.let { v.insertImage(it) } ?: say(L.t("Nichts zum Einfügen in der Zwischenablage"))
         }
     }
 
-    /** PDF + Notizen auf den Server (beim ersten Mal fragen: Original überschreiben oder „… annotiert.pdf“ daneben). */
-    private fun cloudSave(force: Boolean = false): Boolean {
-        val s = session ?: return true
-        if (!saveNow()) return false
-        if (CloudSync.needsMode(ctx, s.sha)) {
-            val opts = arrayOf(L.t("Original überschreiben"), L.t("Daneben speichern"), L.t("Abbrechen"))
-            val mode = when (JOptionPane.showOptionDialog(this, L.t("Wohin sollen die Notizen gespeichert werden?"), "PDF Canvas",
-                JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opts, opts[1])) {
-                0 -> Nextcloud.Mode.ORIGINAL; 1 -> Nextcloud.Mode.COPY; else -> return false
-            }
-            CloudDialogs.busy(this, L.t("Verbinde …")) { Nextcloud.chooseMode(ctx, s.sha, mode) }
+    /** Bilder auf die Seite von [d] ([at] = Stelle darin), PDFs als Tabs. */
+    internal fun insertFiles(files: List<File>, d: OpenDoc?, at: java.awt.Point?) {
+        val (pdfs, rest) = files.partition { it.extension.equals("pdf", true) }
+        val (pics, other) = rest.partition { it.extension.lowercase() in Pics.EXT }
+        // mehrere Bilder nicht genau übereinander
+        val bad = other + if (d == null) emptyList() else pics.filterIndexed { i, f ->
+            !d.view.insertImage(f, if (i == 0) at else java.awt.Point((at?.x ?: (d.view.width / 2)) + 24 * i, (at?.y ?: (d.view.height / 2)) + 24 * i)) }
+        val msg = if (bad.isNotEmpty()) L.t("Nur PDFs und Bilder (PNG, JPG, GIF, BMP, TIFF) lassen sich öffnen: {0}", bad.joinToString { it.name })
+            else if (d == null && pics.isNotEmpty()) L.t(NEED_DOC) else null
+        // Fragen und Warte-Fenster erst danach: sie hielten sonst das Programm auf, aus dem gerade gezogen wird
+        SwingUtilities.invokeLater {
+            pdfs.forEach(::open)
+            if (msg != null) tell(msg)
         }
-        val r = CloudDialogs.busy(this, L.t("Speichere auf dem Server …")) { CloudSync.pushPdf(s, force) }
-        r.onSuccess { pdfDirty = false; status.text = L.t("Gespeichert") + " (Nextcloud)"; return true }
-        val e = r.exceptionOrNull()!!
-        if (e is Nextcloud.Clash) {
-            // nur die Notizen kollidieren und der gemeinsame Stand ist bekannt: zusammenführen, dann noch einmal speichern
-            if (!e.pdfOnly && NoteMerge.hasBase(ctx, s.sha)) {
-                val m = CloudDialogs.busy(this, L.t("Führe zusammen …")) { CloudSync.mergeRemote(s) }
-                if (m.isSuccess) { refreshAfter(CloudSync.Sync.MERGED); return cloudSave() }
-            }
-            askClash(s, e.pdfOnly); return false
+    }
+
+    /** Meldung: im Dokument unten links, in der Bibliothek (dort gibt es keine Statuszeile) oder mit [box] als Fenster. */
+    internal fun tell(msg: String, box: Boolean = false) { if (cur != null && !box) say(msg) else JOptionPane.showMessageDialog(this, msg, "PDF Canvas", JOptionPane.INFORMATION_MESSAGE) }
+
+    private inner class Drop : javax.swing.TransferHandler() {
+        override fun canImport(s: TransferSupport): Boolean {
+            // nur kopieren: nähme man „Verschieben“ an, löschte der Explorer danach das Original
+            if (!s.isDrop || s.sourceDropActions and COPY == 0) return false
+            s.dropAction = COPY
+            return s.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor) || s.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.imageFlavor)
         }
-        status.text = L.t("Nicht hochgeladen ({0}) – Notizen sind hier gesichert", e.message ?: e.javaClass.simpleName)
-        return false
+        override fun importData(s: TransferSupport): Boolean {
+            if (!canImport(s)) return false
+            val files = Clip.files(s.transferable); val image = if (files.isEmpty()) Clip.image(s.transferable) else null
+            dropAt(files, image, SwingUtilities.convertPoint(s.component, s.dropLocation.dropPoint, stage))
+            toFront()
+            return files.isNotEmpty() || image != null
+        }
+    }
+
+    /** An der Stelle [p] der Dokument-Fläche losgelassen: im Splitscreen gilt die Seite darunter. */
+    internal fun dropAt(files: List<File>, image: java.awt.image.BufferedImage?, p: java.awt.Point) {
+        val d = if (cur == null) null else panes.firstOrNull { it.view.bounds.contains(p) } ?: cur
+        d?.let(::select)
+        val at = d?.let { SwingUtilities.convertPoint(stage, p, it.view) }
+        if (image == null) insertFiles(files, d, at) else if (d != null) d.view.insertImage(image, at) else SwingUtilities.invokeLater { tell(L.t(NEED_DOC)) }
+    }
+
+    // ---------------------------------------------------------------- Tabs und Splitscreen
+
+    private fun buildTabs() {
+        fun btn(b: AbstractButton, tip: String, run: () -> Unit) = b.apply { style(this, tip); val s = Dimension(34, 30); preferredSize = s; minimumSize = s; maximumSize = s; addActionListener { run() } }
+        val end = JPanel(BorderLayout()).apply {
+            isOpaque = false; border = BorderFactory.createEmptyBorder(2, 4, 2, 6)
+            add(btn(JButton(LineIcon.add(18)), L.t("Weiteres Dokument öffnen") + "  (" + L.t("Strg") + "+T)") { toLibrary() }, BorderLayout.WEST)
+            add(btn(splitBtn, L.t("Splitscreen: zwei Dokumente nebeneinander")) { split() }, BorderLayout.EAST)
+        }
+        tabs.apply {
+            isFocusable = false
+            putClientProperty("JTabbedPane.tabClosable", true)
+            putClientProperty("JTabbedPane.tabCloseToolTipText", L.t("Schließen") + "  (" + L.t("Strg") + "+W)")
+            putClientProperty("JTabbedPane.tabCloseCallback", java.util.function.BiConsumer<javax.swing.JTabbedPane, Int> { _, i -> docs.getOrNull(i)?.let(::closeDoc) })
+            putClientProperty("JTabbedPane.maximumTabWidth", 260)
+            putClientProperty("JTabbedPane.showContentSeparator", false)
+            putClientProperty("JTabbedPane.trailingComponent", end)
+            addChangeListener { if (!tabSync) docs.getOrNull(selectedIndex)?.let(::select) }
+        }
+        contentPane.add(JPanel(BorderLayout()).apply { add(tabs, BorderLayout.NORTH); add(banner, BorderLayout.CENTER) }, BorderLayout.NORTH)
+    }
+
+    private fun tabMenu(d: OpenDoc) = javax.swing.JPopupMenu().apply {
+        fun item(t: String, on: Boolean, run: () -> Unit) = add(javax.swing.JMenuItem(L.t(t)).apply { isEnabled = on; addActionListener { run() } })
+        item("Rechts daneben zeigen", docs.size > 1) { other(d)?.let { panes = listOf(it, d); arrange(d) } }
+        addSeparator()
+        item("Schließen", true) { closeDoc(d) }
+        item("Andere schließen", docs.size > 1) { docs.filter { it !== d }.all { closeDoc(it) } }
+    }
+
+    /** Tab-Leiste an [docs] und [cur] angleichen. */
+    private fun refreshTabs() {
+        tabSync = true
+        while (tabs.tabCount > docs.size) tabs.removeTabAt(tabs.tabCount - 1)
+        while (tabs.tabCount < docs.size) tabs.addTab("", JPanel(null))
+        docs.forEachIndexed { i, d ->
+            // gleich heißende Dateien (Blatt1.pdf in zwei Fächern): Ordner dazu
+            val t = plain(d.name.removeSuffix(".pdf") + if (docs.count { it.name == d.name } > 1) " – " + d.folder.substringAfterLast('/').substringAfterLast('\\') else "")
+            if (tabs.getTitleAt(i) != t) tabs.setTitleAt(i, t)
+            val tip = plain(d.name + "\n" + d.folder + if (d.unsaved) "\n" + L.t("PDF noch nicht gespeichert (Strg+S)") else "")
+            if (tabs.getToolTipTextAt(i) != tip) tabs.setToolTipTextAt(i, tip)
+            // im Splitscreen sind zwei zu sehen: beide kräftig, der Rest blass
+            tabs.setForegroundAt(i, if (isShown(d)) Theme.TEXT else null)
+            if ((tabs.getIconAt(i) != null) != d.unsaved) tabs.setIconAt(i, if (d.unsaved) LineIcon.dot().apply { fg = { Theme.TEXT2 } } else null)
+        }
+        docs.indexOf(cur).let { if (tabs.selectedIndex != it) tabs.selectedIndex = it }
+        tabs.isVisible = docs.isNotEmpty()
+        splitBtn.isEnabled = cur != null; splitBtn.isSelected = cur != null && panes.size > 1
+        tabSync = false
+    }
+
+    /** Dokument zeigen und bedienen: ist es im Bild, wird nur seine Seite die aktive, sonst kommt es an die Stelle des zuletzt bedienten. */
+    internal fun select(d: OpenDoc) {
+        val left = beside?.takeIf { it !== d }; beside = null
+        if (cur === d) return
+        if (d !in panes) panes = if (left != null) listOf(left, d) else if (panes.size < 2) listOf(d)
+            else panes.maxBy { it.used }.let { last -> panes.map { if (it === last) d else it } }
+        arrange(d)
+    }
+
+    /** [panes] ins Fenster bringen; bedient wird [d]. */
+    private fun arrange(d: OpenDoc) {
+        if (cur !== d) cur?.view?.leave()
+        cur = d; d.used = ++uses
+        library?.let { contentPane.remove(it); library = null; contentPane.add(stage, BorderLayout.CENTER); refreshBanner() }
+        // keine Vorschaubilder neben dem offenen Dokument (Nachtmodus-Farben, Rechenzeit)
+        Thumbs.paused = true
+        panes.forEach { it.view.night = night }
+        stage.show(panes.map { it.view }, panes.indexOf(d))
+        PdfPages.visible = panes.size
+        docs.forEach { if (it !in panes) it.pdf.trim() }
+        closeDialogs()
+        setTool(curTool); refreshState(); showStatus(d)
+        docItems.forEach { it.isEnabled = true }
+        title = plain(d.name) + (if (d.session.cloud) " (WebDAV)" else "") + " – PDF Canvas"
+        revalidate(); repaint()
+        d.view.requestFocusInWindow()
+        d.shown()
+    }
+
+    internal fun isShown(d: OpenDoc) = cur != null && d in panes
+
+    /** Das zuletzt benutzte Dokument außer [d]. */
+    private fun other(d: OpenDoc) = docs.filter { it !== d }.maxByOrNull { it.used }
+
+    /** Splitscreen an: das zuletzt benutzte andere Dokument kommt rechts daneben (gibt es keins, erst eins wählen). Aus: das bediente bleibt. */
+    internal fun split() {
+        val d = cur ?: return
+        if (panes.size > 1) { panes = listOf(d); arrange(d); return }
+        val o = other(d)
+        if (o != null) { panes = listOf(d, o); arrange(d) } else { toLibrary(); beside = d; refreshBanner() }
+    }
+
+    private fun step(by: Int) { if (docs.isNotEmpty()) select(docs[Math.floorMod((if (cur == null && by < 0) 0 else docs.indexOf(cur)) + by, docs.size)]) }
+
+    /** Suche, Inhalt … gehören zu einem Dokument: ist es nicht mehr im Bild, gehen sie zu (der Rechner bleibt). */
+    private fun closeDialogs() = ownedWindows.filterIsInstance<javax.swing.JDialog>()
+        .filter { w -> w.rootPane.getClientProperty(PageView::class.java)?.let { v -> cur == null || panes.none { it.view === v } } == true }.forEach { it.dispose() }
+
+    /** Über andere Fenster heben (Doppelklick auf eine PDF): Windows lässt ein Programm im Hintergrund sonst nicht von selbst nach vorn. */
+    private fun toTop() {
+        extendedState = extendedState and ICONIFIED.inv()
+        isAlwaysOnTop = true; toFront(); isAlwaysOnTop = false
     }
 
     // ---------------------------------------------------------------- Schließen
 
-    private fun closeDoc(): Boolean {
-        if (session == null) return true
-        view?.commitText()
-        if (!saveNow() || (pdfDirty && !savePdf())) {
-            val r = JOptionPane.showConfirmDialog(this, L.t("Die PDF ist nicht gespeichert (die Notizen bleiben in PDF Canvas erhalten). Trotzdem schließen?"),
-                "PDF Canvas", JOptionPane.YES_NO_OPTION)
-            if (r != JOptionPane.YES_OPTION) return false
-        }
-        cloudTimer.stop()
-        pdf?.close(); pdf = null; session?.close(); session = null
-        view?.let { contentPane.remove(it) }; view = null
-        title = "PDF Canvas"; status.text = " "; pageLabel.text = " "
+    /** Dokument sichern und schließen; danach kommt das zuletzt benutzte, sonst die Bibliothek. false = offen geblieben. */
+    internal fun closeDoc(d: OpenDoc? = cur): Boolean {
+        if (d == null) return true
+        if (!d.mayClose()) return false
+        val shown = cur != null; val wasCur = cur === d
+        if (wasCur) cur = null
+        drop(d)
+        val next = if (wasCur) panes.firstOrNull() ?: docs.maxByOrNull { it.used } else cur
+        if (shown && next != null) { if (panes.isEmpty()) panes = listOf(next); arrange(next) } else showStart()
+        return true
+    }
+
+    /** Alles sichern und schließen. Erst alle fragen, dann schließen: nach einem „Nein“ ist noch alles offen. */
+    internal fun closeAll(): Boolean {
+        if (!docs.toList().all { it.mayClose() }) return false
+        cur = null
+        docs.toList().forEach(::drop)
         showStart()
         return true
     }
+
+    private fun drop(d: OpenDoc) {
+        docs -= d; panes = panes - d
+        if (beside === d) beside = null
+        d.close()
+        if (toolTimer.isRunning) { toolTimer.stop(); tools.save(ctx) }
+    }
+
+    private fun quit() { if (closeAll()) { dispose(); System.exit(0) } }
 }

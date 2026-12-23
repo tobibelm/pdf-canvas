@@ -202,6 +202,7 @@ class LibraryActivity : Activity() {
                 }
             })
         }
+        grid.onGo = { if (searchBox.visibility == View.VISIBLE) showSearch(false) }
         header.addView(searchBox, 1, LinearLayout.LayoutParams(0, (40 * ui.d).toInt(), 1f).apply { marginEnd = (8 * ui.d).toInt() })
         searchBtn = ImageView(this).apply {
             setImageResource(R.drawable.ic_search); contentDescription = L.t("Suchen"); tooltipText = L.t("Suchen")
@@ -472,15 +473,15 @@ class LibraryActivity : Activity() {
     private fun checkUpdate(quiet: Boolean) {
         val pd = if (quiet) null else ui.busy(L.t("Suche Update …"))
         net.execute {
-            val r = runCatching { Updater.latest() }
+            val r = runCatching { Releases.latest(".apk") }
             main.post {
                 if (dead()) return@post
                 pd?.dismiss()
                 val rel = r.getOrNull()
-                if (r.isSuccess) Updater.markChecked(this)
+                if (r.isSuccess) Releases.markChecked(this)
                 when {
                     r.isFailure -> if (!quiet) toast(L.t("Keine Verbindung zu GitHub: {0}", r.exceptionOrNull()?.deutsch()))
-                    rel == null || !Updater.newer(rel.version, Updater.installed(this)) -> if (!quiet) toast(L.t("Du hast die neueste Version"))
+                    rel == null || !Releases.newer(rel.version, Updater.installed(this)) -> if (!quiet) toast(L.t("Du hast die neueste Version"))
                     quiet && getSharedPreferences("library", MODE_PRIVATE).getString("updSkip", null) == rel.version -> Unit
                     else -> offerUpdate(rel)
                 }
@@ -488,7 +489,7 @@ class LibraryActivity : Activity() {
         }
     }
 
-    private fun offerUpdate(rel: Updater.Release) {
+    private fun offerUpdate(rel: Releases.Release) {
         ui.dialog(L.t("Update auf {0}", rel.version), sub = L.t("installiert: {0}", Updater.installed(this))) { c, close ->
             if (rel.notes.isNotBlank()) ui.hint(c, rel.notes.take(1200))
             fun install() {
@@ -596,7 +597,7 @@ class LibraryActivity : Activity() {
         refresh()
         // einmal am Tag still nach einem App-Update sehen (nur die Release-App; Debug hat eine andere Paket-ID)
         val debug = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        if (!debug && Updater.dueForCheck(this)) checkUpdate(quiet = true)
+        if (!debug && Releases.dueForCheck(this)) checkUpdate(quiet = true)
         CrashLog.offer(this, ui)
     }
 
@@ -1820,25 +1821,5 @@ class LibraryActivity : Activity() {
         private const val REQ_COMPRESS = 10
         private const val REQ_TOOL = 11
         private const val REQ_SAVE = 12
-    }
-}
-
-/** „gerade eben“, „vor 20 Min.“, „vor 3 Std.“, „gestern, 14:03“, „Mo., 23.11.“ – in der Sprache der App (L). */
-internal fun relTime(t: Long, now: Long = System.currentTimeMillis()): String {
-    val min = (now - t) / 60_000
-    val cal = java.util.Calendar.getInstance().apply { timeInMillis = now }
-    val then = java.util.Calendar.getInstance().apply { timeInMillis = t }
-    fun sameDay(a: java.util.Calendar, b: java.util.Calendar) = a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR) &&
-        a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR)
-    val de = L.locale
-    return when {
-        min < 1 -> L.t("gerade eben")
-        min < 60 -> L.t("vor {0} Min.", min)
-        sameDay(cal, then) -> L.t("vor {0} Std.", min / 60)
-        sameDay(java.util.Calendar.getInstance().apply { timeInMillis = now; add(java.util.Calendar.DAY_OF_YEAR, -1) }, then) ->
-            L.t("gestern, {0}", java.text.SimpleDateFormat(if (L.en) "h:mm a" else "HH:mm", de).format(java.util.Date(t)))
-        min < 7 * 24 * 60 -> java.text.SimpleDateFormat(if (L.en) "EEE M/d" else "EE d.M.", de).format(java.util.Date(t))
-        cal.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR) -> java.text.SimpleDateFormat(if (L.en) "MMM d" else "d. MMM", de).format(java.util.Date(t))
-        else -> java.text.SimpleDateFormat(if (L.en) "M/d/yyyy" else "d.M.yyyy", de).format(java.util.Date(t))
     }
 }
