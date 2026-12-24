@@ -4,7 +4,7 @@
 **und daneben/daneben-fließend Aufgaben rechnen** — Ergebnis bleibt ein PDF, das
 auf dem PC in jedem Viewer aufgeht.
 
-Status: **Android-App und PC-Version 0.43.0 (2026-12-23)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
+Status: **Android-App und PC-Version 0.44.0 (2026-12-24)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
 offene Punkte und Bauen/Testen: **[docs/08-STAND-UEBERGABE.md](docs/08-STAND-UEBERGABE.md)** (Einstieg für
 Menschen und andere KIs). Änderungen je Version: Abschnitte „Neu in …“ unten.
 
@@ -120,6 +120,109 @@ dahinter** (Xournal++-Stil). Danach Android-MVP gegen `~/toolchains/apkbuild`.
 R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über die vorhandene App). `gradlew assembleRelease`
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
+
+### Neu in 0.44.0
+
+**Windows-Installer neu:**
+- Auswahl beim Installieren: *Nur für mich* (ohne Administratorrechte) oder *Für alle Benutzer* in `C:\Programme`. Eine schon vorhandene Fassung
+  wird im selben Ordner ersetzt; beim Wechsel zu „alle Benutzer“ wird die eigene danach entfernt.
+- **Wichtig, falls 0.42.0 oder 0.43.0 in einen Ordner mit eigenen Dateien installiert wurde:** Deren Installer löscht beim Entfernen und beim
+  Aktualisieren den ganzen Ordner, auch fremde Dateien. Bitte nicht von Hand entfernen, sondern die neue MSI darüber installieren – sie verhindert
+  das. Im Vorgabeordner liegt nichts Eigenes, die Notizen sind immer woanders (`%APPDATA%\PDF Canvas`).
+- Das eingestellte Programm für PDFs wird nicht mehr überschrieben; PDF Canvas steht unter „Öffnen mit“.
+
+**Nichts geht verloren:**
+- App: Was du tippst, wird schon währenddessen gesichert (nach einer kurzen Pause, spätestens alle 15 Sekunden). Bisher stand es erst nach „Fertig“
+  oder beim Verlassen der App in den Notizen: Stürzte sie vorher ab, war es weg. Am PC war das schon so.
+- App: „In Ordner kopieren“ und „Verschieben“ nehmen die Notizen immer mit. In der Kopie konnten sie fehlen, und ein eigenes Heft kam am neuen Ort leer an.
+- App: Beim Entfernen aus der Bibliothek warnt sie auch dann, wenn die gespeicherte PDF oder der Server noch nicht alle Notizen hat. Wurde das Original
+  gelöscht, landet die letzte Kopie im Papierkorb.
+- App: Ist der Speicherort gelöscht, umbenannt oder gerade nicht da, steht das so da, mit „Speichern unter“. Nach dem Umbenennen lässt sich die Datei auch
+  nach einem Neustart weiter beschreiben, und ein fehlender Ordner sieht nicht mehr aus wie ein leerer.
+- App: Ohne Netz öffnete sich statt „Übung 1.pdf“ manchmal das gleichnamige Dokument eines anderen Fachs. Das Original aus dem Ordner zeigt jetzt auch
+  neuere Notizen aus der annotierten Kopie daneben.
+- App: Danebentippen wirft aufgenommene Fotos nicht mehr weg.
+- PC: Strg+A beim Tippen wählte alle Notizen der Seite aus, die nächste Rücktaste löschte sie.
+- PC: Kommt ein Abgleich mitten im Zeichnen oder Tippen, läuft der Strich weiter und das Feld bleibt offen (bisher ging der Strich verloren).
+- PC: Notizen landen nicht mehr neben der Seite, wo man sie nie sieht.
+- WebDAV: Nach einer abgelehnten Anmeldung versucht es nicht mehr jedes Dokument noch einmal (viele Server sperren sonst das Konto). Falsches Passwort und
+  voller Speicher werden so genannt.
+
+**Sicherheit (App und PC):** Mit den PDF-Werkzeugen entfernte oder abgetrennte Seiten steckten noch unsichtbar in der neuen Datei, wenn das Inhaltsverzeichnis
+auf sie zeigte. Jetzt sind sie wirklich weg, samt ihren Überschriften, Formularwerten und Bildbeschreibungen. Wer so eine Datei weitergegeben hat und die
+Seiten geheim halten wollte, sollte sie neu erstellen.
+
+**Getippter Text – auf Tablet, PC und in der PDF gleich:**
+- Gleichmäßige Buchstabenabstände. Neuer Text bricht überall an denselben Stellen um, und Markierungen darauf sitzen auch in der PDF richtig. Schon
+  vorhandener Text behält Zeilen, Breite und Platz.
+- Jedes Zeichen vom Bildschirm steht auch in der PDF: `∠`, `✓`, `⇒`, `∈`, `ℝ`, das Minus in `10⁻³`, in den Handschrift-Schriften auch `Ω`. Bisher stand
+  dort „?“, „<“ oder „Ohm“. Emojis kommen als Bild mit. Der PC zeigt diese Zeichen jetzt auch auf dem Bildschirm (bisher oft nur Kästchen).
+- Die Tab-Taste rückt ein (in Tabellen: nächste Zelle). In der App sprang sie bei angeschlossener Tastatur mitten im Text auf einen Knopf, und das
+  Weitergetippte war weg; eingefügte Tabulatoren standen in der PDF als „?“.
+- Langer Text und Felder am Rand bleiben auf der Seite. Der aufgeklappte Text einer langen Notiz lief bisher in einer Zeile über den Rand; beim
+  Einbrennen und Drucken fehlte der Rest.
+- Markierungen auf getipptem Text gehen mit ihren Wörtern mit (tippen, verschieben, andere Breite, Seite drehen) und verschwinden mit ihnen.
+- Der Cursor landet da, wo man hintippt, auch neben einer kurzen Zeile oder in einer leeren Zelle. Pos1, Ende, Hoch und Runter folgen den Zeilen, Emojis
+  werden nicht mehr geteilt.
+- „Rückgängig“ bei offenem Textfeld nimmt nicht mehr zusätzlich den letzten Strich weg.
+
+**Text markieren (App und PC):**
+- Zieht man über das Ende einer kurzen Zeile hinaus, bleibt die Markierung in dieser Zeile. Bisher sprang sie in die längere darunter; am PC
+  verschwand sie ganz.
+- PC: geht jetzt wie in der App auch auf getipptem Text.
+- App: Auf gedrehten Seiten markiert Antippen das ganze Wort, und kopierter, übersetzter oder vorgelesener Text heißt „Hallo“ statt „H a l l o“.
+
+**Suche (App und PC):**
+- App: Die Suche im Dokument findet auch getippten Text und Notizen. Bisher hieß es dort „Nichts gefunden“, nur der Text der PDF und die Handschrift
+  zählten.
+- App: Zieht man an der Trefferliste, geht die Tastatur zu; am Tablet verdeckte sie fast alle Treffer.
+- App: Am Zeilenende getrennte Wörter („elektri-“ / „sche“) werden auch auf der Seite hervorgehoben, nicht nur in der Liste gezeigt.
+- PC: findet wie die App auch getrennte Wörter, mehrere Wörter in beliebiger Reihenfolge sowie „fi“ und „µ“ in jeder Schreibweise.
+- Bibliothek: Dateinamen mit Umlauten, die von einem Mac kommen, werden gefunden.
+
+**App – Bedienung:**
+- Beim Tippen bleibt die Seite ruhig und der Cursor immer zu sehen, auch herangezoomt, neben der Werkzeugleiste und in einer langen Notiz. Danach steht
+  die Seite wieder da, wo sie war.
+- Tabellen: Antippen trifft die Zelle statt der Linie daneben; beim Ziehen bleiben Linien und Griffe unter dem Finger.
+- Tastatur: kommt nach Rückfragen wieder und geht jetzt auch in „Formular ausfüllen“ beim Antippen auf. Auf neueren Android-Versionen blieb sie manchmal
+  weg, obwohl das Textfeld offen war. Umbenennen, Neuer Ordner, Gehe zu Seite: Antippen
+  markiert den alten Text, Enter bestätigt.
+- Seitenübersicht, Seitenauswahl und Bibliothek zeigen jetzt auch Text, Tabellen, Bilder und Graphen (bisher fehlten sie). Auch die Vorschau
+  der PDF-Werkzeuge zeigt Handschrift und Formularinhalte, und eine eigene Vorlage behält ihre Handschrift.
+- Angeschlossene Tastatur: Leertaste, Bild auf/ab, Pos1 und Ende blättern sofort. Bisher drückte die Leertaste den Menüknopf und dann dessen ersten Eintrag.
+- Navigation → „Notizen“: Knöpfe und Liste liegen nicht mehr übereinander.
+- „Bild hier“ landet an der gemeinten Stelle. Griffe kleiner Elemente liegen nicht mehr übereinander, beim Vergrößern bleibt die Gegenseite stehen, und eine
+  flache Linie wird nicht mehr dick.
+- Das Lasso lässt sich neben der Seite ansetzen und wählt auch eine einzelne Markierung aus. „Text markieren“ ins Leere getippt markiert nichts mehr.
+- Durchsichtige Bilder werden weiß hinterlegt statt schwarz.
+
+**PC – Bedienung:**
+- Beim Tippen folgt das Fenster dem Cursor.
+- Tabellen: Tab geht zur nächsten Zelle (am Ende in eine neue Zeile), Umschalt+Tab zurück. Eine leere Tabelle verschwindet nicht mehr beim Klick daneben.
+- Drucken: jede Seite ganz auf dem Blatt, auch mit angebautem Rand.
+- Zurück aus dem Dokument geht es im selben Ordner weiter. Ein abgeschaltetes Netzlaufwerk hält das Fenster nicht mehr an, und es passt auf kleine Bildschirme.
+- Hinweise unten bleiben stehen (bisher verschwanden sie nach 1,5 Sekunden). Esc schließt die offenen Fenster.
+- „Text markieren“ sitzt auch nach dem Drehen einer Seite und gleich nach dem Öffnen. Daumentasten der Maus und der zweite Klick eines Doppelklicks
+  zeichnen nicht mehr.
+- Notizen sehen am PC und in der PDF aus wie in der App (bisher ein gelbes Kästchen bzw. ein schwarzes Quadrat). Ein Klick in eine offene Notiz setzt
+  den Cursor, statt sie zu schließen.
+- Fetter Text ist gleichmäßig fett (bisher blieb mancher Buchstabe dünn).
+- Rechner: Bei breiter Schrift lag der Hinweis unten über dem Knopf „Auf Seite“.
+- „Abbrechen“, „Ja“ und die Dateiauswahl folgen der Sprache des Programms; Dateinamen werden immer als reiner Text gezeigt.
+- Linux: Mehrere PDFs auf einmal öffnen („Öffnen mit“, .deb-Paket) startet das Programm nur noch einmal statt einmal je Datei.
+- Linux: Eine PDF, die über eine Verknüpfung (Symlink) geöffnet wurde, wird beim Speichern in der Datei dahinter aktualisiert; bisher trat eine
+  neue Datei an die Stelle der Verknüpfung und das Original blieb alt.
+
+**PDF-Werkzeuge, Rechner und Graph (App und PC):**
+- Zusammenfügen: Das Inhaltsverzeichnis des zweiten Skripts springt in das zweite, nicht in das erste. „Pro Blatt“ dreht das Blatt passend zu quer liegenden
+  Folien. „Komprimieren“ verkleinert auch Bilder, die auf jeder Folie stehen.
+- Formulare: Zeichen wie „č“ oder „Ω“ stehen im Feld; was sich nicht eintragen lässt, wird gemeldet. In der App gehen mehrzeilige Felder.
+- Wasserzeichen und Seitenzahlen können jedes dieser Zeichen (bisher „?“).
+- Rechner der App: „Kopieren“, STO und Rnd nehmen, was gerade dasteht, nicht das vorige Ergebnis. Die Anzeige von ‖ passt zur Rechnung (100‖100/2 sah aus
+  wie (100‖100)/2). Der Löser hält Polstellen nicht mehr für Lösungen.
+- Umrechner: „0.125 kg“ ist eine Kommazahl, kein Tausender.
+- Graph: Beschriftungen liegen nicht mehr übereinander, die letzte Zahl einer Achse nicht mehr auf dem „x“ bzw. „y“. Nullstellen, die die Achse nur
+  berühren, werden gefunden, und steile Kurven sind zu sehen.
 
 ### Neu in 0.43.0
 

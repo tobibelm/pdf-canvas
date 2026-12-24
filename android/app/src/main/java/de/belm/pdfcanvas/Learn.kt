@@ -76,7 +76,7 @@ internal fun EditorActivity.exportMarkdown() {
     val md = StringBuilder("# ").append(s.name.removeSuffix(".pdf")).append("\n\n")
     var any = false
     for ((p, ref) in doc.layout.withIndex()) {
-        val pg = doc.peek(ref.id) ?: continue
+        val pg = doc.peek(ref.id) ?: PageInk()   // auch ohne Notizen kann ein Lesezeichen da sein
         val part = StringBuilder()
         doc.bookmarks[ref.id]?.let { part.append(L.t("**Lesezeichen:** {0}", it)).append("\n\n") }
         for (h in pg.highlights.sortedBy { it.rects.getOrElse(1) { 0f } }) {

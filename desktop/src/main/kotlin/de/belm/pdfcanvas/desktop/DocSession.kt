@@ -145,7 +145,9 @@ class DocSession private constructor(
         if (own && !overwrite && before != null && before != known && !mergeFromTarget(known)) throw TargetChangedPc()
         // genau dieser Stand geht in die Datei (Schnappschuss auf dem Oberflächen-Thread)
         val (saved, json, snap) = onEdt { val st = saveNotes(); doc.seen.add(st); Triple(st, store.inkJson(sha) ?: current().toJsonText(st), current()) }
-        val tmp = File(to.absoluteFile.parentFile, "." + to.name + ".pdfcanvas-tmp")
+        // Verknüpfung (Symlink): die Datei dahinter ersetzen – sonst träte die neue Fassung an die Stelle der Verknüpfung, und die Datei bliebe alt
+        val real = to.toPath().let { p -> if (Files.isSymbolicLink(p)) runCatching { p.toRealPath() }.getOrDefault(p) else p }.toAbsolutePath()
+        val tmp = File(real.parent.toFile(), "." + to.name + ".pdfcanvas-tmp")
         try {
             val opt = PdfExporter.Options(gridInMargin = true, defaultPaper = doc.paper?.copy(template = null) ?: Paper.DEFAULT, imgDir = imgDir,
                 annots = prefs.getBoolean("pdfAnnots", true), saved = saved, textAnnots = prefs.getBoolean("textAnnots", false))
@@ -158,8 +160,8 @@ class DocSession private constructor(
             val ownSha = store.shaOf(tmp)
             // das Erzeugen dauert bei großen Skripten Sekunden: hat inzwischen jemand anders gespeichert, von vorn
             if (own && !overwrite && to.exists() && tailStamp(to) != before) return savePdf(false, to)
-            try { Files.move(tmp.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING) }
-            catch (_: AtomicMoveNotSupportedException) { Files.move(tmp.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+            try { Files.move(tmp.toPath(), real, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING) }
+            catch (_: AtomicMoveNotSupportedException) { Files.move(tmp.toPath(), real, StandardCopyOption.REPLACE_EXISTING) }
             check(tailStamp(to) == want) { "PDF kam nicht vollständig an" }
             Features.warnImages(opt)
             if (own) {

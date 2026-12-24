@@ -312,44 +312,13 @@ class LibraryActivity : Activity() {
             ui.listRow(c, R.drawable.ic_folder, L.t("In Ordner verschieben / kopieren")) {
                 close()
                 pickSafFolder(L.t("Zielordner wählen"), null, null, emptyList(), null, null) { dstTree, dstDocId, dstName ->
-                    val srcUri = r.uri.takeIf { it.startsWith("content:") }?.let(Uri::parse)?.takeIf { Folders.covers(this, it) }
-                    val isLocal = r.uri.startsWith("local:")
                     fun exec(move: Boolean) {
-                        work(if (move) L.t("Verschiebe …") else L.t("Kopiere …"), {
-                            // Ziel ist der Ordner, in dem die Datei schon liegt: sonst entstünde eine Kopie mit dem alten Namen
-                            if (move && srcUri != null) {
-                                val srcDoc = runCatching { android.provider.DocumentsContract.getDocumentId(srcUri) }.getOrNull()
-                                if (srcDoc != null && Folders.children(this, dstTree, dstDocId).any { it.docId == srcDoc })
-                                    throw IllegalStateException(L.t("Die Datei liegt schon in diesem Ordner"))
-                            }
-                            // die echte PDF (nicht die Anzeige-Kopie mit eingebrannten fremden Anmerkungen) – gleiche Bytes wie das Dokument
-                            val src = store.pdfFile(r.sha)
-                            val name = if (r.name.endsWith(".pdf", true)) r.name else "${r.name}.pdf"
-                            // Kopie mit Notizen: die aktuell gespeicherte Fassung (exportUri) nehmen, wenn es keine offenen Änderungen gibt
-                            val exp = if (!move && !getSharedPreferences("editor", MODE_PRIVATE).getBoolean("pdfDirty_${r.sha}", false))
-                                r.exportUri?.takeIf { it.startsWith("content:") }?.let(Uri::parse)?.takeIf { Folders.covers(this, it) } else null
-                            // Verschieben einer echten Datei: genau diese Datei bewegen (nicht die saubere App-Kopie) und erst danach die Quelle löschen
-                            val dst = if (move && srcUri != null) Folders.moveBetweenTrees(this, srcUri, name, dstTree, dstDocId)
-                                else if (exp != null) runCatching { Folders.copyFromUriInto(this, exp, dstTree, dstDocId, name) }
-                                    .getOrElse { Folders.copyFileInto(this, src, dstTree, dstDocId, name) }
-                                else Folders.copyFileInto(this, src, dstTree, dstDocId, name)
-                            if (move) {
-                                if (srcUri != null) {
-                                    if (srcUri.toString() != dst.toString()) Folders.release(this, srcUri)
-                                    store.moved(srcUri.toString(), dst.toString(), name, name)
-                                } else if (isLocal) {
-                                    store.touchRecent(dst.toString(), name, r.sha, dst.toString())
-                                    if (store.hasInk(r.sha)) getSharedPreferences("editor", MODE_PRIVATE).edit().putBoolean("pdfDirty_${r.sha}", true).apply()
-                                }
-                            } else if (r.exportUri == null) {
-                                store.touchRecent(r.uri, r.name, r.sha, dst.toString())
-                                // die Kopie hat noch keine Notizen: als ungespeichert führen, bis die PDF geschrieben ist
-                                if (store.hasInk(r.sha)) getSharedPreferences("editor", MODE_PRIVATE).edit().putBoolean("pdfDirty_${r.sha}", true).apply()
-                            }
-                        }) { toast(if (move) L.t("Nach „{0}“ verschoben", dstName) else L.t("Nach „{0}“ kopiert", dstName)); refresh() }
+                        var warn: String? = null
+                        work(if (move) L.t("Verschiebe …") else L.t("Kopiere …"), { warn = EntryFiles.toFolder(this, store, r, dstTree, dstDocId, move) },
+                            ok = if (move) L.t("Nach „{0}“ verschoben", dstName) else L.t("Nach „{0}“ kopiert", dstName)) { warn?.let { toast(it) }; refresh() }
                     }
                     ui.dialog(r.name.removeSuffix(".pdf"), sub = L.t("Nach „{0}“", dstName), width = 360) { card, c2 ->
-                        if (srcUri != null || isLocal) {
+                        if (EntryFiles.canMove(this, r)) {
                             ui.button(card, L.t("Verschieben"), primary = true) { c2(); exec(true) }
                             ui.button(card, L.t("Kopieren")) { c2(); exec(false) }
                         } else {
@@ -394,8 +363,8 @@ class LibraryActivity : Activity() {
     private fun askRemoveMany(shas: List<String>) {
         val rs = shas.mapNotNull { store.recent(it) }
         if (rs.isEmpty()) return
-        val only = rs.filter { store.notesOnlyHere(it) }
-        val msg = (if (only.isEmpty()) "" else L.t("Bei {0} davon gibt es das Dokument bzw. die Notizen NUR in dieser App ({1}). ", only.size,
+        val only = rs.filter { store.notesOnlyHere(it) || store.newerHere(it) }
+        val msg = (if (only.isEmpty()) "" else L.t("Bei {0} davon gibt es das Dokument oder den neuesten Stand der Notizen NUR in dieser App ({1}). ", only.size,
             only.take(3).joinToString(", ") { "„" + it.name.removeSuffix(".pdf") + "“" } + (if (only.size > 3) " …" else ""))) +
             L.t("Notizen (und PDF-Kopien eigener Dokumente) kommen 30 Tage in den App-Papierkorb. Original-PDFs und gespeicherte annotierte PDFs bleiben unangetastet.")
         ui.confirm(if (rs.size == 1) L.t("1 Dokument entfernen?") else L.t("{0} Dokumente entfernen?", rs.size), msg, L.t("Entfernen"), danger = true) {
@@ -419,24 +388,25 @@ class LibraryActivity : Activity() {
         }
         // Gerät / Nextcloud-App: gespeicherte Fassung, sonst die geöffnete Datei – nur mit Schreibrecht
         val u = (r.exportUri ?: r.uri).takeIf { it.startsWith("content:") }?.let(Uri::parse) ?: return null
-        val writable = contentResolver.persistedUriPermissions.any { it.uri == u && it.isWritePermission } || Folders.covers(this, u)
-        if (!writable) return null
+        if (!Folders.writable(this, u)) return null
         val app = when (u.authority) {
             "com.android.externalstorage.documents", "com.android.providers.downloads.documents", "com.android.providers.media.documents" -> L.t("auf dem Gerät")
             else -> runCatching { packageManager.resolveContentProvider(u.authority!!, 0)?.loadLabel(packageManager)?.toString() }
                 .getOrNull()?.let { L.t("in der App „{0}“", it) } ?: L.t("auf dem Gerät")
         }
         return RealFile(app, rename = { n -> val nu = Folders.rename(this, u, n); store.moved(u.toString(), nu.toString(), r.name, n) },
-            delete = { Folders.delete(this, u) })
+            delete = { Folders.delete(this, u); store.moved(u.toString(), null) })
     }
 
     private fun askRemove(r: Store.Recent) {
         val title = r.name.removeSuffix(".pdf")
         // Notizen nur hier (kein gespeichertes PDF, keine Nextcloud): deutlich warnen
         val only = store.notesOnlyHere(r)
+        val newer = store.newerHere(r)
         val msg = if (only) L.t("„{0}“ gibt es NUR in dieser App – nirgends als PDF gespeichert und nicht auf dem WebDAV-Server. Es kommt in den App-Papierkorb und wird nach 30 Tagen endgültig gelöscht. Vorher besser „Speichern unter …“.", title)
+        else if (newer) L.t("Die letzten Änderungen an „{0}“ stehen nur in dieser App, noch nicht in der gespeicherten PDF. Sie kommen in den App-Papierkorb und werden nach 30 Tagen endgültig gelöscht. Vorher besser öffnen und speichern.", title)
         else L.t("Die Notizen zu „{0}“ in der App werden entfernt (30 Tage im App-Papierkorb). Original-PDF und gespeicherte annotierte PDFs bleiben unangetastet.", title)
-        ui.confirm(L.t("Aus der Liste entfernen?"), msg, if (only) L.t("Trotzdem entfernen") else L.t("Entfernen"), danger = true) {
+        ui.confirm(L.t("Aus der Liste entfernen?"), msg, if (only || newer) L.t("Trotzdem entfernen") else L.t("Entfernen"), danger = true) {
             work(L.t("Entferne …"), { store.forget(r.sha) }) { refresh() }
         }
     }
@@ -493,11 +463,11 @@ class LibraryActivity : Activity() {
         ui.dialog(L.t("Update auf {0}", rel.version), sub = L.t("installiert: {0}", Updater.installed(this))) { c, close ->
             if (rel.notes.isNotBlank()) ui.hint(c, rel.notes.take(1200))
             fun install() {
-                close()
                 if (!Updater.canInstall(this)) {
                     toast(L.t("Einmal erlauben: PDF Canvas darf Apps installieren – dann nochmal „Installieren“"))
                     Updater.askInstallPermission(this); return
                 }
+                close()
                 val pd = ui.busy(L.t("Lade {0} …", rel.version))
                 net.execute {
                     val f = runCatching { Updater.download(this, rel) { } }
@@ -562,7 +532,7 @@ class LibraryActivity : Activity() {
             ui.confirm(L.t("Papierkorb leeren?"),
                 if (items.size == 1) L.t("Der Eintrag wird endgültig gelöscht und lässt sich nicht mehr zurückholen.")
                 else L.t("Alle {0} Einträge werden endgültig gelöscht und lassen sich nicht mehr zurückholen.", items.size), L.t("Leeren"), danger = true) {
-                work(L.t("Leere Papierkorb …"), { items.forEach { store.purge(it) } }) { toast(L.t("Papierkorb geleert")); reload() }
+                work(L.t("Leere Papierkorb …"), { items.forEach { store.purge(it) } }, ok = L.t("Papierkorb geleert")) { reload() }
             }
         }
     }
@@ -740,7 +710,7 @@ class LibraryActivity : Activity() {
         else { imm.hideSoftInputFromWindow(searchBox.windowToken, 0); searchBox.setText("") }
     }
 
-    private fun matches(name: String) = query.split(' ').all { name.contains(it, ignoreCase = true) }
+    private fun matches(name: String) = searchFold(query).split(' ').all { searchFold(name).contains(it, ignoreCase = true) }
 
     /** Liste und Ordner zum Suchwort zeigen. */
     private fun showItems() {
@@ -807,15 +777,15 @@ class LibraryActivity : Activity() {
         }
     }
 
-    /** Hintergrundarbeit mit Warte-Hinweis; Fehler als Meldung, danach [done] (nur wenn die Activity noch lebt). */
-    private fun work(msg: String, job: () -> Unit, done: () -> Unit) {
+    /** Hintergrundarbeit mit Warte-Hinweis; Fehler (sonst [ok]) als Meldung, danach in beiden Fällen [done] (nur wenn die Activity noch lebt). */
+    private fun work(msg: String, job: () -> Unit, ok: String? = null, done: () -> Unit) {
         val pd = ui.busy(msg)
         net.execute {
             val r = runCatching(job)
             main.post {
                 if (dead()) return@post
                 pd.dismiss()
-                r.onFailure { toast(L.t("Fehlgeschlagen: {0}", it.deutsch())) }
+                r.onSuccess { if (ok != null) toast(ok) }.onFailure { toast(L.t("Fehlgeschlagen: {0}", it.deutsch())) }
                 done()
             }
         }
@@ -826,11 +796,12 @@ class LibraryActivity : Activity() {
         val pdf = old.endsWith(".pdf", true)
         ui.dialog(title) { c, close ->
             val f = ui.field(c, L.t("Name"), if (pdf) old.dropLast(4) else old)
-            ui.button(c, L.t("Umbenennen"), primary = true) {
+            ui.okOnEnter(f, ui.button(c, L.t("Umbenennen"), primary = true) {
                 val n = f.text.toString().trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
                 if (n.isEmpty()) return@button
-                close(); ok(if (pdf && !n.endsWith(".pdf", true)) "$n.pdf" else n)
-            }
+                val new = if (pdf && !n.endsWith(".pdf", true)) "$n.pdf" else n
+                close(); if (new != old) ok(new)
+            })
         }
     }
 
@@ -839,11 +810,11 @@ class LibraryActivity : Activity() {
         ui.dialog(name.removeSuffix(".pdf")) { c, close ->
             if (onMove != null) ui.listRow(c, R.drawable.ic_folder, L.t("Verschieben")) { close(); onMove() }
             ui.listRow(c, R.drawable.ic_text, L.t("Umbenennen")) {
-                close(); askName(L.t("Umbenennen"), name) { n -> if (n != name) work(L.t("Benenne um …"), { rename(n) }, done) }
+                close(); askName(L.t("Umbenennen"), name) { n -> work(L.t("Benenne um …"), { rename(n) }, done = done) }
             }
             ui.listRow(c, R.drawable.ic_delete, L.t("Löschen")) {
                 close()
-                ui.confirm(L.t("Datei löschen?"), L.t("„{0}“ wird gelöscht. {1}", name, deleteNote), L.t("Löschen"), danger = true) { work(L.t("Lösche …"), delete, done) }
+                ui.confirm(L.t("Datei löschen?"), L.t("„{0}“ wird gelöscht. {1}", name, deleteNote), L.t("Löschen"), danger = true) { work(L.t("Lösche …"), delete, done = done) }
             }
         }
     }
@@ -859,7 +830,7 @@ class LibraryActivity : Activity() {
                     val nu = if (dstTree == tree) Folders.move(this, tree, docId, parentDocId ?: Folders.rootId(tree), dstDocId, name)
                     else Folders.moveBetweenTrees(this, u, name, dstTree, dstDocId)
                     store.moved(u.toString(), nu.toString(), name, name)
-                }) { toast(L.t("Nach „{0}“ verschoben", dstName)); done() }
+                }, ok = L.t("Nach „{0}“ verschoben", dstName), done = done)
             }
         }) else null,
         rename = { n -> val nu = Folders.rename(this, u, n); store.moved(u.toString(), nu.toString(), name, n) },
@@ -872,7 +843,7 @@ class LibraryActivity : Activity() {
                     val to = dstFolder.trimEnd('/') + "/" + e.name
                     Nextcloud.moveLinked(this, c, e.path, to)
                     store.moved(Nextcloud.recentUri(c.acc, e.path), Nextcloud.recentUri(c.acc, to), e.name, e.name)
-                }) { toast(L.t("Verschoben")); done() }
+                }, ok = L.t("Verschoben"), done = done)
             }
         },
         rename = { n ->
@@ -922,14 +893,14 @@ class LibraryActivity : Activity() {
                             close()
                             ui.dialog(L.t("Neuer Ordner"), sub = name) { b2, c2 ->
                                 val nf = ui.field(b2, L.t("Name"), "")
-                                ui.button(b2, L.t("Anlegen"), primary = true) {
+                                ui.okOnEnter(nf, ui.button(b2, L.t("Anlegen"), primary = true) {
                                     val raw = nf.text.toString().trim()
                                     if (raw.isEmpty()) return@button
                                     c2()
                                     work(L.t("Erstelle Ordner …"), { Folders.createFolder(this, tree, docId, raw) }) {
                                         pickSafFolder(title, tree, docId, path, excludeTree, excludeDocId, onPick)
                                     }
-                                }
+                                })
                             }
                         }
                         val sameHere = tree == excludeTree && docId == excludeDocId
@@ -963,14 +934,14 @@ class LibraryActivity : Activity() {
                             close()
                             ui.dialog(L.t("Neuer Ordner"), sub = folder) { b2, c2 ->
                                 val nf = ui.field(b2, L.t("Name"), "")
-                                ui.button(b2, L.t("Anlegen"), primary = true) {
+                                ui.okOnEnter(nf, ui.button(b2, L.t("Anlegen"), primary = true) {
                                     val raw = nf.text.toString().trim().replace("/", "_")
                                     if (raw.isEmpty()) return@button
                                     c2()
                                     work(L.t("Erstelle Ordner …"), { Nextcloud.makeFolder(c, folder.trimEnd('/') + "/" + raw) }) {
                                         pickCloudFolder(c, title, folder, excludeFolder, onPick)
                                     }
-                                }
+                                })
                             }
                         }
                         val sameHere = excludeFolder != null && Nextcloud.normFolder(folder) == Nextcloud.normFolder(excludeFolder)
@@ -1294,19 +1265,23 @@ class LibraryActivity : Activity() {
         if (images.isEmpty()) return
         var fit = true
         var enhance = true
+        var created = false
+        // Kamera-Fotos (eigene Dateien im Cache) nach dem Erstellen löschen
+        val camDir = File(cacheDir, "camera").canonicalPath
+        val own = images.filter { it.scheme == "file" }.mapNotNull { it.path?.let(::File) }
+            .filter { runCatching { it.canonicalPath.startsWith(camDir + File.separator) }.getOrDefault(false) }
         ui.dialog(L.t("PDF aus Bild"), sub = if (images.size == 1) L.t("1 Bild") else L.t("{0} Bilder, Reihenfolge wie ausgewählt", images.size)) { c, close ->
             val name = ui.field(c, L.t("Name"), L.t("Bild {0}", stamp()))
             ui.switchRow(c, L.t("Auf A4 einpassen"), null, fit) { fit = it }
             ui.switchRow(c, L.t("Dokument-Modus"), null, enhance) { enhance = it }
             ui.button(c, L.t("Erstellen"), primary = true) {
-                close()
-                // Kamera-Fotos (eigene Dateien im Cache) nach dem Erstellen löschen
-                val camDir = File(cacheDir, "camera").canonicalPath
-                val own = images.filter { it.scheme == "file" }.mapNotNull { it.path?.let(::File) }
-                    .filter { runCatching { it.canonicalPath.startsWith(camDir + File.separator) }.getOrDefault(false) }
-                build(name.text.toString(), after = { own.forEach { it.delete() } }) { out -> PdfMaker.fromImages(this, out, images, fit, enhance) }
+                created = true; close()
+                // klappt es nicht, gibt es die Fotos nur hier: noch einmal anbieten
+                build(name.text.toString(), after = { own.forEach { it.delete() } }, failed = { if (own.isNotEmpty()) photoMenu() }) { out ->
+                    PdfMaker.fromImages(this, out, images, fit, enhance)
+                }
             }
-        }.setOnDismissListener { newTarget = null }
+        }.setOnDismissListener { if (!created) { if (own.isNotEmpty()) photoMenu() else newTarget = null } }
     }
 
     private fun mergeDialog(pdfs: List<Uri>) {
@@ -1455,7 +1430,7 @@ class LibraryActivity : Activity() {
     /** Neue PDF soll in diesem Ordner landen (gesetzt vom „+“ im Ordner, beim Erstellen verbraucht). */
     private var newTarget: NewHere? = null
 
-    private fun build(rawName: String, after: (() -> Unit)? = null, ink: ((String) -> DocState)? = null, make: (File) -> Unit) {
+    private fun build(rawName: String, after: (() -> Unit)? = null, failed: (() -> Unit)? = null, ink: ((String) -> DocState)? = null, make: (File) -> Unit) {
         val target = newTarget; newTarget = null
         val base = rawName.trim().ifEmpty { L.t("Neu {0}", stamp()) }.replace(Regex("[\\\\/:*?\"<>|]"), "_").removeSuffix(".pdf")
         val pd = ui.busy(L.t("Erstelle {0} …", "$base.pdf"))
@@ -1482,6 +1457,8 @@ class LibraryActivity : Activity() {
                         store.touchRecent(dst.toString(), name, sha, dst.toString())
                     } else if (target?.acc != null && target.folder != null) {
                         Nextcloud.uploadNew(this, sha, store.pdfFile(sha), target.folder, name, target.acc)
+                        // wie im verknüpften Ordner: das eigene Heft speichert in genau diese Datei, ohne beim ersten Mal zu fragen
+                        Nextcloud.chooseMode(this, sha, Nextcloud.Mode.ORIGINAL)
                     }
                 }.onFailure { folderErr = it.deutsch() }
                 sha to name
@@ -1494,7 +1471,7 @@ class LibraryActivity : Activity() {
                     folderErr?.let { toast(L.t("Angelegt, aber nicht im Ordner gespeichert: {0} – beim Speichern Ort wählen", it)) }
                     grid.pause()
                     startActivity(Intent(this, EditorActivity::class.java).putExtra(EditorActivity.EXTRA_SHA, sha).putExtra(EditorActivity.EXTRA_NAME, name))
-                }.onFailure { toast(L.t("Erstellen fehlgeschlagen: {0}", it.deutsch())) }
+                }.onFailure { toast(L.t("Erstellen fehlgeschlagen: {0}", it.deutsch())); if (failed != null) { newTarget = target; failed() } }
             }
         }
     }
@@ -1510,7 +1487,7 @@ class LibraryActivity : Activity() {
         val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", f)
         val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
             .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        runCatching { startActivityForResult(i, REQ_CAMERA) }.onFailure { toast(L.t("Keine Kamera-App gefunden")) }
+        runCatching { startActivityForResult(i, REQ_CAMERA) }.onFailure { toast(L.t("Keine Kamera-App gefunden")); photoMenu() }
     }
 
     private fun onPhotoTaken(ok: Boolean) {
@@ -1518,14 +1495,27 @@ class LibraryActivity : Activity() {
         photoFile = null
         if (ok && f != null && f.length() > 0) Uri.fromFile(f).let { if (it !in photos) photos.add(it) }
         else f?.delete()
-        if (photos.isEmpty()) return
+        photoMenu()
+    }
+
+    /** Aufgenommene Fotos: noch eins oder PDF erstellen. Keine (mehr) da: das nächste Erstellen landet nicht mehr im gemerkten Ordner. */
+    private fun photoMenu() {
+        if (photos.isEmpty()) { newTarget = null; return }
         var decided = false
         val dlg = ui.dialog(if (photos.size == 1) L.t("1 Foto") else L.t("{0} Fotos", photos.size), sub = L.t("Noch eins aufnehmen oder die PDF erstellen")) { c, close ->
             ui.button(c, L.t("PDF erstellen"), primary = true) { decided = true; close(); photosDialog(photos.toList()) }
             ui.button(c, L.t("Weiteres Foto")) { decided = true; close(); takePhoto() }
         }
-        // verworfen: Fotos gleich löschen
-        dlg.setOnDismissListener { if (!decided) { photos.forEach { u -> u.path?.let { File(it).delete() } }; photos.clear() } }
+        // danebengetippt zählt nicht; Schließen fragt, bevor die Fotos weg sind
+        dlg.setCanceledOnTouchOutside(false)
+        dlg.setOnDismissListener {
+            if (decided) return@setOnDismissListener
+            var drop = false
+            ui.confirm(if (photos.size == 1) L.t("Foto verwerfen?") else L.t("{0} Fotos verwerfen?", photos.size),
+                L.t("Noch nirgends gespeichert."), L.t("Verwerfen"), no = L.t("Zurück"), danger = true) {
+                drop = true; photos.forEach { u -> u.path?.let { File(it).delete() } }; photos.clear(); newTarget = null
+            }.setOnDismissListener { if (!drop) photoMenu() }
+        }
     }
 
     private fun urisOf(data: Intent?): List<Uri> {
@@ -1617,7 +1607,7 @@ class LibraryActivity : Activity() {
                 if (dead()) return@post
                 pd.dismiss()
                 r.onFailure { e ->
-                    ui.confirm(Nextcloud.accountName(this, c.acc), e.message ?: e.javaClass.simpleName, L.t("Zugang ändern"), no = L.t("Schließen")) { setup(c, c.acc) }
+                    ui.confirm(Nextcloud.accountName(this, c.acc), e.deutsch(), L.t("Zugang ändern"), no = L.t("Schließen")) { setup(c, c.acc) }
                 }.onSuccess { entries ->
                     val shown = entries.filter { it.dir && !it.name.startsWith(".") || it.name.endsWith(".pdf", true) }
                     ui.dialog(Nextcloud.accountName(this, c.acc), sub = folder, width = 440) { box, close ->
@@ -1670,7 +1660,7 @@ class LibraryActivity : Activity() {
                         .putExtra(EditorActivity.EXTRA_NC_ACC, c.acc))
                 }.onFailure { x ->
                     if (sha != null && x is java.io.IOException) { toast(L.t("Offline – lokale Kopie")); openLocal(sha, recent, e.name) }
-                    else toast(L.t("Download fehlgeschlagen: {0}", x.message))
+                    else toast(L.t("Download fehlgeschlagen: {0}", x.deutsch()))
                 }
             }
         }
@@ -1755,8 +1745,10 @@ class LibraryActivity : Activity() {
             r.exportUri == null && !nc -> if (ep.getBoolean("canvas_${r.sha}", false)) L.t("Leinwand") to Ui.MUTED
                 else if (ep.getBoolean("keepInApp_${r.sha}", false)) L.t("nur in der App") to Ui.MUTED else L.t("nur in der App") to Ui.WARN
             ep.getBoolean("pdfDirty_${r.sha}", false) && ep.getBoolean("saveBlocked_${r.sha}", false) -> L.t("PDF wartet auf dich") to Ui.WARN
-            // mit automatischem Speichern ist das kein Alarm
-            ep.getBoolean("pdfDirty_${r.sha}", false) -> if (ep.getBoolean("autoPdf", true)) L.t("PDF folgt") to Ui.MUTED else L.t("nicht gespeichert") to Ui.WARN
+            // mit automatischem Speichern ist das kein Alarm – außer der Ort ist nicht mehr erreichbar (abgemeldet, Ordner nicht mehr verknüpft)
+            ep.getBoolean("pdfDirty_${r.sha}", false) -> if (ep.getBoolean("autoPdf", true) &&
+                (Nextcloud.configFor(this, r.sha) != null || r.exportUri?.let { Folders.writable(this, Uri.parse(it)) } == true)) L.t("PDF folgt") to Ui.MUTED
+                else L.t("nicht gespeichert") to Ui.WARN
             else -> L.t("gespeichert") to Ui.POSITIVE
         }
     }

@@ -460,16 +460,19 @@ internal fun DocumentView.recordInk(c: Canvas, i: Int, pg: PageInk, clip: RectF?
     // Markierungen und Marker immer hinter der Tinte; ausgewählte Elemente zeichnet drawSelection
     val back = part != INK_FRONT; val front = part != INK_BACK
     val skip = s?.strokeSet
-    if (back) pg.highlights.forEach { if (it.kind == Highlight.HL_MARK) drawHiRects(c, it.rects, it.color) }
+    // Markierungen auf dem Text, der gerade getippt wird, zeichnet drawDraft
+    val own = draftHides?.takeIf { draftPage == i }?.let { highlightsIn(pg, listOf(it)) }.orEmpty()
+    val marks = if (own.isEmpty()) pg.highlights else pg.highlights.filter { it !in own }
+    if (back) marks.forEach { if (it.kind == Highlight.HL_MARK) drawHiRects(c, it.rects, it.color) }
     // getrennt: Bilder vorne (sonst schiene die Schrift durch ein eingefügtes Bild)
     if (back && !front) { pg.strokes.forEach { if (it.tool == Tool.MARKER && !off(it) && (skip == null || it !in skip)) drawStroke(c, it) }; return }
     // Lernmodus: zugedeckte Markierungen (vorne, damit sie auch den PDF-Text darunter verdecken)
-    if (front && hideMarks) pg.highlights.forEach { if (hides(it) && it !in marksOpen) drawHider(c, it) }
+    if (front && hideMarks) marks.forEach { if (hides(it) && it !in marksOpen) drawHider(c, it) }
     if (front) pg.images.forEach { if ((s == null || it !in s.images) && !off(it.bounds(tmpRect))) drawImage(c, it) }
     if (back) pg.strokes.forEach { if (it.tool == Tool.MARKER && !off(it) && (skip == null || it !in skip)) drawStroke(c, it) }
     pg.strokes.forEach { if (it.tool != Tool.MARKER && !off(it) && (skip == null || it !in skip)) drawStroke(c, it) }
     // Unter-/Durchstreichen liegt über der Schrift
-    pg.highlights.forEach { if (it.kind != Highlight.HL_MARK) drawHiRects(c, it.rects, it.color, it.kind) }
+    marks.forEach { if (it.kind != Highlight.HL_MARK) drawHiRects(c, it.rects, it.color, it.kind) }
     pg.texts.forEach { if ((s == null || it !in s.texts) && it !== draftHides && !off(it.bounds())) drawText(c, it) }
     if (front) drawLinks(c, pg)
 }
@@ -522,6 +525,7 @@ internal fun DocumentView.drawText(c: Canvas, t: TextBox) {
         textPaint.textSize = r.size
         textPaint.isFakeBoldText = r.bold
         textPaint.textSkewX = if (r.italic) -TextLayout.SLANT else 0f
+        textPaint.textScaleX = r.k
         c.drawText(r.text, t.x + r.x, t.y + r.y, textPaint)
     }
     textPaint.isFakeBoldText = false; textPaint.textSkewX = 0f

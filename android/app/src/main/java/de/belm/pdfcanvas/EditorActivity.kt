@@ -156,6 +156,7 @@ class EditorActivity : Activity() {
         val onLoaded = ArrayList<() -> Unit>()
 
         init {
+            view.isFocusable = true; view.defaultFocusHighlightEnabled = false   // für echte Tastaturen, siehe keysGoToPage
             frame.addView(view, FrameLayout.LayoutParams(-1, -1))
             frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
             frame.addView(activeBar, FrameLayout.LayoutParams(-1, (3 * ui.d).toInt(), Gravity.TOP).also { activeBar.setBackgroundColor(Ui.ACCENT) })
@@ -306,7 +307,8 @@ class EditorActivity : Activity() {
             else textEditor(this, page, x, y, existing)
         }
         override fun onTextBox(page: Int, x: Float, y: Float, wrapW: Float) {
-            if (tableTool || noteTool) return
+            // Tabelle und Notiz haben keinen Rahmen zum Aufziehen: wie angetippt
+            if (tableTool || noteTool) { onTextRequest(page, x, y, null); return }
             textEditor(this, page, x, y - cfg.textSizePt * 0.1f, null, TextKind.TEXT, startWrap = wrapW)
         }
         override fun onDraftCursor(index: Int) { textCursor?.invoke(index) }
@@ -542,13 +544,14 @@ class EditorActivity : Activity() {
             // (Fokus kommt erst beim Loslassen – also ab dem letzten Hoch gemessen, auch bei langem Drücken)
             if (now is android.widget.EditText && android.os.SystemClock.uptimeMillis() - lastTouchUp < 600 && touchedOn(now)) {
                 imeWanted(true)
-                now.post { if (now.hasFocus()) (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(now, 0) }
+                askIme(now)
             // Weiter zum nächsten Feld (Tastatur „Weiter“/Tab) behält die Tastatur
             } else if (old is android.widget.EditText && now !is android.widget.EditText && textEdit == null) imeWanted(false)
         }
         store = Store(this)
         ui = PopupUi(this)
         root = findViewById(R.id.editorRoot)
+        keysGoToPage()
         // Leisten weichen der Werkzeugleiste aus – bei jedem Layout (Drehen, Dock wechseln, Leiste ein-/ausblenden)
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> avoidToolbar() }
         panesRow = findViewById(R.id.panes)
@@ -862,9 +865,8 @@ class EditorActivity : Activity() {
 
     // ---- Text / Formel / Code: live auf dem Papier tippen ----
 
-    /** Laufende Texteingabe (null = keine). [commit] übernimmt, [cancel] verwirft. */
-    /** Laufende Texteingabe; [view]: das Fenster, in dem getippt wird. */
-    internal class TextEdit(val commit: () -> Unit, val cancel: () -> Unit, val view: DocumentView? = null)
+    /** Laufende Texteingabe (null = keine). [commit] übernimmt, [cancel] verwirft, [resume] tippt nach einem Fenster darüber weiter, [put] trägt den jetzigen Text in eine Kopie der Notizen ein; [view]: wo getippt wird. */
+    internal class TextEdit(val commit: () -> Unit, val cancel: () -> Unit, val view: DocumentView? = null, val put: (DocState) -> Unit = {}, val resume: () -> Unit = {})
     internal var textEdit: TextEdit? = null
     /** Während des Tippens auf dem Papier: Cursor an eine Stelle setzen. */
     internal var textCursor: ((Int) -> Unit)? = null
@@ -973,6 +975,8 @@ class EditorActivity : Activity() {
     internal var ncFailTold = false
     /** Dokumente, bei denen schon gesagt wurde, dass die Notizen nicht hochgingen (kein Netzproblem) – einmal je Sitzung. */
     internal val ncInkFailTold = HashSet<String>()
+    /** Dokumente, deren Anmeldung der Server abgelehnt hat: bis zur Rückkehr in den Editor (Zugang geändert?) nicht von selbst wieder probieren. */
+    internal val ncRefused = HashSet<String>()
 
     /** „Zurück zur Bibliothek“ gewählt: auch bei einer von außen geöffneten PDF in die Bibliothek, nicht zur vorigen App. */
     internal var toLibrary = false
@@ -1135,7 +1139,7 @@ class EditorActivity : Activity() {
             // Handschrift: die erkannte Zeile markieren
             val r = floatArrayOf(ink.left - 2f, ink.top - 2f, ink.right + 2f, ink.bottom + 2f)
             active.view.showSearchRects(h.disp, r, r)
-        } else active.view.showSearchHitAt(h.disp, h.needle, h.words, h.occIdx)
+        } else active.view.showSearchHitAt(h.disp, h.needle, h.occIdx)
     }
 
     internal fun closeSearchNav() {
@@ -1207,7 +1211,7 @@ class EditorActivity : Activity() {
         super.onResume()
         // Ausrichtung kann in der Bibliothek geändert worden sein
         applyOrientation(this)
-        awaitingResult = false
+        awaitingResult = false; ncRefused.clear()
         Smoothing.level = prefs.getInt("smooth", 2)
         // einmalig erklären, was das Pünktchen und die Zahl am Menü-Knopf bedeuten
         if (!prefs.getBoolean("pillHintShown", false)) {
@@ -1238,7 +1242,10 @@ class EditorActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) applyStatusBar()
+        if (!hasFocus) return
+        applyStatusBar()
+        // nach einem Fenster (Tabelle einfügen, Rückfrage, eigene Größe …) weitertippen: die Tastatur geht erst auf, wenn es zu ist
+        textEdit?.resume?.invoke()
     }
 
     /** Merken, dass wir selbst etwas geöffnet haben (alle startActivityForResult-Varianten laufen hier durch). */
@@ -1396,7 +1403,7 @@ internal class ForeignKept : Exception(L.t("Zieldatei enthält fremde Kommentare
 /** Live-Vorschau für Text/Formel/Code im Einfüge-Dialog (gleiches Layout wie auf der Seite). */
 class TextPreview(context: android.content.Context) : View(context) {
     private val d = resources.displayMetrics.density
-    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val paint = TextLayout.paint()
     private val paper = android.graphics.Paint().apply { color = Ui.PAPER }
     private val r = android.graphics.RectF()
     var box: TextBox? = null

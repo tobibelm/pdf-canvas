@@ -138,7 +138,7 @@ class LibraryGrid(
     /** Suche: nur Kacheln zeigen, deren Name alle Wörter enthält (leer = alles). */
     var filter: String = ""
         set(v) { if (field != v) { field = v; rerender() } }
-    private fun matchName(name: String) = filter.split(' ').all { w -> name.contains(w, ignoreCase = true) }
+    private fun matchName(name: String) = searchFold(filter).split(' ').all { w -> searchFold(name).contains(w, ignoreCase = true) }
 
     private fun match(it: Item) = matchName(it.name)
 
@@ -252,7 +252,7 @@ class LibraryGrid(
     }
 
     private fun contentSearch() {
-        val words = filter.split(' ').filter { it.isNotBlank() }
+        val words = searchFold(filter).split(' ').filter { it.isNotBlank() }
         val g = ++searchGen
         val box = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         content.addView(box)
@@ -269,8 +269,8 @@ class LibraryGrid(
                 val disp = srcOrder(r.sha)
                 texts?.forEachIndexed { i, t -> if (words.all { w -> t.contains(w, ignoreCase = true) })
                     hits.add(Hit(r, disp?.getOrNull(i)?.takeIf { it >= 0 } ?: i, snippet(t, words[0]), false)) }
-                for ((i, t) in noteTexts(r.sha)) if (words.all { w -> t.contains(w, ignoreCase = true) }) hits.add(Hit(r, i, snippet(t, words[0]), true))
-                for ((i, t) in inkTexts(r.sha)) if (words.all { w -> t.contains(w, ignoreCase = true) }) hits.add(Hit(r, i, "✎ " + snippet(t, words[0]), true, ink = true))
+                for ((i, t) in noteTexts(r.sha)) if (words.all { w -> searchFold(t).contains(w, ignoreCase = true) }) hits.add(Hit(r, i, snippet(t, words[0]), true))
+                for ((i, t) in inkTexts(r.sha)) if (words.all { w -> searchFold(t).contains(w, ignoreCase = true) }) hits.add(Hit(r, i, "✎ " + snippet(t, words[0]), true, ink = true))
             }
             main.post {
                 if (dead() || g != searchGen) return@post
@@ -320,10 +320,11 @@ class LibraryGrid(
     fun shutdown() { net.shutdownNow(); thumbExec.shutdownNow() }
 
     /** Bibliothek verdeckt (Editor offen): wartende Vorschaubilder verwerfen – PdfRenderer ist prozessweit gesperrt. */
-    fun pause() { paused = true; gen++ }
+    fun pause() { paused = true; gen++; rowX.clear() }
 
     /** System-Zurück: einen Ordner hoch; true = verbraucht. */
     fun back(): Boolean {
+        if (picking != null) { stopPicking(); return true }
         when (val l = loc) {
             is Loc.Home -> return false
             is Loc.Folder -> loc = if (l.path.isEmpty()) Loc.Home else l.path.last().let { (id, name) -> Loc.Folder(l.tree, id, name, l.path.dropLast(1)) }
@@ -513,7 +514,7 @@ class LibraryGrid(
             text = when {
                 (e.message ?: "").startsWith("Offline") -> e.message
                 Nextcloud.isOffline(e) -> L.t("Offline – Server nicht erreichbar") + if (cached) L.t(" (zuletzt geladener Stand)") else ""
-                else -> (if (cached) L.t("Nicht aktuell – ") else L.t("Lässt sich nicht lesen: ")) + (e.message ?: e.javaClass.simpleName)
+                else -> (if (cached) L.t("Nicht aktuell – ") else L.t("Lässt sich nicht lesen: ")) + e.deutsch()
             }
             textSize = 14f; setTextColor(Ui.NEGATIVE)
         })
@@ -651,17 +652,28 @@ class LibraryGrid(
             content.addView(listRowView(Item(L.t("Ordner verknüpfen"), false, 0, null, null, null, onClick = addFolder, onMore = null, listMeta = L.t("Gerät oder Cloud-App")), isPlus = true))
             return
         }
-        fun tileRow(list: List<Item>) {
+        fun tileRow(title: String, list: List<Item>) {
+            section(title)
             val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
             val w = tileWidth()
             for (it in list) row.addView(tile(it, w, compact = false), LinearLayout.LayoutParams(w, -2).apply { marginEnd = px(12f) })
-            content.addView(HorizontalScrollView(act).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+            content.addView(HorizontalScrollView(act).apply {
+                isHorizontalScrollBarEnabled = false; addView(row)
+                // neu aufgebaut (Mehrfachauswahl, Speicherstand): an derselben Stelle weiter, erst nach dem Messen setzbar
+                val at = rowX[title] ?: 0
+                addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                    override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                        removeOnLayoutChangeListener(this); scrollTo(at, 0)
+                        setOnScrollChangeListener { _, x, _, _, _ -> rowX[title] = x }
+                    }
+                })
+            })
         }
         val pinned = pins()
         val pinItems = pinned.mapNotNull { sha -> l.recents.firstOrNull { it.sha == sha } }
         val rest = l.recents.filter { it.sha == null || it.sha !in pinned }
-        if (pinItems.isNotEmpty()) { section(L.t("Angeheftet")); tileRow(pinItems) }
-        if (rest.isNotEmpty()) { section(L.t("Zuletzt geöffnet")); tileRow(sorted(rest)) }
+        if (pinItems.isNotEmpty()) tileRow(L.t("Angeheftet"), pinItems)
+        if (rest.isNotEmpty()) tileRow(L.t("Zuletzt geöffnet"), sorted(rest))
         section(L.t("Ordner"))
         grid(sorted(l.items) + Item(L.t("Ordner verknüpfen"), false, 0, null, null, null, onClick = addFolder, onMore = null), addTile = true)
     }
@@ -794,7 +806,7 @@ class LibraryGrid(
         }
         ui.dialog(L.t("Neuer Ordner"), sub = sub) { c, close ->
             val f = ui.field(c, L.t("Name"), "")
-            ui.button(c, L.t("Anlegen"), primary = true) {
+            ui.okOnEnter(f, ui.button(c, L.t("Anlegen"), primary = true) {
                 val raw = f.text.toString().trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
                 if (raw.isEmpty()) return@button
                 close()
@@ -817,17 +829,22 @@ class LibraryGrid(
                             listings.remove(key(cur))
                             build()
                         }.onFailure { x ->
-                            android.widget.Toast.makeText(act, x.message ?: L.t("Fehlgeschlagen"), android.widget.Toast.LENGTH_LONG).show()
+                            android.widget.Toast.makeText(act, x.deutsch(), android.widget.Toast.LENGTH_LONG).show()
                         }
                     }
                 }
-            }
+            })
         }
+    }
+
+    /** Kachel samt Beschriftung: Auch ein Tipp auf den Namen öffnet (die Tab-Taste hält weiter nur an der Vorschau). */
+    private fun tileBox(it: Item) = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL; setOnClickListener { _ -> it.onClick() }; isFocusable = false
     }
 
     private fun tile(it: Item, w: Int, compact: Boolean): View {
         val h = tileHeight(w, compact)
-        val box = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        val box = tileBox(it)
         val preview = FrameLayout(act).apply {
             background = act.getDrawable(R.drawable.bar_button)
             setOnClickListener { _ -> it.onClick() }
@@ -864,7 +881,6 @@ class LibraryGrid(
         box.addView(titleRow)
         if (it.sub != null) box.addView(TextView(act).apply {
             text = it.sub; textSize = 12f; setTextColor(Ui.WARN); gravity = Gravity.CENTER
-            setOnClickListener { _ -> it.onClick() }
         }, LinearLayout.LayoutParams(-1, -2))
         else if (it.time > 0) box.addView(TextView(act).apply {
             text = relTime(it.time); textSize = 12f; setTextColor(Ui.MUTED); gravity = Gravity.CENTER
@@ -902,7 +918,7 @@ class LibraryGrid(
     /** „Ordner verknüpfen“ als gestrichelte Kachel mit Plus. */
     private fun addTileView(it: Item, w: Int, compact: Boolean): View {
         val h = tileHeight(w, compact)
-        val box = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        val box = tileBox(it)
         // gestrichelter Umriss in Ordnergröße, mittig wie die Ordnersymbole
         val preview = FrameLayout(act).apply {
             addView(FrameLayout(act).apply {
@@ -914,7 +930,7 @@ class LibraryGrid(
             }, FrameLayout.LayoutParams((w * 0.86f).toInt(), min((w * 0.66f).toInt(), (h * 0.86f).toInt()), Gravity.CENTER))
         }
         box.addView(preview, LinearLayout.LayoutParams(-1, h))
-        box.addView(TextView(act).apply { text = it.name; textSize = 14f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER; setPadding(0, px(8f), 0, 0) })
+        box.addView(TextView(act).apply { text = it.name; textSize = 14f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER; minHeight = px(40f) })
         return box
     }
 
@@ -923,7 +939,7 @@ class LibraryGrid(
         val pick = picking
         val on = pick?.contains(r.sha) == true
         return Item(r.name.removeSuffix(".pdf"), false, r.opened, null,
-            "r_${r.sha}_${store.inkSavedAt(r.sha)}", { renderRecent(r.sha) },
+            ownKey(r.sha), { renderRecent(r.sha) },
             onClick = { if (picking != null) togglePick(r.sha) else openRecent(r) }, onMore = { recentMenu(r) },
             drag = if (pick != null) null else DragPdf.RecentPdf(r), listMeta = recentMeta(r),
             sub = if (on) L.t("✓ ausgewählt") else null, dim = pick != null && !on,
@@ -935,6 +951,8 @@ class LibraryGrid(
 
     /** Ausgewählte Dokumente (SHA); null = keine Auswahl aktiv. */
     private var picking: LinkedHashSet<String>? = null
+    /** Rollstand der waagerechten Kachelreihen (nach dem Öffnen eines Dokuments wieder am Anfang). */
+    private val rowX = HashMap<String, Int>()
     /** Vom Aufrufer gesetzt: ausgewählte Dokumente aus der Liste entfernen (fragt selbst nach). */
     var onRemoveMany: ((List<String>) -> Unit)? = null
 
@@ -976,8 +994,15 @@ class LibraryGrid(
             onClick = { go(Loc.Folder(l.tree, e.docId, e.name, l.path + (l.docId to l.name))) },
             onMore = {
                 val du = Folders.docUri(l.tree, e.docId)
+                // Einträge der Dokumente darin mitnehmen (Android trennt Ordner in der Adresse mit „%2F“)
                 folderMenu(e.name, "t:${l.tree}#${e.docId}", null,
-                    rename = { n -> Folders.rename(act, du, n) }, delete = { Folders.delete(act, du) })
+                    rename = { n ->
+                        val nu = Folders.rename(act, du, n)
+                        store.movedFolder(du.toString(), nu.toString(), "%2F")
+                        moveColor("t:${l.tree}#${e.docId}", "t:${l.tree}#${android.provider.DocumentsContract.getDocumentId(nu)}")
+                    },
+                    delete = { Folders.delete(act, du); store.movedFolder(du.toString(), null, "%2F") },
+                    inside = store.recents().count { it.exportUri?.startsWith("$du%2F") == true })
             },
             drop = DropTarget.SafTarget(l.tree, e.docId, e.name), listMeta = L.t("Ordner"))
         else {
@@ -1011,8 +1036,10 @@ class LibraryGrid(
                         val to = e.path.substringBeforeLast('/', "") + "/" + n
                         Nextcloud.moveLinked(act, c, e.path, to)
                         store.movedFolder(Nextcloud.recentUri(c.acc, e.path), Nextcloud.recentUri(c.acc, to))
+                        moveColor(ncKey(c.acc) + e.path, ncKey(c.acc) + to)
                     },
-                    delete = { Nextcloud.delete(c, e.path); Nextcloud.deleted(act, e.path, c.acc) })
+                    delete = { Nextcloud.delete(c, e.path); Nextcloud.deleted(act, e.path, c.acc) },
+                    inside = Nextcloud.linkedShas(act).count { s -> Nextcloud.link(act, s)?.let { it.acc == c.acc && it.path.startsWith(e.path.trimEnd('/') + "/") } == true })
             },
             drop = DropTarget.CloudTarget(c.acc, e.path, e.name), listMeta = L.t("Ordner"))
         else {
@@ -1031,7 +1058,7 @@ class LibraryGrid(
                 }.singleOrNull()?.sha
             // ohne Netz: die eigene Kopie öffnen (Notizen gleichen sich später ab)
             fun openOwn(o: String) { if (!offline && OfflineSync.online(act)) openCloudPdf(c, e) else store.recent(o)?.let(openRecent) ?: openCloudPdf(c, e) }
-            if (own != null) Item(e.name.removeSuffix(".pdf"), false, t, null, "r_${own}_${store.inkSavedAt(own)}",
+            if (own != null) Item(e.name.removeSuffix(".pdf"), false, t, null, ownKey(own),
                 { renderRecent(own) }, onClick = { openOwn(own) }, onMore = more, drag = drag, listMeta = lm)
             else Item(e.name.removeSuffix(".pdf"), false, t, null, "n_${e.path.hashCode()}_${e.etag}",
                 { if (offline) null else Nextcloud.preview(c, e.path, 300, 400)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } },
@@ -1143,45 +1170,20 @@ class LibraryGrid(
             is DropTarget.SafTarget -> target.label
             is DropTarget.CloudTarget -> target.label
         }
-        val srcUri = r.uri.takeIf { it.startsWith("content:") }?.let(Uri::parse)?.takeIf { Folders.covers(act, it) }
         val nc = Nextcloud.link(act, r.sha)
-        val isLocal = r.uri.startsWith("local:")
         val canMove = when (target) {
-            is DropTarget.SafTarget -> srcUri != null || isLocal
+            is DropTarget.SafTarget -> EntryFiles.canMove(act, r)
             is DropTarget.CloudTarget -> nc != null && nc.acc == target.acc
         }
         fun exec(move: Boolean) {
             val pd = ui.busy(if (move) L.t("Verschiebe …") else L.t("Kopiere …"))
             net.execute {
                 val res = runCatching {
-                    val name = if (r.name.endsWith(".pdf", true)) r.name else "${r.name}.pdf"
-                    // die echte PDF (nicht die Anzeige-Kopie mit eingebrannten fremden Anmerkungen) – gleiche Bytes wie das Dokument
-                    val src = store.pdfFile(r.sha)
-                    // Kopie mit Notizen: die aktuell gespeicherte Fassung (exportUri) nehmen, wenn es keine offenen Änderungen gibt
-                    val exp = if (!move && !act.getSharedPreferences("editor", Context.MODE_PRIVATE).getBoolean("pdfDirty_${r.sha}", false))
-                        r.exportUri?.takeIf { it.startsWith("content:") }?.let(Uri::parse)?.takeIf { Folders.covers(act, it) } else null
                     when (target) {
                         is DropTarget.SafTarget -> {
-                            // Verschieben einer echten Datei: genau diese Datei bewegen (nicht die saubere App-Kopie) und erst danach die Quelle löschen
-                            val dst = if (move && srcUri != null) Folders.moveBetweenTrees(act, srcUri, name, target.tree, target.docId)
-                                else if (exp != null) runCatching { Folders.copyFromUriInto(act, exp, target.tree, target.docId, name) }
-                                    .getOrElse { Folders.copyFileInto(act, src, target.tree, target.docId, name) }
-                                else Folders.copyFileInto(act, src, target.tree, target.docId, name)
-                            if (move) {
-                                if (srcUri != null) {
-                                    if (srcUri.toString() != dst.toString()) Folders.release(act, srcUri)
-                                    store.moved(srcUri.toString(), dst.toString(), name, name)
-                                } else if (isLocal) {
-                                    store.touchRecent(dst.toString(), name, r.sha, dst.toString())
-                                    if (store.hasInk(r.sha)) act.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().putBoolean("pdfDirty_${r.sha}", true).apply()
-                                }
-                            } else if (r.exportUri == null) {
-                                store.touchRecent(r.uri, r.name, r.sha, dst.toString())
-                                // die Kopie hat noch keine Notizen: als ungespeichert führen, bis die PDF geschrieben ist
-                                if (store.hasInk(r.sha)) act.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().putBoolean("pdfDirty_${r.sha}", true).apply()
-                            }
+                            val warn = EntryFiles.toFolder(act, store, r, target.tree, target.docId, move)
                             listings.remove("t:${target.tree}#${target.docId}")
-                            if (move) L.t("Nach „{0}“ verschoben", target.label) else L.t("Nach „{0}“ kopiert", target.label)
+                            warn ?: if (move) L.t("Nach „{0}“ verschoben", target.label) else L.t("Nach „{0}“ kopiert", target.label)
                         }
                         is DropTarget.CloudTarget -> {
                             if (move && nc != null && nc.acc == target.acc) {
@@ -1194,7 +1196,7 @@ class LibraryGrid(
                                 listings.remove(ncKey(target.acc) + target.folder)
                                 L.t("Nach „{0}“ verschoben", target.label)
                             } else {
-                                Nextcloud.uploadNew(act, r.sha, src, target.folder, name, target.acc)
+                                Nextcloud.uploadNew(act, r.sha, store.pdfFile(r.sha), target.folder, if (r.name.endsWith(".pdf", true)) r.name else "${r.name}.pdf", target.acc)
                                 listings.remove(ncKey(target.acc) + target.folder)
                                 L.t("Nach „{0}“ kopiert", target.label)
                             }
@@ -1233,12 +1235,18 @@ class LibraryGrid(
         if (Ui.eink && !Ui.einkColor) 0xFF8C8C8C.toInt()   // E-Ink Schwarz-Weiß: Ordner grau
         else key?.let { prefs.getInt("color_$it", 0) }?.takeIf { it != 0 } ?: FOLDER_DEFAULT
 
+    /** Umbenannter Ordner behält seine Farbe. */
+    private fun moveColor(old: String, new: String) {
+        val c = prefs.getInt("color_$old", 0)
+        if (c != 0 && new != old) prefs.edit().remove("color_$old").putInt("color_$new", c).apply()
+    }
+
     /**
      * „⋮“ an einem Ordner: Farbe; Unterordner auch umbenennen/löschen ([rename]/[delete] laufen im Hintergrund);
-     * verknüpfte Ordner/Konten: aus der Bibliothek entfernen bzw. Zugang ändern ([remove]).
+     * verknüpfte Ordner/Konten: aus der Bibliothek entfernen bzw. Zugang ändern ([remove]). [inside]: so viele Dokumente speichern dort.
      */
     private fun folderMenu(name: String, key: String, remove: (() -> Unit)?,
-                           rename: ((String) -> Unit)? = null, delete: (() -> Unit)? = null) {
+                           rename: ((String) -> Unit)? = null, delete: (() -> Unit)? = null, inside: Int = 0) {
         ui.dialog(name) { c, close ->
             val mono = Ui.eink && !Ui.einkColor   // ohne Farbe gibt es nichts zu wählen
             if (!mono) {
@@ -1257,16 +1265,20 @@ class LibraryGrid(
                 close()
                 ui.dialog(L.t("Ordner umbenennen"), sub = name) { b, close2 ->
                     val f = ui.field(b, L.t("Name"), name)
-                    ui.button(b, L.t("Umbenennen"), primary = true) {
+                    ui.okOnEnter(f, ui.button(b, L.t("Umbenennen"), primary = true) {
                         val n = f.text.toString().trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
                         if (n.isEmpty() || n == name) { close2(); return@button }
                         close2(); folderWork(L.t("Benenne um …")) { rename(n) }
-                    }
+                    })
                 }
             }
             if (delete != null) ui.listRow(c, R.drawable.ic_delete, L.t("Ordner löschen")) {
                 close()
-                ui.confirm(L.t("„{0}“ löschen?", name), L.t("Der Ordner wird samt Inhalt gelöscht. Das lässt sich nicht rückgängig machen."), L.t("Löschen"), danger = true) {
+                ui.confirm(L.t("„{0}“ löschen?", name), L.t("Der Ordner wird samt Inhalt gelöscht. Das lässt sich nicht rückgängig machen.") + when (inside) {
+                    0 -> ""
+                    1 -> " " + L.t("1 Dokument deiner Bibliothek ist dort gespeichert.")
+                    else -> " " + L.t("{0} Dokumente deiner Bibliothek sind dort gespeichert.", inside)
+                }, L.t("Löschen"), danger = true) {
                     folderWork(L.t("Lösche …")) { delete() }
                 }
             }
@@ -1332,13 +1344,16 @@ class LibraryGrid(
         thumbDir.listFiles { _, n -> n.startsWith(stem) && n != f.name }?.forEach { it.delete() }
     }
 
+    /** Schlüssel des Vorschaubilds eines eigenen Dokuments: neu bei jedem Notiz-Stand (und wenn sich ändert, wie es gezeichnet wird: die 2). */
+    private fun ownKey(sha: String) = "r_${sha}_${store.inkSavedAt(sha)}_2"
+
     /** Erste Seite eines Dokuments aus der App, mit Rändern und Notizen. */
     private fun renderRecent(sha: String): Bitmap? {
         if (paused) return null
-        return NotesThumb.render(store.shownPdf(sha), THUMB_W) { pc -> store.loadInk(sha, pc) }
+        return NotesThumb.render(store.shownPdf(sha), THUMB_W, File(act.filesDir, "img")) { pc -> store.loadInk(sha, pc) }
     }
 
-    /** Erste Seite einer Datei im verknüpften Ordner (gespeicherte PDFs enthalten die Notizen schon). */
+    /** Erste Seite einer Datei im verknüpften Ordner. shortcut: ohne Anmerkungen (PdfRenderer lässt sie weg); Dokumente der Bibliothek zeigen dort ihr eigenes Bild mit Notizen. */
     private fun renderUri(u: Uri): Bitmap? {
         if (paused) return null
         val pfd = act.contentResolver.openFileDescriptor(u, "r") ?: return null

@@ -77,12 +77,19 @@ class GraphView(ctx: Context) : View(ctx) {
         axis.color = Ui.TEXT2
         val ax = sy(0.0).coerceIn(0f, h - 1); val ay = sx(0.0).coerceIn(0f, w - 1)
         c.drawLine(0f, ax, w, ax, axis); c.drawLine(ay, 0f, ay, h, axis)
-        text.color = Ui.MUTED; text.textAlign = Paint.Align.CENTER
+        // belegte Stellen, um die sich die Beschriftung der Punkte herumlegt
+        val taken = arrayListOf(RectF(0f, ax - d / 2, w, ax + d / 2), RectF(ay - d / 2, 0f, ay + d / 2, h))
+        fun number(s: String, x: Float, y: Float, mid: Boolean) {
+            // am Rand ganz im Bild lassen: ohne sein Minus wurde aus −10 eine 10
+            val tw = text.measureText(s); val l = (if (mid) x - tw / 2 else x).coerceIn(0f, max(0f, w - tw))
+            c.drawText(s, l, y, text)
+            taken.add(RectF(l, y - 10 * d, l + tw, y + 2 * d))
+        }
+        text.color = Ui.MUTED
         gx = ceil(x0 / sxStep) * sxStep
-        while (gx <= x1) { if (abs(gx) > sxStep / 2) c.drawText(GraphMath.short(gx, x1 - x0), sx(gx), (ax + 13 * d).coerceAtMost(h - 3 * d), text); gx = (gx + sxStep).takeIf { it != gx } ?: break }
-        text.textAlign = Paint.Align.LEFT
+        while (gx <= x1) { if (abs(gx) > sxStep / 2) number(GraphMath.short(gx, x1 - x0), sx(gx), (ax + 13 * d).coerceAtMost(h - 3 * d), true); gx = (gx + sxStep).takeIf { it != gx } ?: break }
         gy = ceil(y0 / syStep) * syStep
-        while (gy <= y1) { if (abs(gy) > syStep / 2) c.drawText(GraphMath.short(gy, y1 - y0), (ay + 4 * d).coerceAtMost(w - 30 * d), sy(gy) - 3 * d, text); gy = (gy + syStep).takeIf { it != gy } ?: break }
+        while (gy <= y1) { if (abs(gy) > syStep / 2) number(GraphMath.short(gy, y1 - y0), (ay + 4 * d).coerceAtMost(w - 30 * d), sy(gy) - 3 * d, false); gy = (gy + syStep).takeIf { it != gy } ?: break }
         // Kurven
         val m = math
         if (m != null) for ((fi, fn) in fns.withIndex()) {
@@ -92,42 +99,42 @@ class GraphView(ctx: Context) : View(ctx) {
             curve.pathEffect = if (Ui.eink && !Ui.einkColor && fi % 3 != 0)
                 android.graphics.DashPathEffect(if (fi % 3 == 1) floatArrayOf(10 * d, 6 * d) else floatArrayOf(2 * d, 5 * d), 0f) else null
             path.rewind()
-            var open = false; var lastY = 0f
+            var open = false; var lx = 0.0; var ly = 0.0
             val n = (w / 2).toInt().coerceAtLeast(50)
             for (i in 0..n) {
                 val px = w * i / n
-                val y = m.f(fn.text, wx(px))
+                val x = wx(px); val y = m.f(fn.text, x)
                 if (y == null) { open = false; continue }
                 val py = sy(y).coerceIn(-4 * h, 5 * h)
                 // Sprung über eine Polstelle nicht verbinden
-                if (open && abs(py - lastY) > 2.5f * h) open = false
+                if (open && !m.joined(fn.text, lx, ly, x, y, 2.5 * (y1 - y0))) open = false
                 if (!open) { path.moveTo(px, py); open = true } else path.lineTo(px, py)
-                lastY = py
+                lx = x; ly = y
+                taken.add(GraphRender.around(px, py, d / 2))
             }
             c.drawPath(path, curve)
         }
         // besondere Punkte: bei vielen nur die Punkte (Beschriftung beim Antippen), sonst mit Beschriftung
         text.textSize = 10.5f * d
         val visible = points.filter { sx(it.x) in 0f..w && sy(it.y) in 0f..h }
-        val labels = visible.size <= 6
-        for (p in visible) drawPoint(c, p, false, labels)
-        trace?.let { drawPoint(c, it, true, true) }
+        for (p in visible) taken.add(GraphRender.around(sx(p.x), sy(p.y), 5 * d))
+        for (p in visible) drawPoint(c, p, false, taken.takeIf { visible.size <= 6 })
+        trace?.let { drawPoint(c, it, true, taken) }
     }
 
-    private fun drawPoint(c: Canvas, p: GraphPoint, big: Boolean, withLabel: Boolean) {
+    /** [taken]: belegte Stellen für die Beschriftung; null = ohne. */
+    private fun drawPoint(c: Canvas, p: GraphPoint, big: Boolean, taken: MutableList<RectF>?) {
         val px = sx(p.x); val py = sy(p.y)
         if (px < -10 || px > width + 10 || py < -10 || py > height + 10) return
         dot.color = Ui.RAISED; c.drawCircle(px, py, (if (big) 7f else 5f) * d, dot)
         dot.color = if (Ui.eink) Ui.einkInk(p.color) else p.color; c.drawCircle(px, py, (if (big) 5f else 3.6f) * d, dot)
-        if (!withLabel) return
+        if (taken == null) return
         val label = (if (p.kind == TRACE) "" else L.t(p.label) + " ") + "(${GraphMath.short(p.x, x1 - x0)} | ${GraphMath.short(p.y, y1 - y0)})"
         text.color = Ui.TEXT
-        val tw = text.measureText(label)
-        val lx = if (px + 8 * d + tw > width) px - 8 * d - tw else px + 8 * d
-        val ly = if (py - 8 * d < 12 * d) py + 16 * d else py - 8 * d
+        val r = GraphRender.place(px, py, text.measureText(label) + 4 * d, 14 * d, 6 * d, width.toFloat(), height.toFloat(), taken)
         dot.color = (Ui.RAISED and 0xFFFFFF) or 0xD0000000.toInt()
-        c.drawRect(lx - 2 * d, ly - 11 * d, lx + tw + 2 * d, ly + 3 * d, dot)
-        c.drawText(label, lx, ly, text)
+        c.drawRect(r, dot)
+        c.drawText(label, r.left + 2 * d, r.top + 11 * d, text)
     }
 
     // ---- Gesten ----
@@ -189,11 +196,12 @@ class GraphView(ctx: Context) : View(ctx) {
     /** Alle besonderen Punkte im sichtbaren Bereich, unabhängig von den eingeblendeten (für die Tabelle). */
     fun allPoints(): List<GraphPoint> = math?.points(fns, x0, x1, y1 - y0, true, true, true, true) ?: emptyList()
 
-    /** Wertetabelle: [n] gleichmäßige x-Werte im sichtbaren Bereich. */
+    /** Wertetabelle: etwa [n] gleichmäßige x-Werte im sichtbaren Bereich. */
     fun table(n: Int = 11): List<Pair<Double, List<Double?>>> {
         val m = math ?: return emptyList()
         val step = GraphMath.niceStep(x1 - x0, n - 1)
         val start = ceil(x0 / step) * step
-        return (0 until n).map { i -> val x = start + i * step; x to fns.filter { it.text.isNotBlank() }.map { m.f(it.text, x) } }.filter { it.first <= x1 + 1e-12 }
+        // bis zum Ende des Bereichs (die Schrittweite ist oft kleiner als Bereich/n); + 1e-9: der letzte Wert liegt durch Rundung knapp daneben
+        return (0..((x1 - start) / step + 1e-9).toInt()).map { i -> val x = start + i * step; x to fns.filter { it.text.isNotBlank() }.map { m.f(it.text, x) } }
     }
 }

@@ -91,9 +91,9 @@ object QuickConvert {
         val norm = when {
             c >= 0 && d >= 0 -> if (c > d) t.replace(".", "").replace(',', '.') else t.replace(",", "")
             // nur Komma: im Deutschen das Dezimalzeichen, im Englischen der Tausendertrenner („1,500“ = 1500)
-            c >= 0 -> if (L.en && Regex("""-?\d{1,3}(,\d{3})+""").matches(t)) t.replace(",", "") else t.replace(',', '.')
+            c >= 0 -> if (L.en && Regex("""-?[1-9]\d{0,2}(,\d{3})+""").matches(t)) t.replace(",", "") else t.replace(',', '.')
             // nur Punkt: „1.500“ = 1500 (deutsch), „1.5“ = 1,5 – im Englischen ist „1.500“ die 1,5
-            d >= 0 -> if (!L.en && Regex("""-?\d{1,3}(\.\d{3})+""").matches(t)) t.replace(".", "") else t
+            d >= 0 -> if (!L.en && Regex("""-?[1-9]\d{0,2}(\.\d{3})+""").matches(t)) t.replace(".", "") else t
             else -> t
         }
         return norm.toDoubleOrNull()
@@ -237,7 +237,7 @@ object QuickConvert {
         add("atm", "atmosphäre", "atmosphaere", "atmosphere", "atmospheres")
         // Leistung, Energie
         add("W", "watt"); add("mW", "milliwatt"); add("kW", "kilowatt")
-        add("PS", "pferdestärke", "pferdestaerke", "pferdestärken", "hp", "horsepower", "horse power")
+        add("PS", "pferdestärke", "pferdestaerke", "pferdestärken"); add("hp", "horsepower", "horse power")
         add("J", "joule"); add("Wh", "wattstunde", "wattstunden", "watt hour", "watt hours")
         add("kWh", "kilowattstunde", "kilowattstunden", "kilowatt hour", "kilowatt hours", "kwh")
         add("eV", "elektronenvolt", "electronvolt", "electron volt")

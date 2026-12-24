@@ -129,9 +129,10 @@ class GraphPanel(
         act("Wertetabelle", false) { showTable(gv) }
         act("Einpassen", false) { gv.fit() }
         act(if (isEdit) "Übernehmen" else "Auf Seite", true) {
-            if (fns.none { it.text.isNotBlank() }) return@act
-            // mit Fehler in einer Funktion nichts einsetzen (sonst stünde ein leerer Graph auf der Seite)
-            if (fns.any { it.text.isNotBlank() && mathNow().valid(it.text) != null }) return@act
+            // ohne Funktion oder mit Fehler in einer nichts einsetzen (sonst stünde ein leerer Graph auf der Seite) – und sagen, warum
+            val used = fns.map { it.text }.filter { it.isNotBlank() }
+            val why = if (used.isEmpty()) L.t("Bitte eine Funktion eingeben, z. B. sin(x)") else used.firstNotNullOfOrNull { t -> mathNow().valid(t)?.let { "$t: $it" } }
+            if (why != null) { android.widget.Toast.makeText(ctx, why, android.widget.Toast.LENGTH_SHORT).show(); return@act }
             // neue Funktionen gelten erst, wenn der Graph eingesetzt ist (Schließen ohne „Auf Seite“ lässt die Sitzung, wie sie war)
             if (edit == null) { sessionFns.clear(); sessionFns.addAll(fns.map { GraphFn(it.text, it.color) }) }
             onPlace(gv.spec())
@@ -145,7 +146,7 @@ class GraphPanel(
     /** Wertetabelle und besondere Punkte (Nullstellen, Extrema, Wendepunkte, Schnittpunkte) als Tabs, alles im sichtbaren Bereich. */
     private fun showTable(gv: GraphView) {
         val used = fns.withIndex().filter { it.value.text.isNotBlank() }
-        if (used.isEmpty()) return
+        if (used.isEmpty()) { android.widget.Toast.makeText(ctx, L.t("Bitte eine Funktion eingeben, z. B. sin(x)"), android.widget.Toast.LENGTH_SHORT).show(); return }
         fun name(i: Int) = "${NAMES[i % NAMES.length]}(x)"
         fun col(c: Int) = if (Ui.eink) Ui.einkInk(c) else c
         val nameOf = used.associate { it.value.color to name(it.index) }

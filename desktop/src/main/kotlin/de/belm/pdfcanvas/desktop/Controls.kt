@@ -316,18 +316,22 @@ internal fun hintText(t: String, w: Int = 380) = javax.swing.JTextArea(t).also {
 }
 
 /**
- * Beschriftungen und Tooltips zeigen nie HTML. Swing deutet jeden Text, der mit <html> beginnt, von sich aus so und ruft dabei Bildadressen
+ * Beschriftungen, Tooltips und Fenstertitel zeigen nie HTML. Swing deutet jeden Text, der mit <html> beginnt, von sich aus so und ruft dabei Bildadressen
  * ab – auch aus Dateinamen, Inhaltsverzeichnissen und Formularen fremder PDFs. Die Sperre muss stehen, bevor Swing den Text ansieht, darum
  * hier ([setupLook]) und nicht an den einzelnen Stellen. Gilt auch für Listen, Auswahlfelder und Meldungsfenster (alles JLabel).
  */
 object PlainUI {
     @JvmStatic fun createUI(c: JComponent): javax.swing.plaf.ComponentUI {
+        // den Fenstertitel zeichnet FlatLaf mit einem eigenen JLabel, das nicht nach "LabelUI" fragt
+        if (c is javax.swing.JRootPane) return object : com.formdev.flatlaf.ui.FlatRootPaneUI() {
+            override fun createTitlePane() = object : com.formdev.flatlaf.ui.FlatTitlePane(rootPane) { init { titleLabel.putClientProperty("html.disable", true) } }
+        }
         c.putClientProperty("html.disable", true)
         return if (c is javax.swing.JToolTip) com.formdev.flatlaf.ui.FlatToolTipUI.createUI(c) else com.formdev.flatlaf.ui.FlatLabelUI.createUI(c)
     }
 }
 
-/** Fremder Text für alles, was nicht unter [PlainUI] fällt: Fenstertitel, Tabs, Häkchen. */
+/** Fremder Text für alles, was nicht unter [PlainUI] fällt: Tabs, Häkchen. */
 internal fun plain(t: String) = if (javax.swing.plaf.basic.BasicHTML.isHTMLString(t)) " $t" else t
 
 /** Hinweiszeile unter den Tabs: Text, ein Knopf, dahinter auf Wunsch ein × ([close]). */

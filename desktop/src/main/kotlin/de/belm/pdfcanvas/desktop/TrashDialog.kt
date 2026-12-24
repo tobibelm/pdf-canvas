@@ -96,6 +96,7 @@ object TrashDialog {
             add(JPanel(BorderLayout()).apply { add(empty, BorderLayout.NORTH); add(JScrollPane(list), BorderLayout.CENTER) }, BorderLayout.CENTER)
             add(JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply { add(clear); add(purge); add(restore) }, BorderLayout.SOUTH)
         })
+        Features.escCloses(dlg)
         dlg.size = Dimension(620, 440); dlg.setLocationRelativeTo(parent)
         dlg.isVisible = true
     }

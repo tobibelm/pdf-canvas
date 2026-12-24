@@ -37,15 +37,22 @@ object MathPretty {
         fun peek(): Char { ws(); return if (end()) '\u0000' else s[i] }
 
         fun sum(): String {
-            val sb = StringBuilder(term())
+            val sb = StringBuilder(par())
             while (true) {
                 when (peek()) {
-                    '+' -> { i++; sb.append(" + ").append(term()) }
-                    '-' -> { i++; sb.append(" − ").append(term()) }
-                    '=' -> { i++; sb.append(" = ").append(term()) }
+                    '+' -> { i++; sb.append(" + ").append(par()) }
+                    '-' -> { i++; sb.append(" − ").append(par()) }
+                    '=' -> { i++; sb.append(" = ").append(par()) }
                     else -> return sb.toString()
                 }
             }
+        }
+
+        /** ‖ bindet wie im Rechner: stärker als +, schwächer als mal und geteilt (100‖100/2 = 100‖50). */
+        fun par(): String {
+            var s = term()
+            while (peek() == '‖') { i++; s += " \\parallel ${term()}" }
+            return s
         }
 
         fun term(): String {
@@ -53,7 +60,6 @@ object MathPretty {
             while (true) {
                 when (val c = peek()) {
                     '*' -> { i++; cur = "$cur \\cdot ${unary()}" }
-                    '‖' -> { i++; cur = "$cur \\parallel ${unary()}" }
                     '/' -> {
                         i++
                         // Bruch: der rechte Faktor samt impliziter Multiplikation wird Nenner (1/2π: π unten, wie Casio)
@@ -159,7 +165,7 @@ object MathPretty {
 class MathView(ctx: Context) : View(ctx) {
     private companion object { const val MARK = '\u2038' }
     private val d = ctx.resources.displayMetrics.density
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paint = TextLayout.paint()
     private val line = Paint(Paint.ANTI_ALIAS_FLAG)
     private var laid: TextLayout.Laid? = null
     var textColor = Ui.TEXT
@@ -187,7 +193,6 @@ class MathView(ctx: Context) : View(ctx) {
         val l = laid ?: return expr.length
         val s = scaleOf(l)
         val fx = (tx - 6 * d) / s; val fy = (ty - 4 * d) / s
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
         var best = expr.length; var bd = Float.MAX_VALUE
         for (k in 0..expr.length) {
             // mitten in einem Namen (sin, ans …) gibt es keine sinnvolle Cursor-Stelle
@@ -196,8 +201,7 @@ class MathView(ctx: Context) : View(ctx) {
                 TextLayout.layout(TextBox(0f, 0f, sizeSp * d, textColor, formula(expr.substring(0, k) + MARK + expr.substring(k)), TextKind.FORMULA))
             }.getOrNull() ?: continue
             val r = probe.runs.firstOrNull { MARK in it.text } ?: continue
-            p.textSize = r.size; p.typeface = Fonts.sans
-            val mx = r.x + p.measureText(r.text, 0, r.text.indexOf(MARK))
+            val mx = r.x + TextLayout.measure(r.text.substringBefore(MARK), r.size, r.mono)
             val my = r.y - r.size * 0.35f
             // waagerecht zählt stärker: in einer Zeile entscheidet die Lage, senkrecht nur Zähler/Nenner/Hochzahl
             val dd = (mx - fx) * (mx - fx) + 2.5f * (my - fy) * (my - fy)

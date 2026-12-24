@@ -53,15 +53,17 @@ internal fun EditorActivity.loadImage(name: String, now: Boolean = false): andro
 /** Bild von der Platte lesen (verkleinert) und merken. */
 internal fun EditorActivity.decodeImage(name: String): android.graphics.Bitmap? {
     imgCache.get(name)?.let { return it }
-    val f = File(imgDir, name)
+    return readImage(File(imgDir, name), 1800)?.also { imgCache.put(name, it) }
+}
+
+/** Bild lesen, dabei halbieren, bis es höchstens [max] Pixel breit und hoch ist; fehlt oder kaputt = null. */
+internal fun readImage(f: File, max: Int): android.graphics.Bitmap? {
     if (!f.exists()) return null
     val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     android.graphics.BitmapFactory.decodeFile(f.path, o)
     var sample = 1
-    while (maxOf(o.outWidth, o.outHeight) / sample > 1800) sample *= 2
-    val b = android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
-    imgCache.put(name, b)
-    return b
+    while (maxOf(o.outWidth, o.outHeight) / sample > max) sample *= 2
+    return android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
 }
 
 /** Bild aus [uri] übernehmen: drehen laut EXIF, auf max. 2400 px verkleinern, als JPEG speichern, auf die Seite setzen. */
@@ -273,7 +275,7 @@ internal fun EditorActivity.contextMenu(pane: Pane, vx: Float, vy: Float, page: 
                 tablePicker(pane, page, x, y - cfg.textSizePt * 0.6f)
             }
             item(R.drawable.ic_image, L.t("Bild hier")) {
-                v.imageAt = android.graphics.PointF(vx, vy); pendingPane = pane
+                v.imageAt = page to v.localPoint(vx, vy, page).let { android.graphics.PointF(it[0], it[1]) }; pendingPane = pane
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), REQ_IMAGE)
             }
             item(R.drawable.ic_grid, L.t("Neue Seite danach")) { newPageDialog(page) }

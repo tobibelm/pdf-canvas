@@ -175,7 +175,7 @@ object PendingWrites {
                 requireNotNull(os) { L.t("Zieldatei lässt sich nicht schreiben") }
                 tmp.inputStream().use { it.copyTo(os) }
             }
-        } catch (x: java.io.FileNotFoundException) { throw TargetLost() } catch (x: SecurityException) { throw TargetLost() }
+        } catch (x: Exception) { throw if (x.missing() || x is SecurityException) TargetLost() else x }
     }
 
     /** Stempel der Zieldatei (null: Anbieter liefert keine echte Datei – dann lässt sich nicht nachlesen). */

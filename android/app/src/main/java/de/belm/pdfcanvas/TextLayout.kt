@@ -3,6 +3,7 @@ package de.belm.pdfcanvas
 import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -38,9 +39,9 @@ object Fonts {
  *   ->  <=  >=  !=  +-  ~=   und  *  wird zu  ·
  */
 object TextLayout {
-    /** [color] 0 = Textfarbe der Box, sonst eigene Farbe (Syntax-Hervorhebung). */
+    /** [color] 0 = Textfarbe der Box, sonst eigene Farbe (Syntax-Hervorhebung). [k]: so viel breiter als die Schrift (nur Felder aus früheren Fassungen). */
     class Run(val text: String, val x: Float, val y: Float, val size: Float, val mono: Boolean, val color: Int = 0,
-              val bold: Boolean = false, val italic: Boolean = false)
+              val bold: Boolean = false, val italic: Boolean = false, val k: Float = 1f)
     /** Gefülltes Rechteck x0..x1 × y ± t/2 (Linien, Ränder, Kästchen). */
     class Rule(val x0: Float, val x1: Float, val y: Float, val t: Float)
     /** [carets]: wo nötig (Tabelle) je Textstelle 0..n: x, Grundlinie. */
@@ -66,23 +67,39 @@ object TextLayout {
     const val SLANT = 0.21f
 
     const val LINE = 1.25f
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** Zum Messen und Zeichnen getippter Texte: genaue Buchstabenbreiten ohne Unterschneidung, wie in der PDF und am PC. */
+    fun paint() = Paint(Paint.ANTI_ALIAS_FLAG or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { fontFeatureSettings = "'kern' 0" }
+    private val exact = paint()
+    /** So maßen Fassungen bis 0.43: jeder Buchstabe auf ganze Punkt gerundet. */
+    private val rounded = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    fun measure(s: String, size: Float, mono: Boolean): Float = width(s, size, mono, face.get()?.old == true)
 
     /** Auch vom Export im Hintergrund gerufen: der gemeinsame Paint darf nicht gleichzeitig umgestellt werden. */
     @Synchronized
-    fun measure(s: String, size: Float, mono: Boolean): Float {
-        paint.typeface = if (mono) Fonts.mono else (face.get() ?: Fonts.sans)
-        paint.textSize = size
-        return paint.measureText(s)
+    private fun width(s: String, size: Float, mono: Boolean, old: Boolean): Float {
+        val p = if (old) rounded else exact
+        // groß messen: measureText rundet das Ergebnis auf ganze Einheiten auf
+        val z = if (old) 1f else 64f
+        p.typeface = if (mono) Fonts.mono else (face.get()?.type ?: Fonts.sans)
+        p.textSize = size * z
+        return p.measureText(s) / z
     }
 
-    /** Schrift des gerade gesetzten Textfelds (je Thread). */
-    private val face = ThreadLocal<Typeface?>()
+    /** Wie weit die ersten [n] Zeichen von [r] reichen, so wie sie gezeichnet werden. */
+    fun reach(r: Run, n: Int): Float = r.k * width(r.text.substring(0, n), r.size, r.mono, false)
 
-    fun layout(t: TextBox): Laid {
+    /** Schrift des gerade gesetzten Textfelds (je Thread). [old] = aus einer Fassung bis 0.43, siehe [FontLib]. */
+    private class Face(val type: Typeface, val old: Boolean)
+    private val face = ThreadLocal<Face?>()
+
+    fun layout(t: TextBox): Laid = withFont(t) { layoutInner(t) }
+
+    /** Solange [f] läuft, wird mit der Schrift des Textfelds [t] gemessen. */
+    fun <R> withFont(t: TextBox, f: () -> R): R {
         val prev = face.get()
-        face.set(if (t.font.isEmpty()) null else FontLib.typeface(t.font))
-        try { return layoutInner(t) } finally { face.set(prev) }
+        face.set(Face(FontLib.typeface(t.font), t.font.isEmpty() && t.kind.hasFont))
+        try { return f() } finally { face.set(prev) }
     }
 
     private fun layoutInner(t: TextBox): Laid = when (t.kind) {
@@ -147,7 +164,20 @@ object TextLayout {
             var j = i
             while (j < line.length && flags.getOrElse(at + j) { 0 } == f) j++
             val sx = carets[2 * (at + i)]; val ex = carets[2 * (at + j)]
-            runs.add(Run(line.substring(i, j), sx, base, size, false, colorOf(f), f and BOLD != 0, f and ITALIC != 0))
+            fun put(a: Int, b: Int, k: Float) = runs.add(Run(line.substring(a, b), carets[2 * (at + a)], base, size, false, colorOf(f), f and BOLD != 0, f and ITALIC != 0, k))
+            if (face.get()?.old != true || i == j) put(i, j, 1f)
+            else {
+                // früheres Feld: jedes Wort bleibt, wo es war, nur seine Buchstaben stehen gleichmäßig darin
+                var a = i
+                while (a < j) {
+                    var b = a; while (b < j && line[b] != ' ') b++
+                    var n = b; while (n < j && line[n] == ' ') n++
+                    val x1 = carets[2 * (at + a)]; val w = width(line.substring(a, b), size, false, false)
+                    val k = if (w > 0f) ((carets[2 * (at + b)] - x1) / w).coerceIn(0.5f, 2f) else 1f
+                    for (c in a + 1 until b) carets[2 * (at + c)] = x1 + k * width(line.substring(a, c), size, false, false)
+                    put(a, n, k); a = n
+                }
+            }
             if (f and UNDER != 0 && j > i) rules.add(Rule(sx, ex, base + size * 0.13f, lw))
             if (f and STRIKE != 0 && j > i) rules.add(Rule(sx, ex, base - size * 0.3f, lw))
             if (j >= line.length) break
@@ -157,7 +187,8 @@ object TextLayout {
 
     /** Fließtext mit Formatierung und Kästchen-Zeilen. Breiten: wie ohne Formatierung (fett/kursiv nur gezeichnet). */
     private fun rich(t: TextBox): Laid {
-        val size = t.size; val text = t.text
+        // ein Tabulator (eingefügt) ist hier eine Lücke; keine Schrift hat dafür ein Zeichen
+        val size = t.size; val text = t.text.replace('\t', ' ')
         val flags = flagsOf(t)
         val runs = ArrayList<Run>(); val rules = ArrayList<Rule>()
         val carets = FloatArray(2 * (text.length + 1))
@@ -178,6 +209,47 @@ object TextLayout {
         return Laid(runs, rules, max(w, size * 0.5f), max(row, 1) * size * LINE, false, carets)
     }
 
+    /** Stelle, an der der Cursor stehen kann (nicht zwischen den Hälften eines Emojis), mit Zeile und Spalte der Tabelle (sonst 0). */
+    private class Stop(val i: Int, val row: Int, val col: Int)
+    private fun stops(t: TextBox): List<Stop> {
+        var r = 0; var c = 0
+        return (0..t.text.length).mapNotNull { i ->
+            if (i > 0 && t.kind == TextKind.TABLE) when (t.text[i - 1]) { '\n' -> { r++; c = 0 }; '\t' -> c++ }
+            if (i < t.text.length && t.text[i].isLowSurrogate()) null else Stop(i, r, c)
+        }
+    }
+
+    /**
+     * Textstelle, die einem Tipp bei ([x], [y]) im Feld am nächsten liegt: erst die Zelle, dann die Zeile, dann der Buchstabe –
+     * rechts neben einer kurzen Zeile also ihr Ende und nicht die längere darüber. [at]: x und Grundlinie einer Stelle.
+     */
+    fun indexAt(t: TextBox, x: Float, y: Float, at: (Int) -> Pair<Float, Float>): Int {
+        val l = t.layout()
+        fun slot(edges: FloatArray?, v: Float) = edges?.drop(1)?.dropLast(1)?.count { v >= it } ?: 0
+        val row = slot(l.rows, y).let { r -> stops(t).filter { it.row == r } }
+        val col = minOf(slot(l.cols, x), row.maxOf { it.col })
+        // Formel: Brüche und Indizes sind keine Zeilen, dort zählt nur die Nähe
+        val w = if (t.kind == TextKind.FORMULA) 3f else 1000f
+        return row.filter { it.col == col }.minBy { s -> at(s.i).let { (cx, base) -> abs(base - t.size * 0.35f - y) * w + abs(cx - x) } }.i
+    }
+
+    /** Taste hoch/runter ([dir] = -1/1): in die nächste Zeile, wie man sie sieht; in der Tabelle in derselben Spalte. */
+    fun lineStep(t: TextBox, from: Int, dir: Int, at: (Int) -> Pair<Float, Float>): Int {
+        val (x, y) = at(from); val all = stops(t); val col = all.last { it.i <= from }.col
+        return all.filter { it.col == col }.map { it.i to at(it.i) }.filter { (_, p) -> (p.second - y) * dir > 0.01f }
+            .minWithOrNull(compareBy({ (_, p) -> (p.second - y) * dir }, { (_, p) -> abs(p.first - x) }))?.first ?: from
+    }
+
+    /** Taste Pos1/Ende ([dir] = -1/1): Rand der Zeile, wie man sie sieht – auch wo der Text von selbst umbricht; in der Tabelle der der Zelle. */
+    fun lineEdge(t: TextBox, from: Int, dir: Int, at: (Int) -> Pair<Float, Float>): Int {
+        val y = at(from).second; var i = from
+        while (true) {
+            val c = t.text.getOrNull(if (dir < 0) i - 1 else i) ?: return i
+            if (c == '\n' || c == '\t' && t.kind == TextKind.TABLE || t.kind != TextKind.FORMULA && at(i + dir).second != y) return i
+            i += dir
+        }
+    }
+
     /** Notiz: nur ein Symbol (Blatt mit Zeilen); der Text öffnet sich beim Antippen. */
     private fun note(size: Float): Laid {
         // feste Größe – die Schriftgröße betrifft nur den Notiztext, nicht das Symbol
@@ -191,6 +263,8 @@ object TextLayout {
         return Laid(emptyList(), rules, s, s, false)
     }
 
+    /** Tab außerhalb einer Tabelle */
+    const val INDENT = "    "
     /** Zeilenumbruch innerhalb einer Tabellenzelle (Enter in der Zelle) */
     const val CELL_BREAK = ' '
 
@@ -215,6 +289,8 @@ object TextLayout {
                 e++
             }
             if (e < line.length && lastBreak > s) e = lastBreak
+            // ein Emoji besteht aus zwei Hälften und bleibt ganz
+            else if (e < line.length && line[e].isLowSurrogate()) { if (e - 1 > s) e-- else e++ }
             out.add(s until e)
             s = e
         }
@@ -288,7 +364,7 @@ object TextLayout {
     private fun code(text: String, size: Float, lang: Syntax.Lang): Laid {
         val pad = size * 0.55f
         val lh = size * 1.3f
-        val lines = text.replace("\t", "    ").split('\n')
+        val lines = text.replace("\t", INDENT).split('\n')
         val runs = ArrayList<Run>()
         var w = 0f
         val inBlock = BooleanArray(1)

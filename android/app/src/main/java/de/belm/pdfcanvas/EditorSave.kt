@@ -246,7 +246,8 @@ internal fun EditorActivity.exportPng(share: Boolean = false) {
     }
 }
 
-internal fun EditorActivity.inkChanged(s: Session) {
+/** [typing]: im noch offenen Textfeld getippt – nur sichern; hochgeladen wird nach „Fertig“ (sonst käme mitten im Tippen die Frage nach einer anderen Fassung). */
+internal fun EditorActivity.inkChanged(s: Session, typing: Boolean = false) {
     scheduleInkIndex(s)
     s.inkDirty = true
     s.changed = true
@@ -260,8 +261,9 @@ internal fun EditorActivity.inkChanged(s: Session) {
     if (s.dirtySince == 0L) s.dirtySince = nowT
     main.postDelayed({ s.dirtySince = 0L; saveInk(s) }, tok(INK_TOKEN, s.sha), if (nowT - s.dirtySince >= 15_000) 0L else 1500L)
     if (!pdfDirty(s.sha)) setPdfDirty(s.sha, true)
+    if (typing) return
     // Nextcloud direkt: nur die kleinen Notizen nach einer Pause hoch (KB statt der ganzen PDF)
-    if (ncLinked(s.sha)) {
+    if (ncLinked(s.sha) && s.sha !in ncRefused) {
         main.removeCallbacksAndMessages(tok(NC_TOKEN, s.sha))
         main.postDelayed({ pushNotes(s) }, tok(NC_TOKEN, s.sha), NOTES_UP_MS)
         notesUpPending.add(s.sha)
@@ -290,8 +292,12 @@ internal fun EditorActivity.pushNotes(s: Session) {
             val ok = runCatching { Nextcloud.pushInk(app, s.sha, json, imgDir) }.getOrElse {
                 // Netz weg / Serverfehler: später nochmal (sonst blieben die Notizen auf dem Server alt); kein Netzproblem
                 // (Anmeldung abgelehnt, Speicher voll …): einmal sagen – sonst glaubte man, sie wären oben
-                if (!Nextcloud.isOffline(it)) main.post { if (!isDestroyed && ncInkFailTold.add(s.sha)) toast(L.t("Notizen nicht hochgeladen: {0} – wird wiederholt", it.deutsch()), long = true) }
-                main.post { if (!isDestroyed && sessions.contains(s)) { notesUpPending.add(s.sha); main.postDelayed({ pushNotes(s) }, tok(NC_TOKEN, s.sha), NOTES_UP_MS) } }
+                val refused = it is Nextcloud.Refused
+                if (!Nextcloud.isOffline(it)) main.post { if (!isDestroyed && ncInkFailTold.add(s.sha)) toast(
+                    if (refused) L.t("Notizen nicht hochgeladen: {0}. In der App sind sie gesichert.", it.deutsch())
+                    else L.t("Notizen nicht hochgeladen: {0} – wird wiederholt", it.deutsch()), long = true) }
+                if (refused) main.post { ncRefused.add(s.sha) }
+                else main.post { if (!isDestroyed && sessions.contains(s)) { notesUpPending.add(s.sha); main.postDelayed({ pushNotes(s) }, tok(NC_TOKEN, s.sha), NOTES_UP_MS) } }
                 true
             }
             if (!ok) main.post { if (!isDestroyed) panes.firstOrNull { it.s === s }?.let { syncNotes(it, s) } }
@@ -317,13 +323,16 @@ internal fun EditorActivity.nextStamp(s: Session): Long {
     return t
 }
 
+/** Jetziger Stand mit dem Text, der gerade getippt wird (auf der Seite steht er erst nach „Fertig“) – für alles, was gesichert wird: ein Absturz kostet dann höchstens Sekunden. */
+internal fun EditorActivity.current(s: Session): DocState = s.doc.snapshot().also { d -> textEdit?.takeIf { it.view?.doc === s.doc }?.put?.invoke(d) }
+
 internal fun EditorActivity.saveInk(s: Session) {
     if (!s.inkDirty || s.superseded) return
     s.inkDirty = false
     main.removeCallbacksAndMessages(tok(INK_TOKEN, s.sha))
     // nur die flache Kopie hier; JSON bauen und schreiben im Hintergrund (sonst stockt der Stift kurz).
     // Eigene Warteschlange: wartet nie hinter einem PDF-Export oder Upload.
-    val snap = s.doc.snapshot(); val saved = nextStamp(s)
+    val snap = current(s); val saved = nextStamp(s)
     val backup = s.doc.droppedInk; s.doc.droppedInk = false
     val write = Runnable {
         runCatching {
@@ -350,11 +359,11 @@ internal fun EditorActivity.saveInk(s: Session) {
 }
 
 /** Speicherstand steht in der Dokument-Pille jedes Fensters. */
-/** Automatisches Speichern wartet auf eine Entscheidung (Datei woanders geändert, fremde Kommentare): die PDF kommt erst danach. */
+/** Automatisches Speichern wartet auf eine Entscheidung (Datei woanders geändert, fremde Kommentare, [lost]: Datei weg): die PDF kommt erst danach. */
 internal fun EditorActivity.saveBlocked(sha: String) = prefs.getBoolean("saveBlocked_$sha", false)
-internal fun EditorActivity.setSaveBlocked(sha: String, v: Boolean) {
-    if (v == saveBlocked(sha)) return
-    prefs.edit().apply { if (v) putBoolean("saveBlocked_$sha", true) else remove("saveBlocked_$sha") }.apply()
+internal fun EditorActivity.setSaveBlocked(sha: String, v: Boolean, lost: Boolean = false) {
+    if (v == saveBlocked(sha) && lost == prefs.getBoolean("saveLost_$sha", false)) return
+    prefs.edit().apply { for ((k, on) in listOf("saveBlocked_$sha" to v, "saveLost_$sha" to lost)) if (on) putBoolean(k, true) else remove(k) }.apply()
     updateSaveBadge()
 }
 
@@ -447,7 +456,7 @@ private fun EditorActivity.saveBrowse(s: Session, tree: Uri, path: List<Pair<Str
                         var made = false
                         val d2 = ui.dialog(L.t("Neuer Ordner"), sub = path.last().second) { b2, close2 ->
                             val f = ui.field(b2, L.t("Name"), "")
-                            ui.button(b2, L.t("Anlegen"), primary = true) {
+                            ui.okOnEnter(f, ui.button(b2, L.t("Anlegen"), primary = true) {
                                 val n = f.text.toString().trim()
                                 if (n.isEmpty()) return@button
                                 made = true; close2()
@@ -455,11 +464,11 @@ private fun EditorActivity.saveBrowse(s: Session, tree: Uri, path: List<Pair<Str
                                     val m = runCatching { Folders.createFolder(this, tree, docId, n) }
                                     main.post {
                                         if (isDestroyed) return@post
-                                        m.onFailure { toast(it.message ?: L.t("Fehlgeschlagen"), long = true); saveBrowse(s, tree, path, finish) }
+                                        m.onFailure { toast(it.deutsch(), long = true); saveBrowse(s, tree, path, finish) }
                                         m.onSuccess { u -> saveBrowse(s, tree, path + (DocumentsContract.getDocumentId(u) to n), finish) }
                                     }
                                 }
-                            }
+                            })
                         }
                         d2.setOnDismissListener { if (!made) saveBrowse(s, tree, path, finish) }
                     }
@@ -611,7 +620,7 @@ internal fun EditorActivity.pickFolder(c: Nextcloud.Config, folder: String, file
                         var created = false
                         val d2 = ui.dialog(L.t("Neuer Ordner"), sub = folder) { b2, close2 ->
                             val name = ui.field(b2, L.t("Name"), "")
-                            ui.button(b2, L.t("Anlegen"), primary = true) {
+                            ui.okOnEnter(name, ui.button(b2, L.t("Anlegen"), primary = true) {
                                 val n = name.text.toString().trim().replace("/", "_")
                                 if (n.isEmpty()) return@button
                                 created = true
@@ -621,11 +630,11 @@ internal fun EditorActivity.pickFolder(c: Nextcloud.Config, folder: String, file
                                     val m = runCatching { Nextcloud.makeFolder(c, path) }
                                     main.post {
                                         if (isDestroyed) return@post
-                                        m.onFailure { toast(it.message ?: L.t("Fehlgeschlagen"), long = true) }
+                                        m.onFailure { toast(it.deutsch(), long = true) }
                                         pickFolder(c, if (m.isSuccess) path else folder, fileName, onPick, picked, onCancel)
                                     }
                                 }
-                            }
+                            })
                         }
                         if (onCancel != null) d2.setOnDismissListener { if (!created) onCancel() }
                     }
@@ -853,7 +862,7 @@ internal fun EditorActivity.saveBesideOriginal(s: Session, orig: Uri) {
     }
 }
 
-internal fun EditorActivity.canWrite(u: Uri) = contentResolver.persistedUriPermissions.any { it.uri == u && it.isWritePermission } || Folders.covers(this, u)
+internal fun EditorActivity.canWrite(u: Uri) = Folders.writable(this, u)
 
 internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Boolean = false, force: Boolean = false,
                                       overwrite: Boolean = false) {
@@ -878,7 +887,7 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
     updateSaveBadge()
     val prog = if (!quiet) panes.firstOrNull { it.s === s }?.also { it.setLoading(true) } else null
     // Schnappschuss: Export läuft im Hintergrund, man darf weiterschreiben
-    val snapshot = s.doc.snapshot()
+    val snapshot = current(s)
     val gen = s.edits
     val genAll = docEdits[sha] ?: 0
     val saved = nextStamp(s)
@@ -990,7 +999,7 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                 // nur aktuell, wenn alles angekommen ist und seit dem Schnappschuss nichts dazukam
                 // seit dem Schnappschuss nichts dazugekommen – auch nicht in einer inzwischen neu geöffneten Sitzung (docEdits)
                 if (clash == null && !ncFailed && imgMissing == 0 && !wroteNothing && (docEdits[sha] ?: 0) == genAll) setPdfDirty(sha, false)
-                if (ncFailed && clash == null && ncLinked(sha) && !isDestroyed) {
+                if (ncFailed && clash == null && ncLinked(sha) && !isDestroyed && sha !in ncRefused) {
                     // Upload ging nicht: wenigstens die Notizen später nochmal einzeln hoch
                     main.removeCallbacksAndMessages(tok(NC_TOKEN, sha))
                     main.postDelayed({ pushNotes(s) }, tok(NC_TOKEN, sha), NOTES_UP_MS)
@@ -1013,7 +1022,7 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                 android.util.Log.e("pdfcanvas", "Export fehlgeschlagen", e)
                 failed = true
                 if (!pdfDirty(sha)) setPdfDirty(sha, true)
-                if (e is TargetChanged || e is ForeignKept) setSaveBlocked(sha, true)
+                if (e is TargetChanged || e is ForeignKept || e is TargetLost) setSaveBlocked(sha, true, lost = e is TargetLost)
                 if (e is TargetChanged) {
                     // automatisch: einmal je Dokument fragen, danach still nicht überschreiben; bewusst gespeichert: immer fragen
                     if (isDestroyed) Toast.makeText(app, L.t("„{0}“ wurde woanders geändert und nicht überschrieben", store.recent(sha)?.name ?: "PDF"), Toast.LENGTH_LONG).show()
@@ -1181,7 +1190,7 @@ internal fun EditorActivity.discard(s: Session) {
     s.lastSha = textSha(json); histStamp[s.sha] = jsonStamp(json)
     // verworfener Stand bleibt unter „Frühere Fassungen“ (falls versehentlich getippt); Fehler melden statt schlucken
     runCatching { inkIo.execute { runCatching { store.backupInk(s.sha); store.saveInk(json, s.sha) }.onFailure { e ->
-        main.post { android.widget.Toast.makeText(applicationContext, L.t("Verwerfen nicht gespeichert: {0}", e.message ?: e.javaClass.simpleName), android.widget.Toast.LENGTH_LONG).show() }
+        main.post { android.widget.Toast.makeText(applicationContext, L.t("Verwerfen nicht gespeichert: {0}", e.deutsch()), android.widget.Toast.LENGTH_LONG).show() }
     } } }
     // ohne PDF-Ziel geht der alte Stand nur so in die Nextcloud (die verworfenen Notizen sind evtl. schon oben)
     if (ncLinked(s.sha) && !ncReady(s.sha)) { notesUpPending.add(s.sha); flushNotes(s) }

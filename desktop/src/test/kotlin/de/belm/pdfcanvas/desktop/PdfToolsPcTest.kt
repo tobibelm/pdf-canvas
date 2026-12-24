@@ -71,6 +71,15 @@ class PdfToolsPcTest {
         }
     }
 
+    /** Vorschau der Werkzeuge in der App: Androids PDF-Zeichner lässt Anmerkungen weg, die eigene Handschrift fehlte (beim Beschneiden hätte man sie abgeschnitten). */
+    @Test fun previewPageHasTheHandwritingBurnedIn() {
+        val out = File(tmp, "seite1.pdf")
+        assertTrue(PdfTools.firstPage(ctx, annotated(), out))
+        PDDocument.load(out).use { d -> assertEquals(1, d.numberOfPages); assertTrue(d.getPage(0).annotations.isEmpty()) }
+        assertTrue(red(shot(out)) > 100)
+        assertFalse(PdfTools.firstPage(ctx, pdf("ohne.pdf"), out), "ohne Anmerkungen reicht das erste Bild")
+    }
+
     /** Offenes Textfeld: was man gerade tippt, gehört in jede Kopie (Export, Druck, Werkzeuge). */
     @Test fun textBeingTypedIsInTheCopy() {
         val f = pdf("offen.pdf"); val d = ui { w.setSize(1200, 900); w.open(f); w.pack(); w.validate(); w.cur!! }
@@ -104,6 +113,43 @@ class PdfToolsPcTest {
         val scan = withImage("scan.pdf") { CCITTFactory.createFromImage(it, bw) }
         assertEquals(0, PdfTools.compress(ctx, scan, out, PdfTools.Level.LIGHT))
         assertFailsWith<IllegalArgumentException> { tools.compress(scan, out, PdfTools.Level.LIGHT) }
+    }
+
+    /** Dasselbe Bild auf jeder Folie: nur auf der ersten ersetzt, stand es danach doppelt in der Datei. */
+    @Test fun sharedImageShrinksEverywhere() {
+        val f = File(tmp, "logo.pdf"); val rnd = java.util.Random(1)
+        PDDocument().use { d ->
+            val noise = BufferedImage(1500, 1500, BufferedImage.TYPE_INT_RGB).also { i -> for (y in 0 until 1500) for (x in 0 until 1500) i.setRGB(x, y, rnd.nextInt(0x1000000)) }
+            val x = org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory.createFromImage(d, noise)
+            repeat(3) { val p = PDPage(PDRectangle.A4); d.addPage(p); PDPageContentStream(d, p).use { it.drawImage(x, 50f, 50f, 400f, 400f) } }
+            d.save(f)
+        }
+        val out = File(tmp, "klein.pdf")
+        assertEquals(1, PdfTools.compress(ctx, f, out, PdfTools.Level.STRONG))
+        assertTrue(out.length() < f.length() / 3, "${f.length()} -> ${out.length()}")
+    }
+
+    /** Vorlesungsfolien liegen quer: zu zweit nebeneinander blieb das halbe Blatt leer, zu viert auch. */
+    @Test fun landscapeSlidesFillTheSheet() {
+        fun red(name: String, w: Float, h: Float) = File(tmp, name).also { f -> PDDocument().use { d ->
+            repeat(4) { val p = PDPage(PDRectangle(w, h)); d.addPage(p); PDPageContentStream(d, p).use { cs -> cs.setNonStrokingColor(Color.RED); cs.addRect(0f, 0f, w, h); cs.fill() } }
+            d.save(f)
+        } }
+        for ((f, want) in listOf(red("folien.pdf", 960f, 540f) to 0.7, red("hoch.pdf", 595f, 842f) to 0.85)) for (n in listOf(2, 4)) {
+            val out = File(tmp, "n$n.pdf"); PdfTools.nUp(ctx, f, out, n)
+            val i = shot(out); val part = red(i).toDouble() / (i.width * i.height)
+            assertTrue(part > want, "${f.name}, $n pro Blatt: nur ${(part * 100).toInt()} % des Blatts genutzt (${i.width} × ${i.height})")
+        }
+    }
+
+    /** Auswahl im Formular wieder leeren: der alte Wert blieb stehen. */
+    @Test fun choiceCanBeEmptied() {
+        val f = File(tmp, "formular.pdf").also { FormPdf.write(it) }; val a = File(tmp, "a.pdf"); val b = File(tmp, "b.pdf")
+        fun value(x: File) = PdfTools.formFields(ctx, x).associate { it.name to it.value }
+        PdfTools.fillForm(ctx, f, a, mapOf("studiengang" to "Informatik", "name" to "Muster"), false)
+        assertEquals("Informatik", value(a)["studiengang"])
+        PdfTools.fillForm(ctx, a, b, value(a) + ("studiengang" to "") + ("name" to ""), false)
+        assertEquals("", value(b)["studiengang"]); assertEquals("", value(b)["name"])
     }
 
     @Test fun imagesBecomeUprightPages() {

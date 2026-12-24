@@ -80,7 +80,7 @@ internal fun DocumentView.clampHome() {
     val ch = rowH(i) * scale
     val y0 = starts[i] * scale
     val keepY = minOf(ch, height.toFloat()) / 2
-    ty = ty.coerceIn(keepY - ch - y0 - extraBottom, height - keepY - y0)
+    ty = ty.coerceIn(keepY - ch - y0 - extraBottom, homeH() - keepY - y0)
 }
 
 /** Nach dem Zoomen: kleiner als (fast) die ganze Seite gibt es beim Blättern nicht – zurück auf die ganze Seite. */

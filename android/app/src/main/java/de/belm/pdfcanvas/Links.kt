@@ -98,8 +98,8 @@ internal fun EditorActivity.followLink(pane: Pane, l: PageLink) {
             open(pane, sha = sha)
         }
         else -> {
-            val u = l.url ?: return
-            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if (u.contains("://")) u else "https://$u"))) }
+            val u = l.href ?: return
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
                 .onFailure { toast(L.t("Kein Browser gefunden")) }
         }
     }
@@ -144,9 +144,11 @@ internal fun EditorActivity.linkDialog(pane: Pane, page: Int, area: RectF, old: 
                     }
                 }
                 1 -> {
-                    val others = store.recents().filter { it.sha != pane.s?.sha }.take(40)
+                    // das bisherige Ziel zuerst: weiter unten in der Liste (oder jenseits der 40) sähe man es nicht
+                    val others = store.recents().filter { it.sha != pane.s?.sha }.sortedByDescending { it.sha == old?.pdfSha }.take(40)
                     if (others.isEmpty()) { ui.hint(box, L.t("In der Bibliothek ist noch keine andere PDF.")); return }
-                    var pick = others.indexOfFirst { it.sha == old?.pdfSha }.coerceAtLeast(0)
+                    // bisheriges Ziel nicht mehr in der Bibliothek: -1 = bleibt, bis man eine andere wählt (nicht still die erste nehmen)
+                    var pick = if (old?.pdfSha == null) 0 else others.indexOfFirst { it.sha == old.pdfSha }
                     val pf = ui.field(box, L.t("Seite"), ((old?.pdfPage ?: 0) + 1).toString(), type = InputType.TYPE_CLASS_NUMBER)
                     ui.label(box, "PDF")
                     val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -160,7 +162,8 @@ internal fun EditorActivity.linkDialog(pane: Pane, page: Int, area: RectF, old: 
                     box.addView(list)
                     ui.button(box, L.t("Verlinken"), primary = true) {
                         val p = ((pf.text.toString().toIntOrNull() ?: 1) - 1).coerceAtLeast(0)
-                        close(); save("pdf:${others[pick].sha}#$p", others[pick].name)
+                        val to = others.getOrNull(pick)
+                        close(); save("pdf:${to?.sha ?: old?.pdfSha}#$p", to?.name ?: old?.label.orEmpty())
                     }
                 }
                 else -> {

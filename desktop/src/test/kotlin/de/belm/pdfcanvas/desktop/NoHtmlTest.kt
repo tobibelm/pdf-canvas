@@ -81,6 +81,7 @@ class NoHtmlTest {
             val check = PDCheckBox(form).apply { partialName = "b"; alternateFieldName = bad("checkbox") }
             form.fields.addAll(listOf(box, check)); d.save(f)
         }
+        javax.swing.JFrame.setDefaultLookAndFeelDecorated(true); JDialog.setDefaultLookAndFeelDecorated(true) // Titelzeile von FlatLaf auch unter Linux
         val store = Store(ctx); val w = ui { setupLook(false); MainWindow(ctx, store).apply { setSize(1000, 700); isVisible = true } }
         try {
             val s = DocSession.open(ctx, store, f)
@@ -88,6 +89,7 @@ class NoHtmlTest {
             dialog { Features.outline(w, w.view!!) {} }
             dialog { w.pdfTools.start(PdfToolsPc.Tool.FORMS) }
             dialog { ask.invoke(d, bad("question"), arrayOf("OK"), 0, JOptionPane.QUESTION_MESSAGE) }
+            ui { d.pdfDirty = true }; dialog { d.mayClose() } // PDF nicht gespeichert: der Name steht im Fenstertitel
             ui { s.doc.page(s.doc.layout[0].id).strokes.add(Stroke(Tool.PEN, 0xFF000000.toInt()).apply { add(100f, 100f, 5f); add(200f, 200f, 5f) }); s.edits++; s.savePdf(); d.pdfDirty = false }
             store.touchRecent("file:" + f.path, bad("name") + ".pdf", s.sha)
             ui { w.toLibrary(); paint(w); all(w).forEach { c -> c.toolTipText?.let { t -> c.createToolTip().apply { tipText = t }.preferredSize } } }

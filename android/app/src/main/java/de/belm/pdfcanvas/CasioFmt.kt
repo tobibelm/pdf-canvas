@@ -85,17 +85,13 @@ object CasioFmt {
     /** Rnd: auf die angezeigten Stellen runden. */
     fun round(x: Double): Double {
         if (!x.isFinite() || x == 0.0) return x
+        // über den Text wie in [show]: 1,005 · 100 ist als Zahl 100,49999… und würde auf 1,00 gerundet, angezeigt wird 1,01
+        fun sig(n: Int) = String.format(Locale.ROOT, "%.${(n - 1).coerceAtLeast(0)}e", x).toDouble()
         return when (mode) {
-            2 -> if (abs(x) >= 1e10) roundSig(x, 10) else { val f = 10.0.pow(n); EtCalc.rnd(x * f) / f }
-            3 -> roundSig(x, n)
-            else -> roundSig(x, 10)
+            2 -> if (abs(x) >= 1e10) sig(10) else String.format(Locale.ROOT, "%.${n}f", x).toDouble()
+            3 -> sig(n)
+            else -> sig(10)
         }
-    }
-
-    private fun roundSig(x: Double, sig: Int): Double {
-        val e = floor(log10(abs(x))).toInt()
-        val f = 10.0.pow(sig - 1 - e)
-        return if (f.isFinite() && f > 0) EtCalc.rnd(x * f) / f else x
     }
 
     /** ENG: Exponent als Vielfaches von 3, um [shift] Dreierschritte verschoben (ENG = −1 … wie am Casio). */

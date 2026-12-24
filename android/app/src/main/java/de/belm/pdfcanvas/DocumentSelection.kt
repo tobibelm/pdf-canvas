@@ -48,16 +48,11 @@ fun DocumentView.updateText(page: Int, old: TextBox, text: String, size: Float, 
     val none = if (isTable) text.isEmpty() else text.isBlank()
     val s = if (isTable) text else text.trimEnd()
     if (idx < 0 && none) return
+    val nu = if (none) null else old.with(s, size, color, kind, lang, spans, table, wrapW, font).at(x, y)
+    // nur geöffnet und geschlossen: kein Schritt – sonst wäre „Wiederholen“ leer, und die PDF gälte als ungespeichert
+    if (idx >= 0 && nu?.same(old) == true) return
     history.touch(d, id)
-    val pg = d.page(id)
-    // Markierungen im Feld: beim Löschen mit weg, beim Verschieben mit
-    val hs = if (idx >= 0) highlightsIn(pg, listOf(old)) else emptyList()
-    if (idx < 0) list.add(old.with(s, size, color, kind, lang, spans, table, wrapW, font).at(x, y))
-    else if (none) list.removeAt(idx) else list[idx] = old.with(s, size, color, kind, lang, spans, table, wrapW, font).at(x, y)
-    if (hs.isNotEmpty()) {
-        pg.highlights.removeAll(hs.toSet())
-        if (!none) pg.highlights.addAll(hs.map { it.translated(x - old.x, y - old.y) })
-    }
+    if (idx >= 0) d.page(id).swapText(old, nu) else nu?.let { list.add(it) }
     changed(listOf(id))
 }
 
@@ -75,8 +70,10 @@ fun DocumentView.replaceSelectionWithText(page: Int, strokes: List<Stroke>, t: T
 }
 
 /** Text in die Mitte der aktuellen Seite setzen (z. B. Ergebnis aus dem Rechner). */
-fun DocumentView.addTextCentered(t: TextBox): Int {
+fun DocumentView.addTextCentered(t0: TextBox): Int {
     val p = currentPage()
+    // als eine Zeile zu breit für die Seite (z. B. eine lange Übersetzung): umbrechen
+    val t = if (t0.kind == TextKind.TEXT && t0.wrapW == 0f && t0.bounds().width() > sizes[p].width - 8f) t0.withWrap(sizes[p].width * 0.7f) else t0
     val b = t.bounds()
     val e = ext(p)
     val x = ((width / 2f - tx) / scale - lefts[p] - b.width() / 2).coerceIn(e.left + 4f, max(e.left + 4f, e.right - b.width() - 4f))
@@ -235,13 +232,15 @@ fun DocumentView.duplicateSelection() {
     val id = pid(s.page)
     history.touch(d, id)
     val pg = d.page(id)
-    val off = 12f
-    val ns = s.strokes.map { it.translated(off, off) }
-    val nt = s.texts.map { it.translated(off, off) }
-    val ni = s.images.map { it.translated(off, off) }
-    pg.highlights.addAll(highlightsIn(pg, s.texts).map { it.translated(off, off) })
+    // etwas versetzt – am rechten oder unteren Rand nach links bzw. oben, sonst läge die Kopie neben der Seite
+    val e = ext(s.page)
+    val dx = if (s.bounds.right + 12f > e.right) -12f else 12f; val dy = if (s.bounds.bottom + 12f > e.bottom) -12f else 12f
+    val ns = s.strokes.map { it.translated(dx, dy) }
+    val nt = s.texts.map { it.translated(dx, dy) }
+    val ni = s.images.map { it.translated(dx, dy) }
+    pg.highlights.addAll(highlightsIn(pg, s.texts).map { it.translated(dx, dy) })
     pg.strokes.addAll(ns); pg.texts.addAll(nt); pg.images.addAll(ni)
-    sel = Selection(s.page, ns, nt, RectF(s.bounds).apply { offset(off, off) }, ni)
+    sel = Selection(s.page, ns, nt, RectF(s.bounds).apply { offset(dx, dy) }, ni)
     listener?.onSelectionChanged(ns.size + nt.size + ni.size)
     changed(listOf(id))
 }
@@ -359,7 +358,7 @@ internal fun DocumentView.scaleSelectionAt(cx: Float, cy: Float, kIn: Float) {
 
 /**
  * Auswahl nur in eine Richtung strecken ([axis] 1 = Breite, 2 = Höhe) um den Anker (cx, cy). Striche und Bilder werden
- * gestreckt, Markierungen mit; Textfelder wandern nur mit (Schrift lässt sich nicht verzerren).
+ * gestreckt; Textfelder wandern nur mit (Schrift lässt sich nicht verzerren), Markierungen darauf bleiben an ihren Wörtern.
  */
 internal fun DocumentView.stretchSelection(cx: Float, cy: Float, k: Float, axis: Int) {
     val s = sel?.takeIf { it.movable } ?: return
@@ -374,8 +373,7 @@ internal fun DocumentView.stretchSelection(cx: Float, cy: Float, k: Float, axis:
                 val w = (t.layout().width * k).coerceAtLeast(t.size * 2f)
                 // um den Anker wie in der Vorschau: Griff links → rechte Kante bleibt stehen
                 val nb = t.at(cx + (t.x - cx) * k, t.y).withWrap(w)
-                val idx = pg.texts.indexOf(t)
-                if (idx >= 0) pg.texts[idx] = nb
+                pg.swapText(t, nb)
                 nb
             }
             // Auswahl auf die neuen Felder umstellen (sonst zeichnet sie weiter die alten und der Text steht doppelt)
@@ -426,16 +424,12 @@ internal fun DocumentView.stretchSelection(cx: Float, cy: Float, k: Float, axis:
         } else {
             t.at(nx(t.x), ny(t.y))
         }
-        next.also { pg.texts.indexOf(t).let { idx -> if (idx >= 0) pg.texts[idx] = it } }
+        next.also { pg.swapText(t, it) }
     }
     val ni = s.images.map { im ->
         val x0 = nx(im.x); val y0 = ny(im.y); val x1 = nx(im.x + im.w); val y1 = ny(im.y + im.h)
         ImageItem(im.file, min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0), im.cl, im.ct, im.cr, im.cb)
             .also { pg.images.indexOf(im).let { idx -> if (idx >= 0) pg.images[idx] = it } }
-    }
-    for (h in highlightsIn(pg, s.texts)) {
-        val r = FloatArray(h.rects.size) { i -> if (i % 2 == 0) nx(h.rects[i]) else ny(h.rects[i]) }
-        pg.highlights[pg.highlights.indexOf(h)] = Highlight(r, h.color, h.text, h.kind)
     }
     val b = RectF(min(nx(s.bounds.left), nx(s.bounds.right)), min(ny(s.bounds.top), ny(s.bounds.bottom)),
         max(nx(s.bounds.left), nx(s.bounds.right)), max(ny(s.bounds.top), ny(s.bounds.bottom)))
@@ -461,15 +455,16 @@ internal fun DocumentView.kRange(s: Selection): Pair<Float, Float> {
 /** Bild auf die aktuelle Seite setzen (mittig, max. 70 % der Seitenbreite) und gleich auswählen. */
 fun DocumentView.addImage(file: String, pxW: Int, pxH: Int): Int {
     val d = doc ?: return -1
-    val at = imageAt; imageAt = null
-    val p = at?.let { pageAtScreen(it.x, it.y).takeIf { q -> q >= 0 } } ?: currentPage()
+    val (p, at) = imageAt?.takeIf { it.first in refs.indices } ?: (currentPage() to null); imageAt = null
     val id = pid(p)
     val pw = sizes[p].width
     var w = pw * (if (at != null) 0.45f else 0.7f)
     var h = w * pxH / pxW.coerceAtLeast(1)
     if (h > sizes[p].height * 0.7f) { h = sizes[p].height * 0.7f; w = h * pxW / pxH.coerceAtLeast(1) }
-    val cy = (if (at != null) localY(at.y, p) else (height / 2f - ty) / scale - tops[p]).coerceIn(h / 2, max(h / 2, sizes[p].height - h / 2))
-    val cx = if (at != null) localX(at.x, p).coerceIn(w / 2, max(w / 2, pw - w / 2)) else pw / 2
+    // (auch im Rand; auf der Leinwand mitten im Bild, ihre erste Seite kann weit weg sein)
+    val e = ext(p)
+    val cy = (at?.y ?: localY(height / 2f, p)).coerceIn(e.top + h / 2, max(e.top + h / 2, e.bottom - h / 2))
+    val cx = if (at == null && !d.canvas) pw / 2 else (at?.x ?: localX(width / 2f, p)).coerceIn(e.left + w / 2, max(e.left + w / 2, e.right - w / 2))
     val im = ImageItem(file, cx - w / 2, cy - h / 2, w, h)
     history.touch(d, id)
     d.page(id).images.add(im)
@@ -538,12 +533,11 @@ internal fun DocumentView.drawSelection(c: Canvas, s: Selection) {
         if (endEdit) drawStroke(c, endPreview) else s.strokes.forEach { if (it.tool != Tool.MARKER) drawStroke(c, it) }
         s.texts.forEach { drawText(c, it) }
     }
-    val pad = 6f / scale
     // eine einzelne Form (Linie, Pfeil, Achsen, Schaltzeichen …): nur Ziehpunkte, kein Kasten drumherum
     val bare = s.strokes.size == 1 && s.texts.isEmpty() && s.images.isEmpty() && s.strokes[0].shape != null
     if (!bare) {
         if (endEdit) tmpRect.set(endPreview.minX, endPreview.minY, endPreview.maxX, endPreview.maxY) else tmpRect.set(s.bounds)
-        tmpRect.inset(-pad, -pad)
+        tmpRect.inset(-handlePad(tmpRect.width()), -handlePad(tmpRect.height()))
         c.drawRect(tmpRect, selFill)
         lassoPaint.strokeWidth = 1.5f / scale
         lassoPaint.pathEffect = selDash
@@ -558,6 +552,7 @@ internal fun DocumentView.drawSelection(c: Canvas, s: Selection) {
     handleRing.color = 0xE6FFFFFF.toInt()
     handleRing.strokeWidth = 1f * density / scale
     handlePoints(s).forEachIndexed { i, (hx, hy) ->
+        if (!sideHandle(s, i)) return@forEachIndexed
         // Ecken = Punkte, Seitenmitten = kleine Balken längs der Seite (nur in eine Richtung ziehen)
         if (i >= 4) {
             val along = r * 1.8f; val across = r * 0.7f
@@ -610,6 +605,9 @@ internal fun DocumentView.endEditable(s: Selection) = s.strokes.size == 1 && s.t
         // gerade gezogener Stift-/Textmarkerstrich (am Ende gehalten): Enden ebenso ziehbar
         s.strokes[0].shape == null && s.strokes[0].n == 2)
 
+/** So weit liegt der Rahmen mit den Ziehpunkten außerhalb: um ein kleines Element weiter, sonst lägen die Griffe übereinander und darauf. */
+private fun DocumentView.handlePad(size: Float) = max(6f / scale, (34 * density / scale - size) / 2)
+
 /** Ziehpunkte in Seiten-Koordinaten: die zwei Enden (Linie/Pfeil), sonst die vier Ecken. */
 internal fun DocumentView.handlePoints(s: Selection): List<Pair<Float, Float>> {
     if (cropEditable(s)) return emptyList()
@@ -618,12 +616,15 @@ internal fun DocumentView.handlePoints(s: Selection): List<Pair<Float, Float>> {
         axesGeom(st)?.let { g -> return axisEnds(st).map { axisPoint(g, it) } }
         return listOf(st.x(0) to st.y(0), st.x(1) to st.y(1))
     }
-    val pad = 6f / scale
-    val b = s.bounds
+    val b = RectF(s.bounds).apply { inset(-handlePad(width()), -handlePad(height())) }
     // Ecken 0–3 (gleichmäßig), Seitenmitten 4–7 (oben, rechts, unten, links: nur in eine Richtung strecken)
-    return listOf(b.left - pad to b.top - pad, b.right + pad to b.top - pad, b.right + pad to b.bottom + pad, b.left - pad to b.bottom + pad,
-        b.centerX() to b.top - pad, b.right + pad to b.centerY(), b.centerX() to b.bottom + pad, b.left - pad to b.centerY())
+    return listOf(b.left to b.top, b.right to b.top, b.right to b.bottom, b.left to b.bottom,
+        b.centerX() to b.top, b.right to b.centerY(), b.centerX() to b.bottom, b.left to b.centerY())
 }
+
+/** Ziehpunkt [i] aus [handlePoints] anbieten? Eine flache Linie hat keine Höhe zum Strecken: am Griff darüber würde sie nur dick. */
+private fun DocumentView.sideHandle(s: Selection, i: Int) =
+    i < 4 || s.strokes.isEmpty() || (if (i % 2 == 0) s.bounds.height() else s.bounds.width()) * scale >= HANDLE_DP * density
 
 /** Welcher Ziehpunkt liegt unter (sx, sy)? Ecken 0–3, Enden 10/11, sonst -1. */
 internal fun DocumentView.selHandle(sx: Float, sy: Float): Int {
@@ -634,7 +635,7 @@ internal fun DocumentView.selHandle(sx: Float, sy: Float): Int {
     var best = -1; var bd = hit
     val ends = endEditable(s)
     val hp = handlePoints(s)
-    hp.forEachIndexed { i, (hx, hy) -> val dd = hypot(lx - hx, ly - hy); if (dd < bd) { bd = dd; best = if (ends) 10 + i else i } }
+    hp.forEachIndexed { i, (hx, hy) -> val dd = hypot(lx - hx, ly - hy); if (dd < bd && sideHandle(s, i)) { bd = dd; best = if (ends) 10 + i else i } }
     if (cropEditable(s)) cropPoints(s).forEachIndexed { i, (hx, hy) -> val dd = hypot(lx - hx, ly - hy); if (dd < bd) { bd = dd; best = 20 + i } }
     // Touch in der Auswahl: Ziehpunkt nur im äußeren Viertel (zur jeweiligen Seite hin), sonst verschieben.
     // Bei flachen Auswahlen (eine Formelzeile) lag die Mitte sonst im Fangkreis von „oben“/„unten“.
@@ -789,23 +790,7 @@ internal fun DocumentView.pageChars(p: Int, quiet: Boolean = false, then: (() ->
 internal fun DocumentView.typedChars(p: Int): Pair<List<CharBox>, IntArray> {
     val pg = doc?.peek(pid(p)) ?: return emptyList<CharBox>() to IntArray(0)
     val out = ArrayList<CharBox>(); val groups = ArrayList<Int>()
-    pg.texts.forEachIndexed { k, t ->
-        val l = t.layout()
-        for (r in l.runs) {
-            val base = t.y + r.y
-            var x = t.x + r.x
-            // Breite je Zeichen aus den Teilstücken (berücksichtigt Abstände zwischen den Buchstaben)
-            var before = 0f
-            for (i in r.text.indices) {
-                val upto = TextLayout.measure(r.text.substring(0, i + 1), r.size, r.mono)
-                val c = r.text[i]
-                if (!c.isWhitespace() || i in 1 until r.text.length - 1) {
-                    out.add(CharBox(x + before, base - r.size * 0.92f, x + upto, base + r.size * 0.28f, c)); groups.add(k)
-                }
-                before = upto
-            }
-        }
-    }
+    pg.texts.forEachIndexed { k, t -> t.charBoxes().forEach { out.add(it); groups.add(k) } }
     return out to groups.toIntArray()
 }
 
@@ -851,7 +836,7 @@ internal fun DocumentView.smartHilite(st: Stroke, p: Int): Boolean {
     if (a > b) return false
     val rects = hiliteRects(a, b, chars)
     if (rects.isEmpty()) return false
-    val text = buildString { for (i in a..b) append(chars[i].ch) }.trim()
+    val text = textOf(chars, a, b)
     d.page(pid(p)).highlights.add(Highlight(rects, cfg.marker.color, text, Highlight.HL_MARK))
     return true
 }
@@ -864,36 +849,8 @@ internal fun DocumentView.hiliteColor() = when {
     else -> cfg.hilite.color
 }
 
-internal fun DocumentView.hiliteRects(a: Int, b: Int, chars: List<CharBox> = hiChars): FloatArray {
-    if (a < 0 || b < 0) return FloatArray(0)
-    val lo = min(a, b); val hi = max(a, b)
-    val out = ArrayList<Float>()
-    // quer stehender Text (gedrehte Seite): die Zeile läuft senkrecht
-    var v = 0
-    for (i in lo until hi) {
-        val p = chars[i]; val q = chars[i + 1]
-        if (!p.ch.isWhitespace() && !q.ch.isWhitespace()) v += if (abs(q.y0 + q.y1 - p.y0 - p.y1) > abs(q.x0 + q.x1 - p.x0 - p.x1)) 1 else -1
-    }
-    val vert = v > 0
-    var x0 = 0f; var y0 = 0f; var x1 = 0f; var y1 = 0f; var open = false
-    for (i in lo..hi) {
-        val c = chars[i]
-        // gleiche Zeile und kein großer Sprung (sonst z. B. Beschriftung in einer Grafik daneben: eigenes Rechteck)
-        val same = if (vert) abs((c.x0 + c.x1) / 2 - (x0 + x1) / 2) < (x1 - x0) * 0.5f && max(c.y0 - y1, y0 - c.y1) < (x1 - x0) * 1.5f
-            else abs((c.y0 + c.y1) / 2 - (y0 + y1) / 2) < (y1 - y0) * 0.5f && c.x0 >= x0 - 2f && c.x0 - x1 < (y1 - y0) * 1.5f
-        if (open && same) {
-            x0 = min(x0, c.x0); x1 = max(x1, c.x1); y0 = min(y0, c.y0); y1 = max(y1, c.y1)
-        } else {
-            if (open) { out.add(x0); out.add(y0); out.add(x1); out.add(y1) }
-            open = false
-            // Einrückung am Zeilenanfang gehört nicht zur Markierung
-            if (c.ch.isWhitespace()) continue
-            x0 = c.x0; y0 = c.y0; x1 = c.x1; y1 = c.y1; open = true
-        }
-    }
-    if (open) { out.add(x0); out.add(y0); out.add(x1); out.add(y1) }
-    return out.toFloatArray()
-}
+internal fun DocumentView.hiliteRects(a: Int, b: Int, chars: List<CharBox> = hiChars): FloatArray =
+    if (a < 0 || b < 0) FloatArray(0) else markRects(chars, min(a, b), max(a, b))
 
 internal fun DocumentView.finishHilite() {
     val d = doc ?: return
@@ -910,6 +867,9 @@ internal fun DocumentView.finishHilite() {
             mainHandler.post { editHighlightAt(tx, ty, kinds) }
             return
         }
+        // ins Leere getippt: nicht das nächstgelegene Wort irgendwo auf der Seite markieren
+        val c = hiChars[hiStart]; val near = 8f * density / scale
+        if (lx < c.x0 - near || lx > c.x1 + near || ly < c.y0 - near || ly > c.y1 + near) return
         val r = wordRange(hiChars, hiGroup, hiStart)
         lo = r.first; hi = r.last
         // nur markieren – Länge ändern/löschen erst, wenn man die Markierung danach antippt
@@ -922,7 +882,7 @@ internal fun DocumentView.finishHilite() {
     }
     // Tipp auf ein Leerzeichen (z. B. zwischen zwei Wörtern) ergibt keine Rechtecke: keine unsichtbare Markierung anlegen
     if (hiRects.isEmpty()) return
-    val text = buildString { for (i in lo..hi) append(hiChars[i].ch) }.trim()
+    val text = textOf(hiChars, lo, hi)
     val id = pid(inkPage)
     history.touch(d, id)
     d.page(id).highlights.add(Highlight(hiRects, hiliteColor(), text, hiliteKind()))
@@ -933,56 +893,16 @@ internal fun DocumentView.finishHilite() {
  * Suchtreffer [occIdx] auf Seite [page] suchen, dorthin scrollen und temporär markieren
  * (bleibt sichtbar, bis die Seite bewegt oder anderweitig interagiert wird).
  */
-fun DocumentView.showSearchHitAt(page: Int, needle: String, words: List<String>, occIdx: Int) {
+fun DocumentView.showSearchHitAt(page: Int, needle: String, occIdx: Int) {
     if (page !in refs.indices) return
     val gen = ++searchGen
     val dGen = docGen
     fun apply(chars: List<CharBox>) {
         if (gen != searchGen || dGen != docGen || page !in refs.indices) return
-        val sb = StringBuilder(chars.size)
-        val map = IntArray(chars.size * 2 + 4)
-        var n = 0
-        for (idx in chars.indices) {
-            val ch = chars[idx].ch
-            val norm = searchFold(ch.toString()).lowercase()
-            for (c in norm) {
-                val out = if (c.isWhitespace()) ' ' else c
-                if (out == ' ' && (n == 0 || sb[n - 1] == ' ')) continue
-                sb.append(out)
-                if (n >= map.size) break
-                map[n++] = idx
-            }
-        }
-        val text = sb.toString()
-        val key = if (text.contains(needle)) needle else words.maxByOrNull { it.length } ?: needle
-        val marks = if (text.contains(needle)) listOf(needle) else words
-        val focusRanges = ArrayList<IntRange>()
-        var at = text.indexOf(key)
-        while (at >= 0) {
-            val end = (at + key.length - 1).coerceAtMost(n - 1)
-            if (at < n && end >= at) focusRanges.add(map[at]..map[end])
-            at = text.indexOf(key, at + key.length.coerceAtLeast(1))
-        }
-        val allRanges = ArrayList<IntRange>()
-        for (m in marks) {
-            if (m.isEmpty()) continue
-            var p = text.indexOf(m)
-            while (p >= 0) {
-                val end = (p + m.length - 1).coerceAtMost(n - 1)
-                if (p < n && end >= p) allRanges.add(map[p]..map[end])
-                p = text.indexOf(m, p + m.length)
-            }
-        }
-        val allOut = ArrayList<Float>()
-        for (rg in allRanges) {
-            val r = hiliteRects(rg.first, rg.last, chars)
-            for (v in r) allOut.add(v)
-        }
-        val focus = if (focusRanges.isNotEmpty()) {
-            val rg = focusRanges[occIdx.coerceIn(0, focusRanges.size - 1)]
-            hiliteRects(rg.first, rg.last, chars)
-        } else FloatArray(0)
-        showSearchRects(page, allOut.toFloatArray(), focus, scrollToMatch = true)
+        val found = SearchText(chars).find(needle)
+        fun rects(r: IntRange) = markRects(chars, r.first, r.last).asList()
+        val focus = found.firstOrNull()?.let { it.getOrNull(occIdx) ?: it.lastOrNull() }
+        showSearchRects(page, found.flatten().flatMap(::rects).toFloatArray(), focus?.let(::rects).orEmpty().toFloatArray(), scrollToMatch = true)
     }
     val ready = pageChars(page, quiet = true) {
         if (gen == searchGen && dGen == docGen) {
@@ -1027,11 +947,10 @@ internal fun DocumentView.eraseAt(sx: Float, sy: Float) {
         i--
     }
     // Texte und Bilder gehen auch beim Teil-Radierer ganz weg (Chips entscheiden)
-    val it = pg.texts.iterator()
-    if ("text" in what) while (it.hasNext()) {
-        val b = it.next().bounds(tmpRect)
+    if ("text" in what) for (t in pg.texts.toList()) {
+        val b = t.bounds(tmpRect)
         b.inset(-r, -r)
-        if (b.contains(lx, ly)) { dirty.union(b); it.remove(); changed = true }
+        if (b.contains(lx, ly)) { dirty.union(b); pg.swapText(t, null); changed = true }
     }
     if ("hilite" in what && pg.highlights.removeAll { h ->
             h.contains(lx, ly, r * 0.5f).also { yes -> if (yes) { var k = 0; while (k + 3 < h.rects.size) { dirty.union(h.rects[k], h.rects[k + 1], h.rects[k + 2], h.rects[k + 3]); k += 4 } } }
@@ -1125,22 +1044,25 @@ internal fun DocumentView.finishLasso() {
         tot > 0 && inside * 2 >= tot
     }
     if (strokes.isEmpty() && texts.isEmpty() && images.isEmpty() && hls.isEmpty()) return
-    // genau eine Markierung umfahren: wie Antippen – mit Griffen, um die Länge zu ändern
+    fun take() {
+        val b = RectF(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
+        strokes.forEach { b.union(it.minX, it.minY, it.maxX, it.maxY) }
+        texts.forEach { b.union(it.bounds()) }
+        images.forEach { b.union(it.bounds()) }
+        for (h in hls) { var k = 0; while (k + 3 < h.rects.size) { b.union(h.rects[k], h.rects[k + 1], h.rects[k + 2], h.rects[k + 3]); k += 4 } }
+        cropping = false
+        setSel(Selection(p, strokes, texts, b, images, hls))
+        selDx = 0f; selDy = 0f
+        listener?.onSelectionChanged(strokes.size + texts.size + images.size + hls.size)
+    }
+    // genau eine Markierung umfahren: wie Antippen – mit Griffen, um die Länge zu ändern (ohne Text darunter, z. B. auf einem Scan: normal auswählen)
     if (strokes.isEmpty() && texts.isEmpty() && images.isEmpty() && hls.size == 1) {
         val r = hls[0].rects
         val cx = screenX((r[0] + r[2]) / 2, p); val cy = screenY((r[1] + r[3]) / 2, p)
-        mainHandler.post { editHighlightAt(cx, cy) }
+        mainHandler.post { if (!editHighlightAt(cx, cy) && hls[0] in pg.highlights) { take(); invalidate() } }
         return
     }
-    val b = RectF(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
-    strokes.forEach { b.union(it.minX, it.minY, it.maxX, it.maxY) }
-    texts.forEach { b.union(it.bounds()) }
-    images.forEach { b.union(it.bounds()) }
-    for (h in hls) { var k = 0; while (k + 3 < h.rects.size) { b.union(h.rects[k], h.rects[k + 1], h.rects[k + 2], h.rects[k + 3]); k += 4 } }
-    cropping = false
-    setSel(Selection(p, strokes, texts, b, images, hls))
-    selDx = 0f; selDy = 0f
-    listener?.onSelectionChanged(strokes.size + texts.size + images.size + hls.size)
+    take()
 }
 
 /** Ausschnitt: Seite samt Notizen im Umriss als Bild aufnehmen (Freihand: außerhalb bleibt es durchsichtig). */
@@ -1310,7 +1232,7 @@ internal fun DocumentView.finishMove() {
 fun DocumentView.setDraft(page: Int, t: TextBox, hides: TextBox?, cursor: Int = -1, selFrom: Int = -1) {
     draftCursor = cursor
     draftSelFrom = if (selFrom == cursor) -1 else selFrom
-    if (draft == null) { mainHandler.removeCallbacks(blink); mainHandler.postDelayed(blink, 530) }
+    if (draft == null) { draftTx = tx; draftTy = ty; draftEndX = tx; draftEnd = ty; draftH = max(height, draftH); mainHandler.removeCallbacks(blink); mainHandler.postDelayed(blink, 530) }
     if (hides !== draftHides || page != draftPage) {
         if (draftPage in refs.indices) pictures.remove(pid(draftPage))
         if (page in refs.indices) pictures.remove(pid(page))
@@ -1321,18 +1243,31 @@ fun DocumentView.setDraft(page: Int, t: TextBox, hides: TextBox?, cursor: Int = 
 
 fun DocumentView.clearDraft() {
     val p = draftPage
+    // die Seite dorthin zurück, wo sie vor dem Tippen stand – die Zeile mit dem Cursor bleibt aber im Bild
+    draft?.let { t -> if (p in refs.indices && abs(ty - draftEnd) < 1f) {
+        val low = screenY(caretAt(draftBody(t), draftCursor).second + t.size * 0.6f, p) - ty
+        ty = min(draftTy, max(ty, draftH - 8 * density - low))
+    } }
+    if (draft != null && abs(tx - draftEndX) < 1f) tx = draftTx
     draft = null; draftHides = null; draftPage = -1; extraBottom = 0f
+    if (height >= draftH) draftH = 0
+    mainHandler.removeCallbacks(draftDone); mainHandler.postDelayed(draftDone, 1000)
+    clamp()
     mainHandler.removeCallbacks(blink)
     if (p in refs.indices) pictures.remove(pid(p))
-    clamp(); invalidate()
+    invalidate()
 }
 
+/** Das Feld, in dem beim Tippen der Cursor steht: der Entwurf selbst, bei einer Notiz der aufgeklappte Text neben ihrem Symbol. */
+internal fun DocumentView.draftBody(t: TextBox) = if (t.kind == TextKind.NOTE) t.noteBody(ext(draftPage)) else t
+
 internal fun DocumentView.drawDraft(c: Canvas, t: TextBox) {
-    val empty = t.text.isBlank()
+    val empty = t.text.isBlank(); val body = draftBody(t)
+    // Markierungen darauf wandern schon beim Tippen mit ihren Wörtern
+    draftHides?.let { old -> doc?.peek(pid(draftPage))?.marksOn(old, t)?.forEach { (_, n) -> if (n != null) drawHiRects(c, n.rects, n.color, n.kind) } }
     if (t.kind == TextKind.NOTE) {
         // Symbol + aufgeklappter Text daneben (wie eine Sprechblase)
         drawText(c, t)
-        val body = t.noteBody()
         val bb = body.bounds(RectF()).apply { inset(-t.size * 0.3f, -t.size * 0.2f); if (empty) right = left + t.size * 6f }
         dotPaint.color = if (night) 0xFF3A3524.toInt() else 0xFFFFF6C8.toInt()
         c.drawRect(bb, dotPaint)
@@ -1357,15 +1292,14 @@ internal fun DocumentView.drawDraft(c: Canvas, t: TextBox) {
     // Auswahl: Fläche je Zeichen (gleiche Zeile)
     if (draftSelFrom >= 0 && draftCursor >= 0) {
         dotPaint.color = (paperAccent and 0xFFFFFF) or 0x50000000
-        val src = if (t.kind == TextKind.NOTE) t.noteBody() else t
-        for (i in min(draftSelFrom, draftCursor) until max(draftSelFrom, draftCursor).coerceAtMost(src.text.length)) {
-            val (x0, y0) = caretAt(src, i); val (x1, y1) = caretAt(src, i + 1)
+        for (i in min(draftSelFrom, draftCursor) until max(draftSelFrom, draftCursor).coerceAtMost(t.text.length)) {
+            val (x0, y0) = caretAt(body, i); val (x1, y1) = caretAt(body, i + 1)
             if (abs(y1 - y0) > 0.01f || x1 <= x0) continue
-            c.drawRect(x0, y0 - src.size * 0.88f, x1, y0 + src.size * 0.26f, dotPaint)
+            c.drawRect(x0, y0 - t.size * 0.88f, x1, y0 + t.size * 0.26f, dotPaint)
         }
     }
     if (caretOn) {
-        val (cx, base) = caretAt(t, draftCursor)
+        val (cx, base) = caretAt(body, draftCursor)
         dotPaint.color = paperAccent
         val w = max(1f / scale, t.size * 0.06f)
         c.drawRect(cx + w, base - t.size * 0.85f, cx + 2.5f * w, base + t.size * 0.2f, dotPaint)
@@ -1377,7 +1311,6 @@ internal fun DocumentView.drawDraft(c: Canvas, t: TextBox) {
  * dahinter sorgt dafür, dass auch eine gerade begonnene leere Zeile (nach Enter) eine Lage hat.
  */
 internal fun caretAt(t: TextBox, index: Int): Pair<Float, Float> {
-    if (t.kind == TextKind.NOTE) return caretAt(t.noteBody(), index)
     val n = t.text.length
     val k = if (index < 0 || index > n || t.kind == TextKind.FORMULA) n else index
     t.layout().carets?.let { c -> return t.x + c[2 * k] to t.y + c[2 * k + 1] }
@@ -1391,7 +1324,7 @@ internal fun DocumentView.draftHit(sx: Float, sy: Float): Boolean {
     val t = draft ?: return false
     if (draftPage !in refs.indices) return false
     val tol = max(4f, 10f * density / scale)
-    val b = (if (t.kind == TextKind.NOTE) t.noteBody() else t).bounds(RectF()).apply { inset(-tol, -tol) }
+    val b = draftBody(t).bounds(RectF()).apply { inset(-tol, -tol) }
     return b.contains(localX(sx, draftPage), localY(sy, draftPage))
 }
 
@@ -1422,9 +1355,8 @@ internal fun DocumentView.draftTap(sx: Float, sy: Float): Boolean {
     if (!draftHit(sx, sy)) return false
     val i = draftIndexAtScreen(sx, sy)
     val now = SystemClock.uptimeMillis()
-    val src = if (t.kind == TextKind.NOTE) t.noteBody() else t
     if (now - draftTapT < 400 && abs(i - draftTapIdx) <= 1) {
-        val s = src.text
+        val s = t.text
         fun w(k: Int) = k in s.indices && s[k].isLetterOrDigit()
         var a = i.coerceIn(0, s.length); var b = a
         if (!w(a) && w(a - 1)) a--
@@ -1444,47 +1376,37 @@ internal fun DocumentView.draftTap(sx: Float, sy: Float): Boolean {
 internal fun DocumentView.draftIndexAt(t: TextBox, x: Float, y: Float): Int {
     // Formel: der Cursor steht immer am Ende (siehe caretAt) – ein Tipp darf ihn nicht unsichtbar an den Anfang setzen
     if (t.kind == TextKind.FORMULA) return t.text.length
-    var best = t.text.length; var bd = Float.MAX_VALUE
-    for (k in 0..t.text.length) {
-        val (cx, base) = caretAt(t, k)
-        val d = abs(cx - x) + abs(base - t.size * 0.35f - y) * 3f
-        if (d < bd) { bd = d; best = k }
-    }
-    return best
+    val b = draftBody(t)
+    return TextLayout.indexAt(b, x - b.x, y - b.y) { k -> caretAt(b, k).let { (cx, base) -> cx - b.x to base - b.y } }
 }
 
-/** Entwurf über [visibleBottom] (Pixel im View) halten, z. B. über der Tastatur. */
-fun DocumentView.revealDraft(visibleBottom: Int) {
-    val t = draft ?: return
+/**
+ * Entwurf über [visibleBottom] (Pixel im View) halten, z. B. über der Tastatur, und den Cursor zwischen [left] und [right]
+ * (vergrößert liefe er sonst aus dem Bild oder unter die Werkzeugleiste).
+ * Wird er gerade gezogen, erst nach dem Loslassen: sonst liefe er dem Finger davon.
+ */
+fun DocumentView.revealDraft(visibleBottom: Int, left: Int = 0, right: Int = width) {
+    draftFree.set(left, 0, right, visibleBottom)
+    if (draftResizing) return
     val p = draftPage
     if (p !in refs.indices) return
+    val t = draftBody(draft ?: return)
+    // zwischendurch von Hand verschoben: dorthin geht es nach dem Tippen zurück
+    if (abs(ty - draftEnd) >= 1f) draftTy = ty
+    if (abs(tx - draftEndX) >= 1f) draftTx = tx
     extraBottom = max(0f, (height - visibleBottom).toFloat())
     // ein großes Feld (Tabelle, langer Text) passt oft nicht ganz darüber: dann nur die Zeile mit dem Cursor
-    val b = t.bounds()
+    val b = t.bounds(); val (cx, base) = caretAt(t, draftCursor)
     if ((b.height() * scale) > visibleBottom - 96 * density) {
-        val (_, base) = caretAt(t, draftCursor)
         b.set(b.left, base - t.size * 1.2f, b.right, base + t.size * 0.6f)
     }
     val top = screenY(b.top, p); val bot = screenY(b.bottom, p)
     val m = 48 * density
     if (bot > visibleBottom - m) ty -= bot - (visibleBottom - m)
     else if (top < m) ty += m - top
-    clamp(); reportPage(); scheduleSettle(); invalidate()
-}
-
-/** Markierungen, die ganz in einem der Textfelder [texts] liegen (die gehören zu deren Text). */
-internal fun highlightsIn(pg: PageInk, texts: List<TextBox>): List<Highlight> {
-    if (texts.isEmpty() || pg.highlights.isEmpty()) return emptyList()
-    val boxes = texts.map { it.bounds().apply { inset(-2f, -2f) } }
-    return pg.highlights.filter { h ->
-        var i = 0; var inside = h.rects.size >= 4
-        while (inside && i + 3 < h.rects.size) {
-            val cx = (h.rects[i] + h.rects[i + 2]) / 2; val cy = (h.rects[i + 1] + h.rects[i + 3]) / 2
-            inside = boxes.any { it.contains(cx, cy) }
-            i += 4
-        }
-        inside
-    }
+    val c = screenX(cx, p)
+    if (c > right) tx -= c - right else if (c < left) tx += left - c
+    clamp(); draftEndX = tx; draftEnd = ty; reportPage(); scheduleSettle(); invalidate()
 }
 
 /** Finger tippt auf ein Kästchen am Zeilenanfang (Text oder Tabellenzelle): abhaken bzw. wieder öffnen. */
@@ -1520,12 +1442,19 @@ internal fun DocumentView.colBorderAt(sx: Float, sy: Float): Int {
     val t = draft ?: return -1
     if (t.kind != TextKind.TABLE || draftPage !in refs.indices) return -1
     val xs = t.layout().cols ?: return -1
-    val tol = 12 * density
     val top = screenY(t.y, draftPage); val bot = screenY(t.y + t.layout().height, draftPage)
     if (sy < top - 34 * density || sy > bot) return -1
-    for (j in xs.size - 1 downTo 1) if (abs(sx - screenX(t.x + xs[j], draftPage)) < tol) return j - 1
+    val out = sy < top || sx > screenX(t.x + xs.last(), draftPage)
+    for (j in xs.size - 1 downTo 1) if (abs(sx - screenX(t.x + xs[j], draftPage)) < borderTol(xs, j, out, 12f)) return j - 1
     return -1
 }
+
+/**
+ * Wie nah (px) man der Grenze [j] aus [at] kommen muss: [out]erhalb der Tabelle [dp], in ihr höchstens ein Viertel der kleineren
+ * Nachbarzelle – sonst träfe in schmalen Zellen jeder Tipp eine Linie, und man käme nie in den Text.
+ */
+private fun DocumentView.borderTol(at: FloatArray, j: Int, out: Boolean, dp: Float): Float =
+    if (out) dp * density else min(dp * density, min(at[j] - at[j - 1], at.getOrElse(j + 1) { Float.MAX_VALUE } - at[j]) * scale / 4)
 
 /** Spaltenbreite ziehen (am Rand des Fingers bzw. Stifts). */
 internal fun DocumentView.colDragTouch(e: MotionEvent): Boolean {
@@ -1597,7 +1526,10 @@ internal fun DocumentView.draftMoveTouch(e: MotionEvent): Boolean {
     when (e.actionMasked) {
         MotionEvent.ACTION_MOVE -> {
             val x = localX(e.x, draftPage); val y = localY(e.y, draftPage)
-            listener?.onDraftMove(x - dmX, y - dmY); dmX = x; dmY = y
+            val x0 = draft?.x ?: 0f; val y0 = draft?.y ?: 0f
+            listener?.onDraftMove(x - dmX, y - dmY)
+            // nur so weit, wie das Feld wirklich mitging: am Seitenrand bleibt es stehen, bis der Finger wieder dort ist
+            dmX += (draft?.x ?: 0f) - x0; dmY += (draft?.y ?: 0f) - y0
         }
         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> draftMove = false
     }
@@ -1698,10 +1630,10 @@ internal fun DocumentView.rowBorderAt(sx: Float, sy: Float): Int {
     val t = draft ?: return -1
     if (t.kind != TextKind.TABLE || draftPage !in refs.indices) return -1
     val l = t.layout(); val ys = l.rows ?: return -1
-    val tol = 14 * density
     val left = screenX(t.x, draftPage); val right = screenX(t.x + l.width, draftPage)
     if (sx < left - 36 * density || sx > right) return -1
-    for (j in ys.size - 1 downTo 1) if (abs(sy - screenY(t.y + ys[j], draftPage)) < tol) return j - 1
+    val out = sx < left || sy > screenY(t.y + ys.last(), draftPage)
+    for (j in ys.size - 1 downTo 1) if (abs(sy - screenY(t.y + ys[j], draftPage)) < borderTol(ys, j, out, 14f)) return j - 1
     return -1
 }
 

@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.graphics.pdf.PdfRenderer
@@ -15,16 +16,32 @@ import android.widget.TextView
 import java.io.File
 import kotlin.math.max
 
-/** Vorschaubild einer Seite samt Notizen (Striche, Markierungen, Texte) – für Bibliothek und „Frühere Fassungen“. */
+/** Vorschaubild einer Seite mit allem, was darauf liegt – für Bibliothek, Seitenübersicht und Seitenauswahl. */
 object NotesThumb {
-    /** Seite [idx] aus [file] mit den Notizen aus [docFor] (bekommt die Seitenzahl der PDF), [width] Pixel breit. */
-    fun render(file: File, width: Float, idx: Int = 0, docFor: (Int) -> DocState?): Bitmap? {
+    /** Seite [idx] aus [file] mit den Notizen aus [docFor] (bekommt die Seitenzahl der PDF), [width] Pixel breit; [imgDir]: eingefügte Bilder. */
+    fun render(file: File, width: Float, imgDir: File?, idx: Int = 0, docFor: (Int) -> DocState?): Bitmap? {
         // Breite 0 oder kaputte/verschlüsselte PDF: lieber keine Vorschau als ein Absturz
         if (!file.exists() || width < 1f) return null
-        return runCatching { renderFile(file, width, idx, docFor) }.getOrNull()
+        return runCatching { renderFile(file, width, imgDir, idx, docFor) }.getOrNull()
     }
 
-    private fun renderFile(file: File, width: Float, idx: Int, docFor: (Int) -> DocState?): Bitmap? {
+    /** Seite [p] der Ansicht, [w] Pixel breit; [base]: Bild der PDF-Seite bzw. der Vorlage einer eingefügten Seite, null = (noch) keins. */
+    fun page(view: DocumentView, p: Int, base: Bitmap?, w: Int): Bitmap? = try {
+        val ref = view.pageRef(p); val e = view.ext(p); val sz = view.sizes[p]; val s = w / e.width()
+        val bmp = Bitmap.createBitmap(w, max(1, (e.height() * s).toInt()), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp); c.drawColor(Color.WHITE)
+        val r = RectF(-e.left * s, -e.top * s, (sz.width - e.left) * s, (sz.height - e.top) * s)
+        if (ref.blank) drawPaper(c, ref.paper, r, s, base)
+        else if (base != null) {
+            // Render-Bilder sind „Hardware“-Bitmaps und lassen sich nicht in ein normales Bild zeichnen: erst kopieren
+            val b = if (base.config == Bitmap.Config.HARDWARE) base.copy(Bitmap.Config.ARGB_8888, false) else base
+            c.drawBitmap(if (ref.rot != 0) Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(ref.rot.toFloat()) }, true) else b, null, r, null)
+        }
+        view.doc?.peek(ref.id)?.let { drawNotes(c, it, view.basePaper, r, s, File(view.context.filesDir, "img")) }
+        bmp
+    } catch (e: Throwable) { android.util.Log.e("PdfCanvas", "Seiten-Vorschau", e); null }
+
+    private fun renderFile(file: File, width: Float, imgDir: File?, idx: Int, docFor: (Int) -> DocState?): Bitmap? {
         if (!file.exists()) return null
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
             PdfRenderer(pfd).use { r ->
@@ -51,45 +68,80 @@ object NotesThumb {
                         postTranslate(ml * s, mt * s)
                     }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 } else drawPaper(Canvas(bmp), ref.paper, RectF(ml * s, mt * s, (ml + pw) * s, (mt + ph) * s), s)
-                if (pg != null) {
-                    val c = Canvas(bmp)
-                    c.translate(ml * s, mt * s); c.scale(s, s)
-                    val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-                    for (h in pg.highlights) {
-                        var k = 0
-                        while (k + 3 < h.rects.size) {
-                            val x0 = h.rects[k]; val y0 = h.rects[k + 1]; val x1 = h.rects[k + 2]; val y1 = h.rects[k + 3]
-                            if (h.kind == Highlight.HL_MARK) { fill.color = (h.color and 0xFFFFFF) or 0x66000000; c.drawRect(x0, y0, x1, y1, fill) }
-                            else { fill.color = h.color or 0xFF000000.toInt(); val y = if (h.kind == Highlight.HL_STRIKE) (y0 + y1) / 2 else y1; c.drawRect(x0, y - 0.6f, x1, y + 0.6f, fill) }
-                            k += 4
-                        }
-                    }
-                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-                    for (st in pg.strokes) {
-                        paint.color = if (st.tool == Tool.MARKER) (st.color and 0xFFFFFF) or 0x66000000 else st.color or 0xFF000000.toInt()
-                        for (i in 0 until st.n - 1) {
-                            if (!st.seg(i)) continue
-                            paint.strokeWidth = max((st.w(i) + st.w(i + 1)) / 2, 0.6f / s)
-                            c.drawLine(st.x(i), st.y(i), st.x(i + 1), st.y(i + 1), paint)
-                        }
-                    }
-                    // Texte schlicht (erste Zeilen) – für die Vorschau reicht, dass man sie erkennt
-                    val tp = Paint(Paint.ANTI_ALIAS_FLAG)
-                    for (t in pg.texts) {
-                        if (t.kind == TextKind.GRAPH) continue
-                        tp.color = t.color or 0xFF000000.toInt(); tp.textSize = t.size
-                        t.text.lines().take(8).forEachIndexed { i, line -> c.drawText(line.take(80), t.x, t.y + t.size * (i + 1) * 1.2f, tp) }
-                    }
-                }
+                if (pg != null) drawNotes(Canvas(bmp), pg, doc.paper?.copy(template = null) ?: Paper.DEFAULT, RectF(ml * s, mt * s, (ml + pw) * s, (mt + ph) * s), s, imgDir)
                 return bmp
             }
         }
     }
 
-    /** Papier einer eingefügten Seite (Farbe und Muster); [s] = Pixel je Punkt. */
-    fun drawPaper(c: Canvas, paper: Paper, r: RectF, s: Float) {
+    /**
+     * Ränder und Notizen einer Seite, Reihenfolge wie im Editor. [r]: die Seite ohne Ränder in [c] (Pixel), [s]: Pixel je Punkt, [def]: Papier
+     * für Ränder ohne eigenes. Eigene Maler (die des Editors gehören dem Haupt-Thread): läuft auch im Hintergrund.
+     */
+    private fun drawNotes(c: Canvas, pg: PageInk, def: Paper, r: RectF, s: Float, imgDir: File?) {
+        val w = c.width.toFloat(); val h = c.height.toFloat()
+        listOf(RectF(0f, 0f, r.left, h), RectF(r.left, 0f, r.right, r.top), RectF(r.right, 0f, w, h), RectF(r.left, r.bottom, r.right, h))
+            .forEachIndexed { k, m -> if (m.width() >= 1f && m.height() >= 1f) drawPaper(c, pg.sidePaper(k, def), m, s) }
+        c.translate(r.left, r.top); c.scale(s, s)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG); val tp = TextLayout.paint()
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+        fun stroke(st: Stroke) {
+            if (st.fill != 0 && st.shape?.closed == true && st.n > 2) {
+                fill.color = st.fill
+                c.drawPath(android.graphics.Path().apply { moveTo(st.x(0), st.y(0)); for (i in 1 until st.n) lineTo(st.x(i), st.y(i)); close() }, fill)
+            }
+            ink.color = if (st.tool == Tool.MARKER) (st.color and 0xFFFFFF) or 0x66000000 else st.color or 0xFF000000.toInt()
+            // dünne Striche bleiben auch klein sichtbar
+            if (st.n == 1) { ink.strokeWidth = max(st.w(0), 0.8f / s); c.drawPoint(st.x(0), st.y(0), ink) }
+            for (i in 0 until st.n - 1) if (st.seg(i)) {
+                ink.strokeWidth = max((st.w(i) + st.w(i + 1)) / 2, 0.8f / s)
+                c.drawLine(st.x(i), st.y(i), st.x(i + 1), st.y(i + 1), ink)
+            }
+        }
+        fun text(t: TextBox) {
+            c.save()
+            if (t.kind == TextKind.GRAPH) {
+                val g = GraphRender.geo(t.text); val k = t.size / 12f
+                c.translate(t.x - g.bounds.left * k, t.y - g.bounds.top * k); c.scale(k, k)
+                g.strokes.forEach(::stroke); g.texts.forEach(::text)
+            } else {
+                val l = t.layout(); val col = t.color or 0xFF000000.toInt()
+                c.translate(t.x, t.y)
+                if (l.codeBox) { fill.color = DocumentView.CODE_BG; c.drawRect(0f, 0f, l.width, l.height, fill) }
+                for (f in l.fills) { fill.color = f.color; c.drawRect(f.l, f.t, f.r, f.b, fill) }
+                for (q in l.runs) {
+                    tp.color = if (q.color != 0) q.color else col; tp.typeface = if (q.mono) Fonts.mono else FontLib.typeface(t.font)
+                    tp.textSize = q.size; tp.isFakeBoldText = q.bold; tp.textSkewX = if (q.italic) -TextLayout.SLANT else 0f; tp.textScaleX = q.k
+                    c.drawText(q.text, q.x, q.y, tp)
+                }
+                fill.color = col
+                for (q in l.rules) c.drawRect(q.x0, q.y - q.t / 2, q.x1, q.y + q.t / 2, fill)
+            }
+            c.restore()
+        }
+        for (hl in pg.highlights) for (k in 0..hl.rects.size - 4 step 4) {
+            val x0 = hl.rects[k]; val y0 = hl.rects[k + 1]; val x1 = hl.rects[k + 2]; val y1 = hl.rects[k + 3]
+            if (hl.kind == Highlight.HL_MARK) { fill.color = (hl.color and 0xFFFFFF) or 0x66000000; c.drawRect(x0, y0, x1, y1, fill) }
+            else { fill.color = hl.color or 0xFF000000.toInt(); val y = if (hl.kind == Highlight.HL_STRIKE) (y0 + y1) / 2 else y1; c.drawRect(x0, y - 0.6f, x1, y + 0.6f, fill) }
+        }
+        for (im in pg.images) {
+            val b = imgDir?.let { readImage(File(it, im.file), 600) }
+            // fehlt das Bild: wie im Editor eine getönte Fläche
+            if (b == null) { fill.color = 0x3C405C94; c.drawRect(im.bounds(), fill) }
+            else c.drawBitmap(b, Rect((im.cl * b.width).toInt(), (im.ct * b.height).toInt(), (im.cr * b.width).toInt(), (im.cb * b.height).toInt()), im.bounds(), Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        pg.strokes.forEach { if (it.tool == Tool.MARKER) stroke(it) }
+        pg.strokes.forEach { if (it.tool != Tool.MARKER) stroke(it) }
+        pg.texts.forEach(::text)
+        fill.color = 0x332F7BE6
+        for (l in pg.links) c.drawRect(l.rect, fill)
+    }
+
+    /** Papier einer eingefügten Seite (Farbe, Bild der Vorlage und Muster); [s] = Pixel je Punkt. */
+    private fun drawPaper(c: Canvas, paper: Paper, r: RectF, s: Float, template: Bitmap? = null) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = paper.bgColor }
         c.drawRect(r, p)
+        template?.let { c.drawBitmap(it, null, r, null) }
         // Millimeterpapier: in der Größe bleiben nur die 5-mm-Linien übrig
         val sp = (if (paper.pattern == Pattern.MM) 5 * MM else paper.spacingPt) * s
         if (paper.pattern == Pattern.PLAIN || sp < 3f) return

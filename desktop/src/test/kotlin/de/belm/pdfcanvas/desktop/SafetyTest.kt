@@ -223,7 +223,8 @@ class SafetyTest {
         assertTrue(p.edit().putString("a", "1").commit())
         val f = File(tmp, "pc/shared_prefs/x.properties")
         val good = f.readBytes()
-        java.io.RandomAccessFile(f, "rw").use { raf -> raf.channel.lock().use { assertFalse(p.edit().putString("b", "2").commit()) } }
+        if (File.separatorChar == '\\') // nur unter Windows macht eine Sperre die Datei unlesbar
+            java.io.RandomAccessFile(f, "rw").use { raf -> raf.channel.lock().use { assertFalse(p.edit().putString("b", "2").commit()) } }
         assertTrue(good.contentEquals(f.readBytes()))
         assertEquals("1", p.getString("a", null))
         f.writeText("s.a=\\uZZZZ")

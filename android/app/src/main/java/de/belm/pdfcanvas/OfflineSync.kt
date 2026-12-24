@@ -33,12 +33,15 @@ object OfflineSync {
             val store = Store(app)
             val img = File(app.filesDir, "img")
             var n = 0
+            // Anmeldung abgelehnt: die übrigen dieses Kontos nicht auch noch (der Server sperrt nach vielen Fehlversuchen)
+            val refused = HashSet<String>()
             for (sha in shas) {
-                val l = Nextcloud.link(app, sha) ?: continue
+                val l = Nextcloud.link(app, sha)?.takeIf { it.acc !in refused } ?: continue
                 if (store.inkSavedAt(sha) <= l.syncedAt) continue
                 val json = store.inkJson(sha) ?: continue
                 val r = runCatching { Nextcloud.pushInk(app, sha, json, img) }
                 if (r.getOrDefault(false)) n++
+                if (r.exceptionOrNull() is Nextcloud.Refused) refused.add(l.acc)
                 // Server nicht erreichbar: die übrigen nicht auch noch einzeln durchprobieren (je bis zu 15 s)
                 if (r.exceptionOrNull()?.let { Nextcloud.isOffline(it) } == true) break
             }

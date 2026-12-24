@@ -31,6 +31,8 @@ data class Cx(val re: Double, val im: Double = 0.0) {
     operator fun minus(o: Cx) = Cx(re - o.re, im - o.im)
     operator fun times(o: Cx) = Cx(re * o.re - im * o.im, re * o.im + im * o.re)
     operator fun div(o: Cx): Cx {
+        // reell: ohne das Quadrat, das bei 100! überliefe; + 0.0 wie unten (√(1/(−4)) bliebe sonst −0,5j)
+        if (o.im == 0.0 && o.re != 0.0) return Cx(re / o.re + 0.0, im / o.re + 0.0)
         val d = o.re * o.re + o.im * o.im
         if (d == 0.0) throw CalcError(L.t("Division durch 0"))
         return Cx((re * o.re + im * o.im) / d, (im * o.re - re * o.im) / d)
@@ -654,7 +656,7 @@ val CONVERSIONS = listOf(
     Umrechnung("Leistung", listOf(lin("W", 1.0), lin("mW", 1e-3), lin("kW", 1e3),
         Triple("dBm", { v -> 1e-3 * 10.0.pow(v / 10) }, { w -> 10 * log10(w / 1e-3) }),
         Triple("dBW", { v -> 10.0.pow(v / 10) }, { w -> 10 * log10(w) }),
-        lin("PS", 735.49875))),
+        lin("PS", 735.49875), lin("hp", 745.69987158227))),
     Umrechnung("Pegel (Spannung)", listOf(lin("Faktor", 1.0),
         Triple("dB", { v -> 10.0.pow(v / 20) }, { f -> 20 * log10(f) }),
         Triple("Neper", { v -> kotlin.math.exp(v) }, { f -> ln(f) }))),

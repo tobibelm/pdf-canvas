@@ -224,7 +224,8 @@ internal class PdfToolsUi(
                     var per = 2
                     pv?.nUp = 2
                     ui.label(c, L.t("Seiten pro Blatt"))
-                    ui.segmented(c, listOf(L.t("2 (quer)"), "4"), 0) { per = if (it == 0) 2 else 4; pv?.apply { nUp = per; invalidate() } }
+                    ui.segmented(c, listOf("2", "4"), 0) { per = if (it == 0) 2 else 4; pv?.apply { nUp = per; invalidate() } }
+                    ui.hint(c, L.t("Inhaltsverzeichnis und Links fallen dabei weg."))
                     ui.button(c, L.t("Anordnen"), primary = true) { go(L.t("{0} pro Blatt", per), L.t("Ordne an …")) { PdfTools.nUp(ctx, src, it, per) } }
                 }
                 PdfTool.RESIZE -> {
@@ -235,7 +236,7 @@ internal class PdfToolsUi(
                     upd()
                     // Auswahl antippen: Vorschau folgt (Formate sind Kacheln im Picker)
                     c.viewTreeObserver.addOnGlobalLayoutListener { upd() }
-                    ui.hint(c, L.t("Querformat-Seiten bleiben quer. Der Inhalt wird eingepasst und zentriert."))
+                    ui.hint(c, L.t("Querformat-Seiten bleiben quer. Der Inhalt wird eingepasst und zentriert.") + " " + L.t("Inhaltsverzeichnis und Links fallen dabei weg."))
                     ui.button(c, L.t("Anpassen"), primary = true) {
                         val (fmtName, _) = pick()
                         val sz = PdfMaker.sizeOf(fmtName ?: "A4", false)
@@ -301,7 +302,7 @@ internal class PdfToolsUi(
                         ui.button(c, L.t("Schließen")) { close() }
                     } else {
                         val values = LinkedHashMap<String, String>()
-                        ui.hint(c, if (fields.size == 1) L.t("1 Feld. Leere Felder bleiben, wie sie sind.") else L.t("{0} Felder. Leere Felder bleiben, wie sie sind.", fields.size))
+                        ui.hint(c, if (fields.size == 1) L.t("1 Feld. Was du leer lässt, bleibt leer.") else L.t("{0} Felder. Was du leer lässt, bleibt leer.", fields.size))
                         for (f in fields) {
                             values[f.name] = f.value
                             when {
@@ -313,6 +314,8 @@ internal class PdfToolsUi(
                                 f.check -> ui.switchRow(c, f.label, null, f.value == "on") { on -> values[f.name] = if (on) "on" else "off" }
                                 else -> {
                                     val e = ui.field(c, f.label, f.value)
+                                    // mehrzeiliges Feld: Enter macht einen Absatz (Text neu setzen: einzeilig kürzt Android Langes)
+                                    if (f.multi) { e.isSingleLine = false; e.setText(f.value); e.minLines = 3; e.layoutParams.height = -2; ui.styleInput(e) }
                                     e.addTextChangedListener(object : android.text.TextWatcher {
                                         override fun afterTextChanged(s: android.text.Editable?) { values[f.name] = s?.toString().orEmpty() }
                                         override fun beforeTextChanged(a: CharSequence?, b0: Int, b1: Int, b2: Int) {}

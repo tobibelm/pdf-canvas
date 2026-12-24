@@ -6,6 +6,7 @@ import de.belm.pdfcanvas.Nextcloud
 import de.belm.pdfcanvas.Store
 import de.belm.pdfcanvas.deutsch
 import de.belm.pdfcanvas.relTime
+import de.belm.pdfcanvas.searchFold
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
@@ -51,7 +52,7 @@ import kotlin.math.min
  * am PC verknüpfte Ordner der Festplatte und die WebDAV-Konten. Ordner anklicken = hineingehen, Pfad oben zum Zurückspringen.
  * Angeheftet und Sortierung stehen unter denselben Schlüsseln wie in der App („library“: pins, sort).
  */
-class Library(private val ctx: Context, private val store: Store, private val act: Actions) : JPanel(BorderLayout()) {
+class Library internal constructor(private val ctx: Context, private val store: Store, private val act: Actions, start: Loc = Loc.Home) : JPanel(BorderLayout()) {
     class Actions(
         val openRecent: (Store.Recent) -> Unit,
         val openFile: (File) -> Unit,
@@ -67,7 +68,7 @@ class Library(private val ctx: Context, private val store: Store, private val ac
         val settings: (Component) -> Unit,
     )
 
-    private sealed class Loc {
+    internal sealed class Loc {
         object Home : Loc()
         class Dir(val dir: File, val root: File) : Loc()
         class Cloud(val acc: String, val folder: String) : Loc()
@@ -76,7 +77,7 @@ class Library(private val ctx: Context, private val store: Store, private val ac
     private val prefs = ctx.getSharedPreferences("library", Context.MODE_PRIVATE)
     private val ep = ctx.getSharedPreferences("editor", Context.MODE_PRIVATE)
     private val thumbDir = File(ctx.cacheDir, "thumbs")
-    private var loc: Loc = Loc.Home
+    internal var loc = start; private set
     private var query = ""
     private var sort = prefs.getInt("sort", 0)
     private var sortRev = prefs.getBoolean("sortRev", false)
@@ -168,7 +169,7 @@ class Library(private val ctx: Context, private val store: Store, private val ac
         (page.parent as? JViewport)?.viewPosition = java.awt.Point(0, 0)
     }
 
-    private fun matches(name: String) = query.isEmpty() || query.split(' ').all { name.contains(it, ignoreCase = true) }
+    private fun matches(name: String) = query.isEmpty() || searchFold(query).split(' ').all { searchFold(name).contains(it, ignoreCase = true) }
 
     private fun recents() = store.recents().filter { it.uri.startsWith("file:") || it.uri.startsWith("nextcloud:") }
 
@@ -386,15 +387,18 @@ class Library(private val ctx: Context, private val store: Store, private val ac
 
     private fun folderTile(d: File): Tile {
         val t = Tile(d.name.ifEmpty { d.path }, Tile.Kind.FOLDER)
-        val there = d.isDirectory
-        t.sub = if (there) (d.parentFile?.path ?: "") else L.t("nicht gefunden")
-        t.warn = !there
-        t.dim = !there
+        fun show(there: Boolean) { t.sub = if (there) (d.parentFile?.path ?: "") else L.t("nicht gefunden"); t.warn = !there; t.dim = !there; t.repaint() }
+        show(present[d] != false)
+        // im Hintergrund nachsehen: ein abgeschaltetes Netzlaufwerk antwortet viele Sekunden nicht, so lange stand das Fenster
+        if (asking.add(d)) kotlin.concurrent.thread(isDaemon = true, name = "ordner") {
+            present[d] = d.isDirectory; asking -= d
+            javax.swing.SwingUtilities.invokeLater { show(present[d] != false) }
+        }
         t.toolTipText = d.path
-        t.onClick = { if (d.isDirectory) go(Loc.Dir(d, d)) else JOptionPane.showMessageDialog(this, L.t("Ordner nicht gefunden") + ":\n" + d.path) }
+        t.onClick = { go(Loc.Dir(d, d)) }
         t.onMenu = { c, x, y ->
             JPopupMenu().apply {
-                if (there) add(JMenuItem(L.t("Im Explorer öffnen")).apply { addActionListener { reveal(d) } })
+                if (present[d] != false) add(JMenuItem(L.t("Im Explorer öffnen")).apply { addActionListener { reveal(d) } })
                 add(JMenuItem(L.t("Aus der Bibliothek entfernen …")).apply {
                     addActionListener {
                         if (JOptionPane.showConfirmDialog(this@Library, L.t("„{0}“ verschwindet aus der Bibliothek. Die Dateien bleiben, wo sie sind.", t.title),
@@ -428,19 +432,19 @@ class Library(private val ctx: Context, private val store: Store, private val ac
     private fun dir(l: Loc.Dir) {
         val my = gen
         note(L.t("Lade …"))
-        object : SwingWorker<List<File>, Unit>() {
+        object : SwingWorker<List<Found>, Unit>() {
             override fun doInBackground() = (l.dir.listFiles()?.toList() ?: throw java.io.IOException(L.t("Ordner nicht lesbar")))
-                .filter { !it.isHidden && !it.name.startsWith(".") && (it.isDirectory || it.name.endsWith(".pdf", true)) }
+                .filter { !it.isHidden && !it.name.startsWith(".") }.map(::Found).filter { it.dir || it.name.endsWith(".pdf", true) }
             override fun done() {
                 if (my != gen) return
                 column.remove(column.componentCount - 1)
                 runCatching { get() }.onSuccess { files ->
                     val byPath = recents().associateBy { it.uri }
-                    val (ds, fs) = files.filter { matches(it.name.removeSuffix(".pdf")) }.partition { it.isDirectory }
-                    val opened = { f: File -> byPath["file:" + f.absolutePath]?.opened ?: 0L }
-                    val tiles = sorted(ds, { it.name }, { it.lastModified() }, { it.lastModified() }).map { d ->
-                        Tile(d.name, Tile.Kind.FOLDER).apply { sub = relTime(d.lastModified()); onClick = { go(Loc.Dir(d, l.root)) } }
-                    } + sorted(fs, { it.name }, opened, { it.lastModified() }).map { f -> fileTile(f, byPath["file:" + f.absolutePath]) }
+                    val (ds, fs) = files.filter { matches(it.name.removeSuffix(".pdf")) }.partition { it.dir }
+                    val opened = { f: Found -> byPath["file:" + f.file.absolutePath]?.opened ?: 0L }
+                    val tiles = sorted(ds, { it.name }, { it.changed }, { it.changed }).map { d ->
+                        Tile(d.name, Tile.Kind.FOLDER).apply { sub = relTime(d.changed); onClick = { go(Loc.Dir(d.file, l.root)) } }
+                    } + sorted(fs, { it.name }, opened, { it.changed }).map { f -> fileTile(f, byPath["file:" + f.file.absolutePath]) }
                     if (tiles.isEmpty()) note(if (query.isEmpty()) L.t("Keine PDFs in diesem Ordner") else L.t("Keine Treffer")) else tiles(tiles)
                 }.onFailure { note(L.t("Ordner nicht lesbar") + ": " + (it.cause ?: it).deutsch()) }
                 column.revalidate(); page.revalidate(); page.repaint()
@@ -450,13 +454,17 @@ class Library(private val ctx: Context, private val store: Store, private val ac
 
     private fun pathKey(f: File) = java.security.MessageDigest.getInstance("SHA-1").digest(f.absolutePath.toByteArray()).joinToString("") { "%02x".format(it) }
 
-    private fun fileTile(f: File, r: Store.Recent?): Tile {
+    /** Eintrag eines Ordners mit allem, was die Kachel braucht – im Hintergrund gelesen (im Netz dauert jede Frage). */
+    private class Found(val file: File) { val name: String = file.name; val dir = file.isDirectory; val changed = file.lastModified(); val size = file.length() }
+
+    private fun fileTile(e: Found, r: Store.Recent?): Tile {
+        val f = e.file
         val t = Tile(f.name.removeSuffix(".pdf").removeSuffix(".PDF"), Tile.Kind.PDF)
-        t.sub = relTime(f.lastModified())
+        t.sub = relTime(e.changed)
         t.toolTipText = f.path
         if (r != null) { thumbOf(t, r.sha); t.badge = pageBadge(r.sha); t.pinned = r.sha in pins() }
         // Pfad als Prüfsumme: eindeutig (Leerzeichen, \ und _ fielen sonst zusammen) und kurz (Windows-Pfadlänge)
-        else t.image = Thumbs.get(thumbDir, "f_${pathKey(f)}_${f.lastModified()}_${f.length()}", { Thumbs.render(f, null, null) }) { t.image = it; t.repaint() }
+        else t.image = Thumbs.get(thumbDir, "f_${pathKey(f)}_${e.changed}_${e.size}", { Thumbs.render(f, null, null) }) { t.image = it; t.repaint() }
         t.onClick = { act.openFile(f) }
         t.onMenu = { c, x, y -> JPopupMenu().apply { add(JMenuItem(L.t("Im Ordner zeigen")).apply { addActionListener { reveal(f) } }) }.show(c, x, y) }
         return t
@@ -468,14 +476,13 @@ class Library(private val ctx: Context, private val store: Store, private val ac
         val c = Nextcloud.config(ctx, l.acc)
         if (c == null) { note(L.t("Nicht angemeldet")); return }
         note(L.t("Lade …"))
-        object : SwingWorker<Pair<List<Nextcloud.Entry>, Boolean>, Unit>() {
-            override fun doInBackground() = runCatching { Nextcloud.list(c, l.folder).also { Nextcloud.saveListing(ctx, l.acc, l.folder, it) } to false }
-                .getOrElse { e -> (Nextcloud.cachedListing(ctx, l.acc, l.folder) ?: throw e) to true }
+        object : SwingWorker<Pair<List<Nextcloud.Entry>, Throwable?>, Unit>() {
+            override fun doInBackground() = CloudDialogs.listing(ctx, c, l.folder)
             override fun done() {
                 if (my != gen) return
                 column.remove(column.componentCount - 1)
-                runCatching { get() }.onSuccess { (entries, offline) ->
-                    if (offline) note(L.t("Offline – zuletzt gesehener Stand"))
+                runCatching { get() }.onSuccess { (entries, why) ->
+                    why?.let { note(it.deutsch() + " – " + L.t("zuletzt gesehener Stand")) }
                     val byUri = recents().associateBy { it.uri }
                     val (ds, fs) = entries.filter { !it.name.startsWith(".") && (it.dir || it.name.endsWith(".pdf", true)) && matches(it.name.removeSuffix(".pdf")) }.partition { it.dir }
                     val tiles = sorted(ds, { it.name }, { 0L }, { 0L }).map { e ->
@@ -517,6 +524,9 @@ class Library(private val ctx: Context, private val store: Store, private val ac
     }
 
     companion object {
+        /** Verknüpfte Ordner: zuletzt da oder nicht, und nach welchen gerade gefragt wird. */
+        private val present = java.util.concurrent.ConcurrentHashMap<File, Boolean>()
+        private val asking = java.util.concurrent.ConcurrentHashMap.newKeySet<File>()
         private const val MAX_W = 1180
         private const val PAD = 24
         private const val TOP = 26

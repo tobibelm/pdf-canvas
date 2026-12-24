@@ -2,11 +2,6 @@ package de.belm.pdfcanvas
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.InputType
@@ -23,7 +18,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.concurrent.Executors
-import kotlin.math.max
 
 /** „1,2,3,5,8,9“ -> „1-3, 5, 8-9“ (Seiten 1-basiert). */
 internal fun rangeText(pages: Collection<Int>): String {
@@ -113,50 +107,9 @@ internal fun buildPagePicker(
     val pending = HashSet<Int>()
     val work = Executors.newSingleThreadExecutor()
     val handler = android.os.Handler(android.os.Looper.getMainLooper())
-    val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    /** PDF-Seite (falls da) + Ränder, Markierungen und Striche in eine Vorschau zeichnen. */
-    fun compose(p: Int, base: Bitmap?): Bitmap? = try {
-        val ref = view.pageRef(p)
-        val e = view.ext(p)
-        val s = tw / e.width()
-        val bmp = Bitmap.createBitmap(tw, max(1, (e.height() * s).toInt()), Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        c.drawColor(Color.WHITE)
-        val page = view.doc?.peek(ref.id)
-        val sz = view.sizes[p]
-        val pr = RectF(-e.left * s, -e.top * s, (-e.left + sz.width) * s, (-e.top + sz.height) * s)
-        if (ref.blank) { fill.color = ref.paper.bgColor; c.drawRect(pr, fill) }
-        else if (base != null) {
-            // Render-Bilder sind „Hardware“-Bitmaps und lassen sich nicht in ein normales Bild zeichnen: erst kopieren
-            val sw = if (base.config == Bitmap.Config.HARDWARE) base.copy(Bitmap.Config.ARGB_8888, false) else base
-            val b = if (ref.rot != 0) Bitmap.createBitmap(sw, 0, 0, sw.width, sw.height, Matrix().apply { postRotate(ref.rot.toFloat()) }, true) else sw
-            c.drawBitmap(b, null, pr, null)
-        }
-        if (page != null) {
-            c.save(); c.translate(-e.left * s, -e.top * s); c.scale(s, s)
-            for (h in page.highlights) {
-                fill.color = (h.color and 0xFFFFFF) or 0x66000000
-                var i = 0
-                while (i + 3 < h.rects.size) { c.drawRect(h.rects[i], h.rects[i + 1], h.rects[i + 2], h.rects[i + 3], fill); i += 4 }
-            }
-            for (st in page.strokes) {
-                ink.color = if (st.tool == Tool.MARKER) (st.color and 0xFFFFFF) or 0x66000000 else st.color or 0xFF000000.toInt()
-                for (i in 0 until st.n - 1) {
-                    if (!st.seg(i)) continue
-                    ink.strokeWidth = max((st.w(i) + st.w(i + 1)) / 2, 0.8f / s)
-                    c.drawLine(st.x(i), st.y(i), st.x(i + 1), st.y(i + 1), ink)
-                }
-            }
-            c.restore()
-        }
-        bmp
-    } catch (e: Throwable) { android.util.Log.e("PdfCanvas", "Seiten-Vorschau", e); null }
-
     fun render(p: Int, base: Bitmap?, final: Boolean) {
         runCatching { work.execute {
-            val out = compose(p, base)
+            val out = NotesThumb.page(view, p, base, tw)
             handler.post {
                 if (final) pending.remove(p)
                 if (out != null) { composed.put(p, out); (grid.adapter as BaseAdapter).notifyDataSetChanged() }
@@ -170,8 +123,9 @@ internal fun buildPagePicker(
         if (!pending.add(p)) return
         val ref = view.pageRef(p)
         // sofort mit dem, was da ist (Notizen); das PDF-Bild kommt nach und ersetzt es
-        render(p, if (ref.blank) null else renderer.thumb(ref.src), final = ref.blank || renderer.thumb(ref.src) != null)
-        if (!ref.blank && renderer.thumb(ref.src) == null) renderer.requestThumb(ref.src, tw) { _, b -> render(p, b, final = true) }
+        val th = if (ref.blank) ref.paper.template?.let { view.templateLoader?.invoke(it) } else renderer.thumb(ref.src)
+        render(p, th, final = ref.blank || th != null)
+        if (!ref.blank && th == null) renderer.requestThumb(ref.src, tw) { _, b -> render(p, b, final = true) }
     }
 
     grid = GridView(ctx).apply {
@@ -212,8 +166,9 @@ internal fun buildPagePicker(
             load(p, img)
             val on = chosen[p]
             badge.visibility = if (on) View.VISIBLE else View.GONE
-            frame.background = GradientDrawable().apply {
-                setColor(Ui.PAPER)
+            frame.setBackgroundColor(Ui.PAPER)
+            // Rahmen über dem Bild: darunter verdeckte es ihn, und leere Seiten waren gar nicht zu sehen
+            frame.foreground = GradientDrawable().apply {
                 setStroke(if (on) px(3f) else px(1f), if (on) Ui.ACCENT else Ui.LINE_STRONG)
             }
             lbl.text = "${p + 1}"

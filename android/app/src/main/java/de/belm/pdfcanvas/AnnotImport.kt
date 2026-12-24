@@ -2,7 +2,6 @@ package de.belm.pdfcanvas
 
 import android.content.Context
 import android.graphics.Color
-import android.graphics.Paint
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.cos.COSArray
 import com.tom_roush.pdfbox.cos.COSBase
@@ -311,16 +310,16 @@ object AnnotImport {
 
     /** Umbruch auf die Breite des Textfelds – unsere Texte brechen nicht von selbst um. */
     private fun wrap(text: String, size: Float, width: Float): String {
-        val paint = Paint().apply { typeface = Fonts.sans; textSize = size }
+        fun w(s: String) = TextLayout.measure(s, size, false)
         val limit = max(width, size * 2) * 1.02f
         val out = StringBuilder()
         for ((li, line) in text.split('\n').withIndex()) {
             if (li > 0) out.append('\n')
-            if (paint.measureText(line) <= limit) { out.append(line); continue }
+            if (w(line) <= limit) { out.append(line); continue }
             val cur = StringBuilder()
             for (word in line.split(' ')) {
                 val tryLine = if (cur.isEmpty()) word else "$cur $word"
-                if (cur.isNotEmpty() && paint.measureText(tryLine) > limit) { out.append(cur).append('\n'); cur.setLength(0); cur.append(word) }
+                if (cur.isNotEmpty() && w(tryLine) > limit) { out.append(cur).append('\n'); cur.setLength(0); cur.append(word) }
                 else { cur.setLength(0); cur.append(tryLine) }
             }
             out.append(cur)

@@ -74,8 +74,9 @@ Dieselben Notizen auf Tablet und PC: die PC-Version benutzt das Notiz-Format, da
 WebDAV-Abgleich **derselben Programmdateien** wie die App – was das Tablet schreibt, liest der PC und umgekehrt.
 
 **Installieren** (Java ist dabei, sonst nichts nötig):
-- **Windows:** `pdf-canvas-<Version>-windows.msi` laden und doppelklicken – installiert für den eigenen Benutzer (ohne Admin-Rechte),
-  mit Startmenü, Desktop-Verknüpfung und „Öffnen mit“ für PDFs; eine neuere MSI ersetzt die alte, Notizen bleiben.
+- **Windows:** `pdf-canvas-<Version>-windows.msi` laden, doppelklicken und wählen: *Nur für mich* (ohne Administratorrechte) oder
+  *Für alle Benutzer* (in `C:\Programme`, Windows fragt nach Administratorrechten). Mit Startmenü, Desktop-Verknüpfung und „Öffnen mit“
+  für PDFs; dein eingestelltes PDF-Programm bleibt eingestellt. Eine neuere MSI ersetzt die alte im selben Ordner, Notizen bleiben.
   Ohne Installation: `pdf-canvas-<Version>-windows.zip` entpacken und `PDF Canvas.exe` starten.
 - **Linux (Debian/Ubuntu):** `pdf-canvas_<Version>_amd64.deb` laden, `sudo apt install ./pdf-canvas_<Version>_amd64.deb`;
   danach im Menü unter *Büro* und bei PDFs unter „Öffnen mit“. Andere Linux: `pdf-canvas-<Version>-linux.tar.gz` entpacken, `PDF Canvas/bin/PDF Canvas` starten.
@@ -233,7 +234,8 @@ Voraussetzung: JDK 25 mit `jpackage` (z. B. Eclipse Temurin); für die MSI zusä
 cd desktop
 export JAVA_HOME="<JDK 25>"
 ./gradlew test installDist           # Tests, dann das Programm nach build/install
-bash packaging/package.sh windows    # unter Windows (Git-Bash): build/dist/pdf-canvas-<v>-windows.zip
+bash packaging/package.sh windows    # unter Windows (Git-Bash): build/dist/pdf-canvas-<v>-windows.zip und .msi
+pwsh packaging/msi-test.ps1          # unter Windows: Installer prüfen (an einem Testprodukt, braucht PowerShell 7)
 bash packaging/package.sh linux      # unter Linux (z. B. WSL-Ubuntu): .deb und .tar.gz
 ```
 

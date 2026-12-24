@@ -1,6 +1,6 @@
 #!/bin/bash
 # Fertige Pakete bauen (nach `gradlew installDist`):
-#   Windows (Git-Bash):  packaging/package.sh windows   -> build/dist/PDF Canvas-<v>.msi (Installer) und pdf-canvas-<v>-windows.zip (ohne Installation)
+#   Windows (Git-Bash):  packaging/package.sh windows   -> build/dist/pdf-canvas-<v>-windows.msi (Installer) und pdf-canvas-<v>-windows.zip (ohne Installation)
 #   Linux (WSL/Ubuntu):  packaging/package.sh linux     -> build/dist/pdf-canvas_<v>_amd64.deb und pdf-canvas-<v>-linux.tar.gz
 # JAVA_HOME = JDK 25 mit jpackage. Java ist im Paket enthalten – auf dem Rechner muss nichts installiert sein.
 set -euo pipefail
@@ -18,17 +18,16 @@ COMMON=(--name "PDF Canvas" --app-version "$V" --vendor "PDF Canvas" --descripti
 OUT=build/dist; mkdir -p "$OUT"; rm -rf build/jp; mkdir -p build/jp
 case "$OS" in
   windows)
-    # MSI (braucht WiX 3 im PATH): für den eigenen Benutzer, ohne Admin; Startmenü, Desktop-Verknüpfung, „Öffnen mit“ für PDFs.
-    # Feste Upgrade-ID: eine neuere MSI ersetzt die alte (Notizen liegen in %APPDATA% und bleiben).
-    "$JP" --type msi "${COMMON[@]}" --icon packaging/pdf-canvas.ico --dest "$OUT"       --win-per-user-install --win-menu --win-menu-group "PDF Canvas" --win-shortcut --win-dir-chooser       --win-upgrade-uuid 6f1c2b7e-4d3a-4e8b-9a51-2c7d0e5f8a13 --file-associations packaging/pdf.properties
     "$JP" --type app-image "${COMMON[@]}" --icon packaging/pdf-canvas.ico --dest build/jp
-    rm -f "$OUT/pdf-canvas-$V-windows.zip"
-    (cd build/jp && powershell.exe -NoProfile -Command "Compress-Archive -Path 'PDF Canvas' -DestinationPath '../dist/pdf-canvas-$V-windows.zip'")
+    rm -f "$OUT/pdf-canvas-$V-windows.zip" "$OUT/pdf-canvas-$V-windows.msi"
+    (cd build/jp && powershell.exe -NoProfile -Command "\$ErrorActionPreference = 'Stop'; Compress-Archive -Path 'PDF Canvas' -DestinationPath '../dist/pdf-canvas-$V-windows.zip'")
+    # MSI (braucht WiX 3 im PATH): nur für mich oder für alle Benutzer, siehe pdf-canvas.wxs; geprüft mit msi-test.ps1
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/msi.ps1 -V "$V" -Src "$(cygpath -aw "build/jp/PDF Canvas")" -Out "$(cygpath -aw "$OUT")\\pdf-canvas-$V-windows.msi"
     ;;
   linux)
+    # packaging/linux: eigener Menüeintrag – dem von jpackage fehlt %F (dann ein Programmstart je Datei) und die Zuordnung des Fensters
     "$JP" --type deb "${COMMON[@]}" --icon packaging/pdf-canvas.png --dest "$OUT" \
-      --linux-package-name pdf-canvas --linux-shortcut --linux-menu-group "Office" --linux-app-category "office" \
-      --file-associations packaging/pdf.properties
+      --linux-package-name pdf-canvas --linux-shortcut --linux-app-category "office" --resource-dir packaging/linux
     "$JP" --type app-image "${COMMON[@]}" --icon packaging/pdf-canvas.png --dest build/jp
     tar -C build/jp -czf "$OUT/pdf-canvas-$V-linux.tar.gz" "PDF Canvas"
     ;;

@@ -54,14 +54,17 @@ class CalcWindow(owner: Window, private val ctx: Context, private val insert: (S
         val top = JPanel(BorderLayout(4, 4)).apply {
             add(input, BorderLayout.NORTH); add(result, BorderLayout.CENTER); add(err, BorderLayout.SOUTH)
         }
+        val foot = JPanel(BorderLayout(8, 0)).apply { add(JLabel(L.t("Enter = rechnen · Doppelklick = zurückholen")), BorderLayout.CENTER); add(toPage, BorderLayout.EAST) }
         contentPane.add(JPanel(BorderLayout(6, 6)).apply {
             border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
             add(top, BorderLayout.NORTH)
             add(JScrollPane(list), BorderLayout.CENTER)
-            add(JPanel(BorderLayout()).apply { add(JLabel(L.t("Enter = rechnen · Doppelklick = zurückholen")), BorderLayout.WEST); add(toPage, BorderLayout.EAST) }, BorderLayout.SOUTH)
+            add(foot, BorderLayout.SOUTH)
         })
         input.addActionListener { run() }
-        size = Dimension(440, 420)
+        Features.escCloses(this) { isVisible = false }
+        pack() // erst danach steht fest, wie breit der Fensterrahmen ist
+        size = Dimension(maxOf(440, foot.preferredSize.width + 16 + insets.left + insets.right), 420) // breite Schrift (Linux): Hinweis und Knopf nebeneinander
         setLocationRelativeTo(owner)
     }
 

@@ -44,6 +44,8 @@ class ToolPreview(ctx: Context, src: File) : View(ctx) {
     var number: String? = null; var numSize = 10f; var numAlign = 1; var numTop = false
     /** Seiten pro Blatt (0 = aus). */
     var nUp = 0
+    /** Die meisten Seiten liegen quer (wie in [PdfTools.nUp]; bis alle gelesen sind, zählt die erste). */
+    private var wide: Boolean? = null
     /** Neues Seitenformat in pt (null = aus): Inhalt eingepasst und zentriert. */
     var target: android.util.SizeF? = null
 
@@ -59,21 +61,33 @@ class ToolPreview(ctx: Context, src: File) : View(ctx) {
     init {
         Thread({
             runCatching {
-                ParcelFileDescriptor.open(src, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                    PdfRenderer(fd).use { r ->
-                        val n = r.pageCount
-                        r.openPage(0).use { p ->
-                            val w = p.width.toFloat(); val h = p.height.toFloat()
-                            val s = 700f / max(w, h)
-                            val b = Bitmap.createBitmap((w * s).toInt().coerceAtLeast(1), (h * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-                            b.eraseColor(Color.WHITE)
-                            p.render(b, null, android.graphics.Matrix().apply { setScale(s, s) }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            main.post { pageW = w; pageH = h; pageCount = n; bmp = b; requestLayout(); invalidate() }
-                        }
-                    }
+                show(src) { r ->
+                    val n = r.pageCount
+                    main.post { pageCount = n; invalidate() }
+                    val most = (0 until n).count { i -> r.openPage(i).use { it.width > it.height } } * 2 > n
+                    main.post { wide = most; invalidate() }
                 }
             }.onFailure { main.post { failed = true; invalidate() } }
+            // danach mit der eigenen Handschrift, Kommentaren und Formularinhalten (dauert bei großen Skripten)
+            val tmp = File(ctx.cacheDir, "preview-${System.nanoTime()}.pdf")
+            runCatching { if (PdfTools.firstPage(ctx, src, tmp)) show(tmp) }
+            tmp.delete()
         }, "tool-preview").start()
+    }
+
+    /** Seite 1 von [f] zeichnen und zeigen, danach [more]. Blockiert. */
+    private fun show(f: File, more: (PdfRenderer) -> Unit = {}) = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+        PdfRenderer(fd).use { r ->
+            r.openPage(0).use { p ->
+                val w = p.width.toFloat(); val h = p.height.toFloat()
+                val s = 700f / max(w, h)
+                val b = Bitmap.createBitmap((w * s).toInt().coerceAtLeast(1), (h * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                b.eraseColor(Color.WHITE)
+                p.render(b, null, android.graphics.Matrix().apply { setScale(s, s) }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                main.post { pageW = w; pageH = h; bmp = b; requestLayout(); invalidate() }
+            }
+            more(r)
+        }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -170,11 +184,10 @@ class ToolPreview(ctx: Context, src: File) : View(ctx) {
     }
 
     private fun drawNUp(c: Canvas, b: Bitmap) {
-        val land = nUp == 2
-        val sheet = fit(if (land) 842f else 595f, if (land) 595f else 842f)
+        val sh = PdfTools.sheet(nUp, wide ?: (pageW > pageH)); val cols = sh.cols
+        val sheet = fit(sh.w, sh.h)
         c.drawRect(sheet, paper); c.drawRect(sheet, frame)
-        val cols = 2; val rows = if (nUp == 2) 1 else 2
-        val cw = sheet.width() / cols; val ch = sheet.height() / rows
+        val cw = sheet.width() / cols; val ch = sheet.height() / sh.rows
         text.typeface = Typeface.DEFAULT_BOLD; text.textSize = 12 * d; text.textAlign = Paint.Align.CENTER; text.color = Ui.ACCENT
         for (i in 0 until nUp) {
             val cx = sheet.left + (i % cols) * cw; val cy = sheet.top + (i / cols) * ch

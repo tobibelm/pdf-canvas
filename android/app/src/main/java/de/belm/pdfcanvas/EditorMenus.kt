@@ -6,7 +6,6 @@ import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -32,8 +31,6 @@ internal fun EditorActivity.showNav(tab: Int) {
         onSearchHit = { q, hits, idx -> startSearchNav(q, hits, idx) })
     val v = panel.build(w, (root.height * 0.92f).toInt(), tab)
     popup = bar.showPopupBelow(menuPane().label, v, cover = true)
-    // Suche: Tastatur schiebt die Trefferliste hoch statt sie zu verdecken
-    popup?.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
 }
 
 internal fun EditorActivity.showTabs(anchor: View) {
@@ -572,7 +569,7 @@ internal fun EditorActivity.goToPageDialog(p: Pane) {
             background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 10 * d; setStroke(px(1f), Ui.LINE) }
             foreground = getDrawable(R.drawable.bar_button)
             setOnClickListener { onClick() }
-            parent.addView(this, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(6f) })
+            parent.addView(this, LinearLayout.LayoutParams(0, -2, 1f).apply { if (parent.childCount > 0) marginStart = px(6f) })
         }
 
         val segWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -632,7 +629,6 @@ internal fun EditorActivity.goToPageDialog(p: Pane) {
             p.view.goToPage(k)
         }
         f.imeOptions = f.imeOptions or android.view.inputmethod.EditorInfo.IME_ACTION_GO
-        f.setOnEditorActionListener { _, id, _ -> if (id == android.view.inputmethod.EditorInfo.IME_ACTION_GO) { go(); true } else false }
         f.addTextChangedListener(object : android.text.TextWatcher {
             override fun afterTextChanged(s: android.text.Editable?) { updateHintAndPreview() }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c2: Int) {}
@@ -640,7 +636,7 @@ internal fun EditorActivity.goToPageDialog(p: Pane) {
         })
         updateHintAndPreview()
 
-        ui.button(c, L.t("Los"), primary = true) { go() }
+        ui.okOnEnter(f, ui.button(c, L.t("Los"), primary = true) { go() })
         val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
         chip(quick, L.t("Erste Seite"), Ui.TEXT2) { close(); p.view.goToPage(0) }
         chip(quick, L.t("Letzte Seite"), Ui.TEXT2) { close(); p.view.goToPage(n - 1) }

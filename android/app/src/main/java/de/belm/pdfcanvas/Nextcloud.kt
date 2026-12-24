@@ -86,6 +86,8 @@ object Nextcloud {
     }
 
     class Conflict : Exception(L.t("Die Datei wurde inzwischen woanders geändert"))
+    /** Der Server nimmt uns nicht an: nicht von selbst weiter probieren – nach vielen Fehlversuchen sperrt er das Gerät aus. */
+    class Refused(m: String) : IllegalStateException(m)
 
     /** Was mit der PDF passiert: Original überschreiben oder Kopie daneben. */
     enum class Mode { ORIGINAL, COPY }
@@ -292,12 +294,19 @@ object Nextcloud {
     private val propfindBody = """<?xml version="1.0"?>
 <d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:getlastmodified/><d:getcontentlength/><d:resourcetype/></d:prop></d:propfind>"""
 
+    /** Antworten, an denen ein neuer Versuch nichts ändert, mit dem Grund melden statt mit einer Nummer. */
+    private fun refused(code: Int) {
+        if (code == 401) throw Refused(L.t("Anmeldung abgelehnt – Benutzer oder Passwort falsch"))
+        if (code == 429) throw Refused(L.t("Zu viele Anfragen – der Server sperrt gerade. In ein paar Minuten noch einmal"))
+        if (code == 507) throw IllegalStateException(L.t("Auf dem Server ist kein Platz mehr"))
+    }
+
     /** Inhalt eines Ordners (ohne den Ordner selbst), Ordner zuerst, dann alphabetisch. */
     fun list(c: Config, folder: String): List<Entry> {
         val r = req(c, folder.trimEnd('/') + "/").header("Depth", "1")
             .method("PROPFIND", propfindBody.toRequestBody("application/xml; charset=utf-8".toMediaType())).build()
         http.newCall(r).execute().use { resp ->
-            if (resp.code == 401) throw IllegalStateException(L.t("Anmeldung abgelehnt – Benutzer oder Passwort falsch"))
+            refused(resp.code)
             if (resp.code == 404) throw IllegalStateException(L.t("Ordner nicht gefunden: {0}", folder))
             if (resp.code != 207) throw IllegalStateException(L.t("Server antwortet mit {0}", resp.code))
             val all = parse(resp.body!!.string(), c)
@@ -381,6 +390,7 @@ object Nextcloud {
     fun download(c: Config, path: String, into: File, client: OkHttpClient = http): String? {
         client.newCall(req(c, path).get().build()).execute().use { resp ->
             if (resp.code == 404) { into.delete(); return null }
+            refused(resp.code)
             if (!resp.isSuccessful) throw IllegalStateException(L.t("Download fehlgeschlagen ({0})", resp.code))
             // erst in .part, dann umbenennen: ein abgebrochener Download hinterlässt nie eine halbe Datei
             val part = File(into.parentFile, into.name + ".part")
@@ -402,8 +412,8 @@ object Nextcloud {
     fun move(c: Config, from: String, to: String) {
         val r = req(c, from).method("MOVE", null).header("Destination", url(c, to)).header("Overwrite", "F").build()
         http.newCall(r).execute().use { resp ->
+            refused(resp.code)
             when {
-                resp.code == 401 -> throw IllegalStateException(L.t("Anmeldung abgelehnt – Benutzer oder Passwort falsch"))
                 resp.code == 404 -> throw IllegalStateException(L.t("Datei nicht gefunden"))
                 resp.code == 412 -> throw IllegalStateException(L.t("Den Namen gibt es schon"))
                 resp.code == 409 -> throw IllegalStateException(L.t("Zielordner fehlt"))
@@ -416,9 +426,9 @@ object Nextcloud {
     /** Datei/Ordner löschen (landet in der Nextcloud im Papierkorb). */
     fun delete(c: Config, path: String) {
         http.newCall(req(c, path).delete().build()).execute().use { resp ->
+            refused(resp.code)
             when {
                 resp.code == 404 -> return // schon weg
-                resp.code == 401 -> throw IllegalStateException(L.t("Anmeldung abgelehnt – Benutzer oder Passwort falsch"))
                 resp.code == 423 -> throw IllegalStateException(L.t("Datei ist gesperrt"))
                 !resp.isSuccessful -> throw IllegalStateException(L.t("Löschen fehlgeschlagen ({0})", resp.code))
             }
@@ -430,14 +440,16 @@ object Nextcloud {
         http.newCall(req(c, path).delete().header("If-Match", "\"$etag\"").build()).execute().close()
     }
 
-    /** Original in der Nextcloud gelöscht: Verknüpfungen darauf lösen (Notizen bleiben in der App). */
-    fun deleted(ctx: Context, path: String, acc: String) {
+    /** Original in der Nextcloud gelöscht: Verknüpfungen darauf lösen (Dokument und Notizen bleiben in der App). */
+    fun deleted(ctx: Context, path: String, acc: String): Unit = synchronized(ioLock) {
         // (auch alles in einem gelöschten Ordner)
         for (sha in linkedShas(ctx)) if (link(ctx, sha)?.let { (it.path == path || it.path.startsWith("$path/")) && it.acc == acc } == true) dropLink(ctx, sha)
+        Store(ctx).run { moved(recentUri(acc, path), null); movedFolder(recentUri(acc, path), null) }
     }
 
     /** Datei oder Ordner in der Nextcloud umbenennen/verschieben und die Verknüpfungen darauf mitnehmen. */
-    fun moveLinked(ctx: Context, c: Config, from: String, to: String) {
+    fun moveLinked(ctx: Context, c: Config, from: String, to: String): Unit = synchronized(ioLock) {
+        // (Sperre: ein gleichzeitiger Upload merkte sich sonst danach wieder den alten Ort)
         move(c, from, to)
         for (sha in linkedShas(ctx)) {
             val l = link(ctx, sha)?.takeIf { it.acc == c.acc } ?: continue
@@ -499,6 +511,7 @@ object Nextcloud {
         else if (mustBeNew) b.header("If-None-Match", "*")
         http.newCall(b.build()).execute().use { resp ->
             if (resp.code == 412) throw Conflict()
+            refused(resp.code)
             if (resp.code == 409) throw IllegalStateException(L.t("Zielordner fehlt auf dem Server"))
             if (!resp.isSuccessful) throw IllegalStateException(L.t("Upload fehlgeschlagen ({0})", resp.code))
             return etagOf(resp)
@@ -514,6 +527,7 @@ object Nextcloud {
         val r = req(c, path).header("Depth", "0")
             .method("PROPFIND", propfindBody.toRequestBody("application/xml; charset=utf-8".toMediaType())).build()
         http.newCall(r).execute().use { resp ->
+            refused(resp.code)
             if (resp.code == 404) return null
             if (resp.code != 207) throw IllegalStateException(L.t("Server antwortet mit {0}", resp.code))
             return parse(resp.body!!.string(), c).firstOrNull()?.etag
@@ -785,6 +799,7 @@ object Nextcloud {
     fun makeFolder(c: Config, path: String) {
         http.newCall(req(c, path).method("MKCOL", null).build()).execute().use { resp ->
             if (resp.code == 405) throw IllegalStateException(L.t("Den Ordner gibt es schon"))
+            refused(resp.code)
             if (!resp.isSuccessful) throw IllegalStateException(L.t("Ordner anlegen fehlgeschlagen ({0})", resp.code))
         }
     }

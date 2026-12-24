@@ -7,20 +7,28 @@ import de.belm.pdfcanvas.GraphFn
 import de.belm.pdfcanvas.GraphSpec
 import de.belm.pdfcanvas.Highlight
 import de.belm.pdfcanvas.L
+import de.belm.pdfcanvas.PageInk
 import de.belm.pdfcanvas.Paper
 import de.belm.pdfcanvas.Pattern
 import de.belm.pdfcanvas.PdfExporter
+import de.belm.pdfcanvas.SearchText
 import de.belm.pdfcanvas.TextBox
 import de.belm.pdfcanvas.TextKind
 import de.belm.pdfcanvas.deutsch
+import de.belm.pdfcanvas.markRects
+import de.belm.pdfcanvas.searchFold
+import de.belm.pdfcanvas.textOf
 import org.apache.pdfbox.pdmodel.PDDocument
-import org.apache.pdfbox.printing.PDFPageable
+import org.apache.pdfbox.printing.PDFPrintable
+import org.apache.pdfbox.printing.Scaling
 import org.apache.pdfbox.rendering.ImageType
 import org.apache.pdfbox.rendering.PDFRenderer
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
 import java.awt.GridLayout
+import java.awt.print.Book
+import java.awt.print.PageFormat
 import java.awt.print.PrinterJob
 import java.io.File
 import javax.imageio.ImageIO
@@ -52,7 +60,17 @@ object Features {
     private fun single(parent: Component, title: String, mod: java.awt.Dialog.ModalityType, v: PageView): JDialog {
         val w = parent as? java.awt.Window ?: SwingUtilities.getWindowAncestor(parent)
         w?.ownedWindows?.filterIsInstance<JDialog>()?.filter { it.title == title }?.forEach { it.dispose() }
-        return JDialog(w, title, mod).apply { rootPane.putClientProperty(PageView::class.java, v) }
+        return JDialog(w, title, mod).apply { rootPane.putClientProperty(PageView::class.java, v); escCloses(this) }
+    }
+
+    /** Esc schließt das Fenster [d] (wie bei jeder Nachfrage). */
+    fun escCloses(d: JDialog, close: () -> Unit = d::dispose) = d.rootPane.registerKeyboardAction({ close() }, javax.swing.KeyStroke.getKeyStroke("ESCAPE"), javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW)
+
+    /** [change] bei jeder Änderung der Seitenfolge (verschoben, eingefügt, gedreht …), solange [d] offen ist: seine Seitenzahlen stimmten sonst nicht mehr. */
+    private fun whilePages(d: JDialog, v: PageView, change: () -> Unit) {
+        val l = java.beans.PropertyChangeListener { change() }
+        v.addPropertyChangeListener("pages", l)
+        d.addWindowListener(object : java.awt.event.WindowAdapter() { override fun windowClosed(e: java.awt.event.WindowEvent) = v.removePropertyChangeListener("pages", l) })
     }
 
     /** Eingabe-Dialog: Knopf sagt, was passiert ([ok] statt „OK“), und man kann sofort in [first] tippen; Enter bestätigt. */
@@ -105,70 +123,75 @@ object Features {
      * Treffer werden auf der Seite hervorgehoben.
      */
     fun search(parent: Component, v: PageView) {
+        // schon offen: Strg+F führt zurück ins Suchfeld, Suche und Treffer bleiben
+        (parent as? java.awt.Window)?.ownedWindows?.filterIsInstance<JDialog>()?.firstOrNull { it.isShowing && it.title == L.t("Suchen") && it.rootPane.getClientProperty(PageView::class.java) === v }?.let { d ->
+            d.toFront(); (d.rootPane.getClientProperty(JTextField::class.java) as JTextField).apply { requestFocusInWindow(); selectAll() }; return
+        }
         val dlg = single(parent, L.t("Suchen"), java.awt.Dialog.ModalityType.MODELESS, v)
         val field = JTextField(24)
+        dlg.rootPane.putClientProperty(JTextField::class.java, field)
         val model = DefaultListModel<Hit>()
         val list = JList(model)
         val info = JLabel(" ")
         var worker: SwingWorker<*, *>? = null
         var searched = ""
+        fun query() = searchFold(field.text.trim()).lowercase()
+        fun count() = if (model.size == 1) L.t("1 Treffer") else L.t("{0} Treffer", model.size)
         fun run() {
-            val q = field.text.trim().lowercase()
+            val q = query(); val words = q.split(' ').filter { it.isNotEmpty() }
             searched = q; v.searchFocus = null
             worker?.cancel(true); model.clear(); v.searchRects = emptyMap()
-            if (q.length < 2) { info.text = " "; return }
+            if (q.length < 2) { info.text = if (q.isEmpty()) " " else L.t("Bitte mindestens zwei Zeichen eingeben"); return }
             info.text = L.t("Suche …")
             val found = HashMap<Int, ArrayList<FloatArray>>()
+            /** Eigener Text mit allen Wörtern: Ausschnitt um das erste. */
+            fun own(t: String): String? {
+                val low = searchFold(t).lowercase(); if (!words.all { it in low }) return null
+                val a = words.minOf { low.indexOf(it) } - 30
+                return (if (a > 0) "… " else "") + t.replace('\n', ' ').drop(a.coerceAtLeast(0)).take(80)
+            }
             // eigene Notizen zuerst (sofort)
             for (p in 0 until v.pageCount) {
                 val pg = v.doc.peek(v.pid(p)) ?: continue
-                pg.texts.filter { it.kind != TextKind.GRAPH && it.text.lowercase().contains(q) }.forEach { t ->
-                    val b = t.bounds(); model.addElement(Hit(p, b.top, L.t("Notiz") + ": " + t.text.replace('\n', ' ').take(80)))
-                    found.getOrPut(p) { ArrayList() }.add(floatArrayOf(b.left, b.top, b.right, b.bottom))
+                for (t in pg.texts) if (t.kind != TextKind.GRAPH) own(t.text)?.let { s ->
+                    val b = t.bounds(); val on = found.getOrPut(p) { ArrayList() }
+                    model.addElement(Hit(p, b.top, L.t("Notiz") + ": " + s, on.size)); on.add(floatArrayOf(b.left, b.top, b.right, b.bottom))
                 }
-                pg.highlights.filter { it.text.lowercase().contains(q) }.forEach { h -> model.addElement(Hit(p, h.rects.getOrElse(1) { 0f }, L.t("Markierung") + ": " + h.text.take(80))) }
+                for (h in pg.highlights) own(h.text)?.let { s -> model.addElement(Hit(p, h.rects.getOrElse(1) { 0f }, L.t("Markierung") + ": " + s)) }
             }
             // dann der PDF-Text, Seite für Seite im Hintergrund
-            val w = object : SwingWorker<Unit, Pair<Int, List<Pair<String, FloatArray>>>>() {
+            val w = object : SwingWorker<Unit, Pair<Int, List<Pair<String?, FloatArray>>>>() {
                 override fun doInBackground() {
                     for (p in 0 until v.pageCount) {
                         if (isCancelled) return
-                        val lock = Object(); var chars: List<Pair<Char, java.awt.geom.Rectangle2D.Float>>? = null
+                        val lock = Object(); var chars: List<de.belm.pdfcanvas.CharBox>? = null
                         SwingUtilities.invokeAndWait { v.pageChars(p) { c -> synchronized(lock) { chars = c; lock.notifyAll() } } }
                         synchronized(lock) { while (chars == null && !isCancelled) lock.wait(200) }
                         val cs = chars ?: continue
-                        // je Zeichen: lowercase() des ganzen Texts kann länger werden, dann passten die Stellen nicht mehr
-                        val text = String(CharArray(cs.size) { cs[it].first.lowercaseChar() })
-                        val hits = ArrayList<Pair<String, FloatArray>>()
-                        var i = text.indexOf(q)
-                        while (i >= 0 && hits.size < 200) {
-                            val rs = (i until i + q.length).map { cs[it].second }.filter { it.width > 0f }
-                            if (rs.isNotEmpty()) {
-                                val r = floatArrayOf(rs.minOf { it.x }, rs.minOf { it.y }, rs.maxOf { it.x + it.width }, rs.maxOf { it.y + it.height })
-                                val ctx = text.substring((i - 30).coerceAtLeast(0), (i + q.length + 40).coerceAtMost(text.length)).replace('\n', ' ')
-                                hits.add(ctx to r)
-                            }
-                            i = text.indexOf(q, i + 1)
-                        }
-                        if (hits.isNotEmpty()) publish(p to hits)
+                        // wie in der App: alle Wörter müssen auf der Seite stehen; ein Treffer je Fundstelle des längsten, die anderen nur markiert
+                        val at = SearchText(cs).find(q); if (at.any { it.isEmpty() }) continue
+                        publish(p to at[0].take(200).map { textOf(cs, (it.first - 30).coerceAtLeast(0), (it.last + 40).coerceAtMost(cs.size - 1)) to markRects(cs, it.first, it.last) } +
+                            at.drop(1).flatten().map { null to markRects(cs, it.first, it.last) })
                     }
                 }
-                override fun process(chunks: List<Pair<Int, List<Pair<String, FloatArray>>>>) {
+                override fun process(chunks: List<Pair<Int, List<Pair<String?, FloatArray>>>>) {
+                    if (isCancelled) return   // späte Treffer der vorigen Suche
                     for ((p, hits) in chunks) for ((c, r) in hits) {
-                        model.addElement(Hit(p, r[1], "… $c …", found.getOrPut(p) { ArrayList() }.size))
-                        found.getOrPut(p) { ArrayList() }.add(r)
+                        val on = found.getOrPut(p) { ArrayList() }
+                        if (c != null) model.addElement(Hit(p, r[1], "… $c …", on.size))
+                        on.add(r)
                     }
                     v.searchRects = found.mapValues { it.value.toList() }
-                    info.text = L.t("{0} Treffer", model.size)
+                    info.text = count()
                 }
-                override fun done() { if (!isCancelled) info.text = if (model.isEmpty) L.t("Nichts gefunden") else L.t("{0} Treffer", model.size) }
+                override fun done() { if (!isCancelled) info.text = if (model.isEmpty) L.t("Nichts gefunden") else count() }
             }
             worker = w; w.execute()
             v.searchRects = found.mapValues { it.value.toList() }
         }
         field.addActionListener {
             // Enter: erst suchen, dann zum nächsten Treffer
-            if (model.isEmpty || field.text.trim().lowercase() != searched) run() else { list.selectedIndex = (list.selectedIndex + 1) % model.size }
+            if (model.isEmpty || query() != searched) run() else { list.selectedIndex = (list.selectedIndex + 1) % model.size }
         }
         list.addListSelectionListener { list.selectedValue?.let { h -> v.searchFocus = h.page to h.idx; v.showSpot(h.page, h.y) } }
         list.cellRenderer = object : javax.swing.DefaultListCellRenderer() {
@@ -183,6 +206,7 @@ object Features {
             add(JScrollPane(list), BorderLayout.CENTER); add(info, BorderLayout.SOUTH)
         })
         dlg.addWindowListener(object : java.awt.event.WindowAdapter() { override fun windowClosed(e: java.awt.event.WindowEvent) { worker?.cancel(true); v.searchRects = emptyMap() } })
+        whilePages(dlg, v) { if (searched.length >= 2) run() }
         dlg.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
         dlg.size = Dimension(520, 460); dlg.setLocationRelativeTo(parent); dlg.isVisible = true
     }
@@ -225,7 +249,7 @@ object Features {
                 v.doc.bookmarks.remove(v.pid(e.second)); changed(); fill()
             }
         }
-        fill()
+        fill(); whilePages(dlg, v, ::fill)
         dlg.contentPane.add(JPanel(BorderLayout(6, 6)).apply {
             border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
             add(JScrollPane(list), BorderLayout.CENTER)
@@ -389,7 +413,7 @@ object Features {
     fun markdown(doc: DocState, title: String): String {
         val md = StringBuilder("# ").append(title).append("\n\n")
         for ((p, ref) in doc.layout.withIndex()) {
-            val pg = doc.peek(ref.id) ?: continue
+            val pg = doc.peek(ref.id) ?: PageInk()   // auch ohne Notizen kann ein Lesezeichen da sein
             val part = StringBuilder()
             doc.bookmarks[ref.id]?.let { part.append(L.t("**Lesezeichen:** {0}", it)).append("\n\n") }
             for (h in pg.highlights.sortedBy { it.rects.getOrElse(1) { 0f } }) {
@@ -419,10 +443,20 @@ object Features {
         val pdf = CloudDialogs.busy(parent, L.t("Bereite Druck vor …")) { exportTemp(ctx, s, Variant.BURNED) }.getOrElse { failed(parent, L.t("Drucken fehlgeschlagen: {0}", it.deutsch()), status); return }
         try {
             PDDocument.load(pdf).use { d ->
-                job.setPageable(PDFPageable(d))
-                if (job.printDialog()) { job.print(); status(L.t("An den Drucker geschickt")) }
+                job.setPageable(sheets(d, job.defaultPage(), job::validatePage))
+                if (job.printDialog()) { CloudDialogs.busy(parent, L.t("Drucke …")) { job.print() }.getOrThrow(); status(L.t("An den Drucker geschickt")) }
             }
         } catch (e: Exception) { failed(parent, L.t("Drucken fehlgeschlagen: {0}", e.deutsch()), status) } finally { pdf.delete() }
+    }
+
+    /** Jede Seite ganz auf ein Blatt, hoch oder quer wie sie selbst: breitere (angebauter Rand) werden verkleinert – in Originalgröße schnitte der Drucker sie ab. */
+    internal fun sheets(d: PDDocument, sheet: PageFormat, fit: (PageFormat) -> PageFormat = { it }) = Book().apply {
+        val page = PDFPrintable(d, Scaling.SHRINK_TO_FIT)
+        for (p in d.pages) append(page, fit((sheet.clone() as PageFormat).apply {
+            // das ganze Blatt; was der Drucker als Rand braucht, zieht [fit] ab
+            paper = paper.apply { setImageableArea(0.0, 0.0, width, height) }
+            orientation = if ((p.cropBox.width > p.cropBox.height) != (p.rotation % 180 != 0)) PageFormat.LANDSCAPE else PageFormat.PORTRAIT
+        }))
     }
 
     // ---------------------------------------------------------------- Fassungen

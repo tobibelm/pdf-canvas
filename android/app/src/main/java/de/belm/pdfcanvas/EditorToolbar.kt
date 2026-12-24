@@ -165,7 +165,7 @@ internal fun EditorActivity.fillBar() {
     // zwei Linien direkt untereinander (die vor Rückgängig/Wiederholen trennt ohnehin)
     bar.add(ToolButton(this, R.drawable.ic_tune, L.t("Leiste bearbeiten")).apply { setOnClickListener { showBarEditor() } })
     // Rückgängig und Wiederholen: fest am Ende, auch wenn die Leiste scrollt oder eingeklappt ist
-    undoBtn = ToolButton(this, R.drawable.ic_undo, L.t("Rückgängig")).apply { pinned = true; setOnClickListener { textEdit?.commit?.invoke(); active.view.undo() }; bar.add(this) }
+    undoBtn = ToolButton(this, R.drawable.ic_undo, L.t("Rückgängig")).apply { pinned = true; setOnClickListener { undoStep() }; bar.add(this) }
     redoBtn = ToolButton(this, R.drawable.ic_redo, L.t("Wiederholen")).apply { pinned = true; setOnClickListener { textEdit?.commit?.invoke(); active.view.redo() }; bar.add(this) }
 }
 
@@ -317,9 +317,18 @@ private fun EditorActivity.tapToggle(on: Boolean, select: () -> Unit) {
     if (on) applyTool(toolPrev ?: ToolState(Tool.PEN, false, cfg.activePen, null)) else select()
 }
 
+/** Ein Schritt zurück. Offenes Textfeld: das Getippte; war nichts getippt, geht nur das Feld zu – sonst verschwände dahinter noch ein Strich. */
+internal fun EditorActivity.undoStep() {
+    val t = textEdit
+    val v = t?.view ?: active.view
+    val last = v.history.last
+    t?.commit?.invoke()
+    if (t == null || v.history.last !== last) v.undo()
+}
+
 internal fun EditorActivity.runTap(cmd: String) {
     when (cmd) {
-        "undo" -> { textEdit?.commit?.invoke(); active.view.undo() }
+        "undo" -> undoStep()
         "redo" -> { textEdit?.commit?.invoke(); active.view.redo() }
         "eraser" -> tapToggle(currentTool == Tool.ERASER) { pick(Tool.ERASER, -1, root, openPanel = false) }
         // wie der Radierer: einmal tippen = Werkzeug, nochmal = zurück zum vorigen

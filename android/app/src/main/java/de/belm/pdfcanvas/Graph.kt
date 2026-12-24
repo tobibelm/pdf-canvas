@@ -74,25 +74,32 @@ class GraphMath(val baseVars: Map<String, Cx>, val deg: Boolean) {
         return (a + b) / 2
     }
 
-    private fun roots(g: (Double) -> Double?, x0: Double, x1: Double, yScale: Double, n: Int = 600): List<Double> {
+    /** [touch]: auch Stellen, an denen g die Null nur berührt (1 + cos x bei π). */
+    private fun roots(g: (Double) -> Double?, x0: Double, x1: Double, yScale: Double, n: Int = 600, touch: Boolean = true): List<Double> {
         val out = ArrayList<Double>()
         val h = (x1 - x0) / n
-        var px = x0; var py = g(x0)
-        for (i in 1..n) {
-            val x = x0 + i * h; val y = g(x)
-            if (py != null && y != null) {
-                if (py == 0.0) out.add(px)
-                else if ((py < 0) != (y < 0) && y != 0.0) {
-                    val r = bisect(g, px, x)
-                    // Polstelle (Vorzeichenwechsel über ∞) ist keine Nullstelle
-                    if (r != null) { val gr = g(r); if (gr != null && abs(gr) < 1e-6 * max(1.0, yScale)) out.add(r) }
-                }
+        fun x(i: Int) = x0 + i * h
+        val ys = (0..n).map { g(x(it)) }
+        for (i in 0..n) {
+            val y = ys[i] ?: continue
+            val a = ys.getOrNull(i - 1); val b = ys.getOrNull(i + 1)
+            // einzelne 0; über ein ganzes Stück 0 (f = 0, zwei gleiche Funktionen) gibt es keine einzelne Nullstelle
+            if (y == 0.0) { if (a != 0.0 && b != 0.0) out.add(x(i)) }
+            else if (b != null && b != 0.0 && (y < 0) != (b < 0)) {
+                val r = bisect(g, x(i), x(i + 1))
+                // Polstelle (Vorzeichenwechsel über ∞) ist keine Nullstelle
+                if (r != null) { val gr = g(r); if (gr != null && abs(gr) < 1e-6 * max(1.0, yScale)) out.add(r) }
+            } else if (touch && a != null && b != null && (a < 0) == (y < 0) && (b < 0) == (y < 0) && abs(y) <= abs(a) && abs(y) < abs(b)) {
+                val r = golden({ t -> g(t)?.let { abs(it) } }, x(i - 1), x(i + 1))
+                if (r != null && (g(r) ?: 1.0).let { abs(it) < 1e-9 * yScale }) out.add(r)
             }
-            px = x; py = y
         }
-        if (py == 0.0) out.add(px)
         return out
     }
+
+    /** Zwei benachbarte Punkte verbinden? Über mehr als [limit] nur, wenn die Kurve dazwischen durchläuft (steile Gerade), nicht über eine Polstelle. */
+    fun joined(fn: String, xa: Double, ya: Double, xb: Double, yb: Double, limit: Double) =
+        abs(yb - ya) <= limit || f(fn, (xa + xb) / 2).let { it != null && it > min(ya, yb) && it < max(ya, yb) }
 
     fun points(fns: List<GraphFn>, x0: Double, x1: Double, yScale: Double, roots: Boolean, extrema: Boolean, infl: Boolean, cross: Boolean): List<GraphPoint> {
         val out = ArrayList<GraphPoint>()
@@ -115,7 +122,7 @@ class GraphMath(val baseVars: Map<String, Cx>, val deg: Boolean) {
                 if (infl) {
                     val e = h / 4
                     val g2 = { x: Double -> val a = g(x - e); val b = g(x); val c = g(x + e); if (a == null || b == null || c == null) null else (a - 2 * b + c) / (e * e) }
-                    for (r in roots(g2, x0, x1, 1e9, n)) g(r)?.let { y ->
+                    for (r in roots(g2, x0, x1, 1e9, n, touch = false)) g(r)?.let { y ->
                         // echter Wendepunkt: zweite Ableitung wechselt das Vorzeichen deutlich
                         val l = g2(r - 4 * h); val rr = g2(r + 4 * h)
                         if (l != null && rr != null && (l < 0) != (rr < 0) && abs(l) > 1e-9 && abs(rr) > 1e-9) out.add(GraphPoint(r, y, GraphPoint.INFL, fn.color))
@@ -136,13 +143,15 @@ class GraphMath(val baseVars: Map<String, Cx>, val deg: Boolean) {
 
     companion object {
         /** Kurze Zahl für Achsen und Punkte: bis zu 4 signifikante Stellen (große Werte 10⁴…10⁶ ganzzahlig), deutsches Komma, Rauschen weg. */
-        fun short(v: Double, span: Double = 1.0): String {
+        fun short(v: Double, span: Double? = null): String {
             if (!v.isFinite()) return "?"
             // Null: nur Rechenrauschen im Verhältnis zur Achsenlänge (0…5 ns darf nicht überall „0“ zeigen)
-            if (abs(v) < 1e-9 * span) return "0"
+            if (abs(v) < 1e-9 * (span ?: 1.0)) return "0"
             val e = floor(log10(abs(v))).toInt()
-            if (e >= 6 || e < -4) return CasioFmt.sci(v, 3, true)
-            val dec = (3 - e).coerceIn(0, 8)
+            // so viele Nachkommastellen, dass sich benachbarte Achsenwerte unterscheiden (999,5 – 1000 – 1000,5)
+            val need = if (span == null || span <= 0) -99 else ceil(-log10(span)).toInt() + 1
+            if (e >= 6 || e < -4) return CasioFmt.sci(v, max(3, e + need + 1).coerceAtMost(10), true)
+            val dec = max(3 - e, need).coerceIn(0, 8)
             var s = String.format(Locale.ROOT, "%.${dec}f", v)
             if (s.contains('.')) s = s.trimEnd('0').trimEnd('.')
             return s.replace('.', L.dec).replace("-", "−")
@@ -216,6 +225,24 @@ object GraphRender {
 
     private const val NAMES = "fghkp"
 
+    /** Kleines Feld um einen Punkt, für [place]. */
+    fun around(x: Float, y: Float, r: Float) = RectF(x - r, y - r, x + r, y + r)
+
+    /**
+     * Beschriftung ([w] × [h]) neben einen Punkt: von acht Stellen (rechts oben zuerst) die, die am wenigsten verdeckt ([taken]: Achsen und ihre Zahlen,
+     * Punkte, Kurven, frühere Beschriftungen) und im Bild [maxW] × [maxH] bleibt. Bei x² sind Nullstelle und Minimum derselbe Punkt.
+     */
+    fun place(x: Float, y: Float, w: Float, h: Float, gap: Float, maxW: Float, maxH: Float, taken: MutableList<RectF>): RectF {
+        fun shared(a: RectF, b: RectF) = max(0f, min(a.right, b.right) - max(a.left, b.left)) * max(0f, min(a.bottom, b.bottom) - max(a.top, b.top))
+        val frame = RectF(0f, 0f, maxW, maxH)
+        return (0 until 8).map { i ->
+            val l = if (i % 2 == 0) x + gap else x - gap - w
+            val off = if (i < 4) gap else gap + h
+            val t = if (i % 4 < 2) y - off - h else y + off
+            RectF(l, t, l + w, t + h) to (if (i < 4) 0f else w * h / 8)
+        }.minByOrNull { (r, far) -> far + 9 * (w * h - shared(r, frame)) + taken.sumOf { shared(r, it).toDouble() }.toFloat() }!!.first.also { taken.add(it) }
+    }
+
     fun build(spec: GraphSpec?): Geo {
         if (spec == null) return Geo(emptyList(), listOf(TextBox(0f, 0f, 9f, 0xFFA32D2D.toInt(), L.t("Graph nicht lesbar"))), RectF(0f, 0f, 120f, 14f))
         val wPt = spec.w; val hPt = spec.h
@@ -238,35 +265,55 @@ object GraphRender {
         Shapes.build(axisY, Shape.ARROW, ay, hPt, ay, -6f, 0.9f); strokes.add(axisY)
         val gray = 0xFF5F5E5A.toInt()
         gx = ceil(x0 / sxStep) * sxStep
-        while (gx <= x1) { if (abs(gx) > sxStep / 2) texts.add(TextBox(px(gx) - 6f, (ax + 2f).coerceAtMost(hPt - 9f), 7f, gray, GraphMath.short(gx, x1 - x0))); gx = (gx + sxStep).takeIf { it != gx } ?: break }
+        // die letzte Zahl nicht auf das „x“ bzw. „y“ an der Pfeilspitze: sie rückt davor bzw. unter ihre Linie
+        while (gx <= x1) {
+            if (abs(gx) > sxStep / 2) GraphMath.short(gx, x1 - x0).let { n ->
+                texts.add(TextBox(min(px(gx) - 6f, wPt + 3f - TextBox(0f, 0f, 7f, 0, n).bounds().width()), (ax + 2f).coerceAtMost(hPt - 9f), 7f, gray, n))
+            }
+            gx = (gx + sxStep).takeIf { it != gx } ?: break
+        }
         gy = ceil(y0 / syStep) * syStep
-        while (gy <= y1) { if (abs(gy) > syStep / 2) texts.add(TextBox((ay + 2f).coerceAtMost(wPt - 20f), py(gy) - 9f, 7f, gray, GraphMath.short(gy, y1 - y0))); gy = (gy + syStep).takeIf { it != gy } ?: break }
-        texts.add(TextBox(wPt + 4f, ax - 10f, 8f, gray, "x")); texts.add(TextBox(ay + 4f, -12f, 8f, gray, "y"))
+        while (gy <= y1) { if (abs(gy) > syStep / 2) texts.add(TextBox((ay + 2f).coerceAtMost(wPt - 20f), py(gy) - if (py(gy) < 7f) 0f else 9f, 7f, gray, GraphMath.short(gy, y1 - y0))); gy = (gy + syStep).takeIf { it != gy } ?: break }
+        texts.add(TextBox(wPt + 4f, if (ax < 10f) ax + 1f else ax - 10f, 8f, gray, "x")); texts.add(TextBox(ay + 4f, -12f, 8f, gray, "y"))
+        val taken = texts.mapTo(arrayListOf(RectF(0f, ax - 0.5f, wPt, ax + 0.5f), RectF(ay - 0.5f, 0f, ay + 0.5f, hPt))) { it.bounds() }
         var legendY = 2f
         spec.fns.forEachIndexed { idx, fn ->
             if (fn.text.isBlank()) return@forEachIndexed
             val s = Stroke(Tool.PEN, fn.color)
-            var open = false; var lastY = 0f
+            // jedes Stück auf das Bild zuschneiden: eine steile Kurve hat sonst kaum einen Punkt darin und fehlte ganz
+            val lo = y0 - (y1 - y0) * 0.02; val hi = y1 + (y1 - y0) * 0.02
+            var open = false; var xa = 0.0; var ya: Double? = null
             val n = 300
             for (i in 0..n) {
                 val x = x0 + i * (x1 - x0) / n
-                val y = m.f(fn.text, x)
-                if (y == null || y < y0 - (y1 - y0) * 0.02 || y > y1 + (y1 - y0) * 0.02) { if (open) s.lift(); open = false; continue }
-                val p = py(y)
-                if (open && abs(p - lastY) > hPt) s.lift()
-                s.add(px(x), p, 1.4f); open = true; lastY = p
+                val y = m.f(fn.text, x); val a = ya
+                var on = false
+                if (y != null && a != null && m.joined(fn.text, xa, a, x, y, y1 - y0)) {
+                    val u = (lo - a) / (y - a); val v = (hi - a) / (y - a)
+                    val t0 = if (y == a) 0.0 else max(0.0, min(u, v))
+                    val t1 = if (y == a) (if (y in lo..hi) 1.0 else 0.0) else min(1.0, max(u, v))
+                    fun put(t: Double) = s.add(px(xa + t * (x - xa)), py(a + t * (y - a)), 1.4f)
+                    if (t0 < t1) { if (!open) { s.lift(); put(t0) }; put(t1); on = t1 == 1.0 }
+                }
+                open = on; xa = x; ya = y
             }
             if (s.n > 1) strokes.add(s)
+            for (i in 0 until s.n) taken.add(around(s.pts[3 * i], s.pts[3 * i + 1], 0.5f))
             val name = if (fn.text.contains('=')) fn.text else "${NAMES[idx % NAMES.length]}(x) = ${fn.text}"
             texts.add(TextBox(wPt + 14f, legendY, 8f, fn.color, name))
             legendY += 13f
         }
         val pts = m.points(spec.fns, x0, x1, y1 - y0, spec.show[0], spec.show[1], spec.show[2], spec.show[3])
             .filter { px(it.x) in 0f..wPt && py(it.y) in 0f..hPt }
+        for (p in pts) taken.add(around(px(p.x), py(p.y), 2f))
         for (p in pts) {
             val x = px(p.x); val y = py(p.y)
             strokes.add(Stroke(Tool.PEN, p.color).apply { add(x, y, 3.6f) })
-            if (pts.size <= 8) texts.add(TextBox(x + 3f, y - 11f, 6.5f, 0xFF2C2C2A.toInt(), "${L.t(p.label)} (${GraphMath.short(p.x, x1 - x0)} | ${GraphMath.short(p.y, y1 - y0)})"))
+            if (pts.size > 8) continue
+            val label = "${L.t(p.label)} (${GraphMath.short(p.x, x1 - x0)} | ${GraphMath.short(p.y, y1 - y0)})"
+            val size = TextBox(0f, 0f, 6.5f, 0, label).bounds()
+            val r = place(x, y, size.width(), size.height(), 3f, wPt, hPt, taken)
+            texts.add(TextBox(r.left, r.top, 6.5f, 0xFF2C2C2A.toInt(), label))
         }
         val b = RectF(0f, -14f, wPt, hPt)
         texts.forEach { b.union(it.bounds()) }

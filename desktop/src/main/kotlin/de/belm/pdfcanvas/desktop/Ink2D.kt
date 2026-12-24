@@ -13,6 +13,7 @@ import de.belm.pdfcanvas.TextBox
 import de.belm.pdfcanvas.TextKind
 import de.belm.pdfcanvas.TextLayout
 import de.belm.pdfcanvas.Tool
+import de.belm.pdfcanvas.highlightsIn
 import de.belm.pdfcanvas.wavyPoints
 import java.awt.AlphaComposite
 import java.awt.BasicStroke
@@ -35,8 +36,9 @@ import kotlin.math.hypot
 object Ink2D {
     /** Deckkraft von Textmarker und Text-Markierung wie in der App (DocumentView.MARKER_ALPHA). */
     private const val MARKER_ALPHA = 110 / 255f
-    /** Nachtmodus: dunkle Tinte aufhellen (wie DocumentView.shownColor). */
+    /** Nachtmodus: dunkle Tinte aufhellen (wie DocumentView.shownColor). Nur auf dem Bildschirm – Vorschaubilder (eigener Thread) behalten die echten Farben. */
     @Volatile var night = false
+        get() = field && javax.swing.SwingUtilities.isEventDispatchThread()
     /** Abdeckband: aufgedeckte Bänder (Lernmodus) – nur noch als Umriss. */
     val tapeOpen: MutableSet<Stroke> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
 
@@ -80,16 +82,17 @@ object Ink2D {
         }
     }
 
-    /** [skipText]: dieses Textfeld auslassen (wird gerade getippt); [hide]: Auswahl, die gerade gezogen wird (eigens gezeichnet). */
+    /** [skipText]: dieses Textfeld samt seinen Markierungen auslassen (wird gerade getippt); [hide]: Auswahl, die gerade gezogen wird (eigens gezeichnet). */
     fun drawPage(g: Graphics2D, pg: PageInk, skipText: Int = -1, imgDir: File? = null, hide: Selection? = null) {
         fun shownS(s: Stroke) = hide == null || hide.strokes.none { it === s }
-        pg.highlights.forEach { h -> if (hide == null || hide.highlights.none { it === h }) drawHighlight(g, h) }
+        val own = highlightsIn(pg, listOfNotNull(pg.texts.getOrNull(skipText)))
+        pg.highlights.forEach { h -> if (h !in own && (hide == null || hide.highlights.none { it === h })) drawHighlight(g, h) }
         pg.images.forEach { im -> if (hide == null || hide.images.none { it === im }) drawImage(g, im, imgDir) }
         pg.strokes.forEach { if (it.tool == Tool.MARKER && shownS(it)) drawStroke(g, it) }
         pg.strokes.forEach { if (it.tool != Tool.MARKER && it.tool != Tool.TAPE && shownS(it)) drawStroke(g, it) }
         pg.texts.forEachIndexed { k, t -> if (k != skipText && (hide == null || hide.texts.none { it === t })) drawText(g, t) }
         // Lernen: verdeckte Markierungen und Abdeckband liegen über allem (sie sollen ja verdecken)
-        pg.highlights.forEach { h -> if (Learn.hides(h) && h !in Learn.open) drawHider(g, h) }
+        pg.highlights.forEach { h -> if (Learn.hides(h) && h !in Learn.open && h !in own) drawHider(g, h) }
         pg.strokes.forEach { if (it.tool == Tool.TAPE && shownS(it)) drawTape(g, it) }
     }
 
@@ -272,14 +275,6 @@ object Ink2D {
             geo.strokes.forEach { drawStroke(g, it) }; geo.texts.forEach { drawText(g, it) }
             g.transform = old; return
         }
-        if (t.kind == TextKind.NOTE) {
-            // Notiz-Symbol wie in der App; der Text erscheint beim Bearbeiten
-            val s = t.size * 1.4f
-            val box = java.awt.geom.RoundRectangle2D.Float(t.x, t.y, s, s * 0.8f, s * 0.25f, s * 0.25f)
-            g.color = Color(0xFFE14D); g.fill(box)
-            g.color = Color(0x8A6D00); g.stroke = BasicStroke(s * 0.06f); g.draw(box)
-            return
-        }
         val l = t.layout()
         if (l.codeBox) {
             val r = Rectangle2D.Float(t.x, t.y, l.width, l.height)
@@ -289,13 +284,20 @@ object Ink2D {
         for (f in l.fills) { g.color = color(f.color); g.fill(Rectangle2D.Float(t.x + f.l, t.y + f.t, f.r - f.l, f.b - f.t)) }
         for (r in l.runs) {
             g.color = color(if (r.color != 0) r.color else t.color)
-            val face = (if (r.mono) Fonts.mono else FontLib.typeface(t.font)).font
-            var font = face.deriveFont(r.size)
-            if (r.italic) font = font.deriveFont(AffineTransform.getShearInstance(-TextLayout.SLANT.toDouble(), 0.0))
-            g.font = font
-            g.drawString(r.text, t.x + r.x, t.y + r.y)
-            // falscher Fettdruck wie Android (isFakeBoldText): noch einmal leicht versetzt
-            if (r.bold) g.drawString(r.text, t.x + r.x + r.size * 0.04f, t.y + r.y)
+            var n = 0
+            for ((face, s) in (if (r.mono) Fonts.mono else FontLib.typeface(t.font)).pieces(r.text)) {
+                val x = t.x + r.x + if (n == 0) 0f else TextLayout.withFont(t) { TextLayout.reach(r, n) }
+                n += s.length
+                var font = face.deriveFont(r.size)
+                if (r.italic) font = font.deriveFont(AffineTransform.getShearInstance(-TextLayout.SLANT.toDouble(), 0.0))
+                g.font = font
+                if (!r.bold) { g.drawString(s, x, t.y + r.y); continue }
+                // fett: Java verdickt die Schrift, macht sie dabei aber breiter – die Buchstaben bleiben, wo sie sonst stehen.
+                // (Zweimal versetzt gedruckt blieb mancher dünn: Java setzt jeden auf ganze Bildpunkte)
+                val at = font.createGlyphVector(g.fontRenderContext, s); val bold = font.deriveFont(java.awt.Font.BOLD).createGlyphVector(g.fontRenderContext, s)
+                for (i in 0 until bold.numGlyphs) bold.setGlyphPosition(i, at.getGlyphPosition(i))
+                g.drawGlyphVector(bold, x, t.y + r.y)
+            }
         }
         g.color = color(t.color)
         for (r in l.rules) g.fill(Rectangle2D.Float(t.x + r.x0, t.y + r.y - r.t / 2, r.x1 - r.x0, r.t))

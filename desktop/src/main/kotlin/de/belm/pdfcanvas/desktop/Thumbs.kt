@@ -22,16 +22,17 @@ import javax.swing.SwingUtilities
 object Thumbs {
     const val WIDTH = 300
     private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "thumbs").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
-    /** Solange ein Dokument offen ist: keine neuen Bilder (es malt mit demselben Ink2D, ggf. im Nachtmodus). */
+    /** Solange ein Dokument offen ist: keine neuen Bilder (Rechenzeit). */
     @Volatile var paused = false
     private val mem = object : LinkedHashMap<String, BufferedImage>(64, 0.75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, BufferedImage>?) = size > 120
     }
-    private val pending = HashSet<String>()
+    /** Wer auf welches Bild wartet: alle bekommen es – die Bibliothek baut sich oft neu auf, während noch gerechnet wird. */
+    private val pending = HashMap<String, ArrayList<(BufferedImage) -> Unit>>()
 
     /** Bild zu [key] sofort (falls bekannt), sonst null und später [done] auf dem Oberflächen-Thread. Kein Bild möglich: nie [done]. */
     fun get(dir: File, key: String, make: () -> BufferedImage?, done: (BufferedImage) -> Unit): BufferedImage? {
-        synchronized(mem) { mem[key]?.let { return it }; if (!pending.add(key)) return null }
+        synchronized(mem) { mem[key]?.let { return it }; pending[key]?.let { it.add(done); return null }; pending[key] = arrayListOf(done) }
         exec.execute {
             if (paused) { synchronized(mem) { pending.remove(key) }; return@execute }
             val f = File(dir, safe(key) + ".png")
@@ -43,8 +44,8 @@ object Thumbs {
                     val same = safe(key.substringBeforeLast('_').substringBeforeLast('_')) + "_"
                     dir.listFiles { _, n -> n.startsWith(same) && n != f.name && n.endsWith(".png") }?.forEach { it.delete() }
                 }
-            synchronized(mem) { pending.remove(key); if (img != null) mem[key] = img }
-            if (img != null) SwingUtilities.invokeLater { done(img) }
+            val wait = synchronized(mem) { if (img != null) mem[key] = img; pending.remove(key).orEmpty() }
+            if (img != null) SwingUtilities.invokeLater { wait.forEach { it(img) } }
         }
         return null
     }
