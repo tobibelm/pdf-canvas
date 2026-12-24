@@ -19,6 +19,8 @@ class PageLink(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val t
     val pdfSha get() = if (kind == "pdf") target.substringAfter(':').substringBefore('#') else null
     val pdfPage get() = if (kind == "pdf") target.substringAfter('#', "0").toIntOrNull() ?: 0 else 0
     val url get() = if (kind == "url") target.substringAfter(':') else null
+    /** Adresse zum Öffnen: ohne Angabe https, Mail und Telefon bleiben. */
+    val href get() = url?.let { if (it.contains("://") || it.startsWith("mailto:", true) || it.startsWith("tel:", true)) it else "https://$it" }
 
     fun toJson(): JSONObject = JSONObject().put("r", org.json.JSONArray().put(r2(x0)).put(r2(y0)).put(r2(x1)).put(r2(y1)))
         .put("t", target).apply { if (label.isNotEmpty()) put("l", label) }

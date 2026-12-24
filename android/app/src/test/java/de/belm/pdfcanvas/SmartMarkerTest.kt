@@ -9,10 +9,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Smarter Textmarker: auf einer Textzeile → Text-Markierung, sonst normaler Strich. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)   // echte Schriftbreiten
 class SmartMarkerTest {
     private fun view(): Pair<DocumentView, DocState> {
         val ctx = RuntimeEnvironment.getApplication()

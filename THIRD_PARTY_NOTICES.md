@@ -29,9 +29,11 @@ Der Apache-2.0-Lizenztext steht unter <https://www.apache.org/licenses/LICENSE-2
 
 ## Schriftarten (`android/app/src/main/assets/fonts/`)
 
-Alle unter der **SIL Open Font License 1.1** (<https://openfontlicense.org>):
+Unter der **SIL Open Font License 1.1** (<https://openfontlicense.org>):
 OpenDyslexic, Atkinson Hyperlegible, Lato, Fira Sans, Fira Mono, Indie Flower, Pacifico, Open Sans, Caveat, EB Garamond;
 dazu Liberation Sans (aus PdfBox-Android). Urheber und Quellen: [`LICENSES.txt`](android/app/src/main/assets/fonts/LICENSES.txt).
+Symbols.ttf ist eine umbenannte Auswahl von Zeichen (∠, ✓, ⇒ …) aus [DejaVu Sans](https://dejavu-fonts.github.io) 2.37 unter der
+**Bitstream-Vera-/Arev-Lizenz** (freie Lizenz, voller Text ebenfalls in `LICENSES.txt`).
 Die Schriften dürfen mitgeliefert, aber nicht allein verkauft werden.
 
 ## Hinweis für Weitergabe

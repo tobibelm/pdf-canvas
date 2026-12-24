@@ -134,6 +134,15 @@ class TabsTest {
         val e = reopen(g); assertTrue(ui { e.savePdf() }); assertEquals(listOf(100, 300, 500), inFile(g)); assertEquals("Gespeichert: b.pdf", e.status)
     }
 
+    /** Über eine Verknüpfung (Symlink) geöffnet: gespeichert wird in die Datei dahinter, und die Verknüpfung bleibt eine. */
+    @Test fun symlinkStaysALink() {
+        val f = pdf("echt/a.pdf"); val link = File(tmp, "a.pdf").toPath()
+        try { Files.createSymbolicLink(link, f.toPath()) } catch (_: Exception) { return } // Windows: nur mit besonderen Rechten
+        val a = open(link.toFile()); draw(a, 100f); assertTrue(ui { a.savePdf() }); ui { w.closeDoc() }
+        assertTrue(Files.isSymbolicLink(link), "die Verknüpfung wurde ersetzt"); assertEquals(listOf(100), inFile(f))
+        assertEquals(listOf("a.pdf"), f.parentFile.list()!!.toList(), "nichts bleibt daneben liegen")
+    }
+
     /** Die annotierte Kopie ist weg: das Original wird nicht ungefragt überschrieben, sondern wieder gefragt. */
     @Test fun originalIsNotOverwrittenWhenItsCopyIsGone() {
         val f = pdf("a.pdf"); val plain = f.readBytes(); val copy = File(tmp, "a annotiert.pdf")

@@ -222,10 +222,7 @@ class TranslatePanel(private val ctx: Context, private val onInsert: (String) ->
         // leeres Feld: gleich tippen können
         if (preset == null && input.text.isEmpty()) {
             input.requestFocus()
-            input.post {
-                (ctx as? EditorActivity)?.imeWanted(true)
-                (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input, 0)
-            }
+            input.post { (ctx as? EditorActivity)?.imeWanted(true); askIme(input) }
         }
         return android.widget.ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(root) }
     }

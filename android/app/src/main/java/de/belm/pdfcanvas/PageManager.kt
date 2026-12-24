@@ -2,11 +2,7 @@ package de.belm.pdfcanvas
 
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.util.LruCache
 import android.view.DragEvent
@@ -20,7 +16,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.concurrent.Executors
-import kotlin.math.max
 
 /**
  * Seiten-Manager (Vollbild): alle Seiten als Raster mit Vorschau samt Notizen.
@@ -61,58 +56,9 @@ internal class PageManager(
     private val pending = HashSet<Int>()
     private val work = Executors.newSingleThreadExecutor()
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    private fun compose(p: Int, base: Bitmap?): Bitmap? = try {
-        val ref = view.pageRef(p)
-        val e = view.ext(p)
-        val s = tw / e.width()
-        val bmp = Bitmap.createBitmap(tw, max(1, (e.height() * s).toInt()), Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        c.drawColor(Color.WHITE)
-        val page = view.doc?.peek(ref.id)
-        val sz = view.sizes[p]
-        val pr = RectF(-e.left * s, -e.top * s, (-e.left + sz.width) * s, (-e.top + sz.height) * s)
-        if (ref.blank) {
-            fill.color = ref.paper.bgColor; c.drawRect(pr, fill)
-            // Karo/Linien andeuten
-            if (ref.pattern == Pattern.GRID || ref.pattern == Pattern.LINES) {
-                fill.color = 0x33808080; fill.strokeWidth = max(1f, s * 0.4f)
-                val step = 5f * MM * s * (if (ref.pattern == Pattern.GRID) 1f else 1.4f)
-                var y = pr.top + step
-                while (y < pr.bottom) { c.drawLine(pr.left, y, pr.right, y, fill); y += step }
-                if (ref.pattern == Pattern.GRID) { var x = pr.left + step; while (x < pr.right) { c.drawLine(x, pr.top, x, pr.bottom, fill); x += step } }
-            }
-        } else if (base != null) {
-            val sw = if (base.config == Bitmap.Config.HARDWARE) base.copy(Bitmap.Config.ARGB_8888, false) else base
-            val b = if (ref.rot != 0) Bitmap.createBitmap(sw, 0, 0, sw.width, sw.height, Matrix().apply { postRotate(ref.rot.toFloat()) }, true) else sw
-            c.drawBitmap(b, null, pr, null)
-        }
-        if (page != null) {
-            c.save(); c.translate(-e.left * s, -e.top * s); c.scale(s, s)
-            for (h in page.highlights) {
-                fill.style = Paint.Style.FILL
-                fill.color = (h.color and 0xFFFFFF) or 0x66000000
-                var i = 0
-                while (i + 3 < h.rects.size) { c.drawRect(h.rects[i], h.rects[i + 1], h.rects[i + 2], h.rects[i + 3], fill); i += 4 }
-            }
-            for (st in page.strokes) {
-                ink.color = if (st.tool == Tool.MARKER) (st.color and 0xFFFFFF) or 0x66000000 else st.color or 0xFF000000.toInt()
-                for (i in 0 until st.n - 1) {
-                    if (!st.seg(i)) continue
-                    ink.strokeWidth = max((st.w(i) + st.w(i + 1)) / 2, 0.8f / s)
-                    c.drawLine(st.x(i), st.y(i), st.x(i + 1), st.y(i + 1), ink)
-                }
-            }
-            c.restore()
-        }
-        bmp
-    } catch (e: Throwable) { android.util.Log.e("PdfCanvas", "Seiten-Vorschau", e); null }
-
     private fun render(p: Int, id: Int, base: Bitmap?, final: Boolean) {
         runCatching { work.execute {
-            val out = if (closed || p >= view.pageCount || view.pid(p) != id) null else compose(p, base)
+            val out = if (closed || p >= view.pageCount || view.pid(p) != id) null else NotesThumb.page(view, p, base, tw)
             handler.post {
                 if (final) pending.remove(id)
                 if (out != null && !closed) { composed.put(id, out); adapter.notifyDataSetChanged() }
@@ -128,7 +74,7 @@ internal class PageManager(
         img.setImageDrawable(null)
         if (!pending.add(id)) return
         val ref = view.pageRef(p)
-        val th = if (ref.blank) null else renderer.thumb(ref.src)
+        val th = if (ref.blank) ref.paper.template?.let { view.templateLoader?.invoke(it) } else renderer.thumb(ref.src)
         render(p, id, th, final = ref.blank || th != null)
         if (!ref.blank && th == null) renderer.requestThumb(ref.src, tw) { _, b ->
             val q = (0 until view.pageCount).firstOrNull { view.pid(it) == id }

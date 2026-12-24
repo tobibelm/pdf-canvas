@@ -64,6 +64,84 @@ fun freeSpot(t0: TextBox, others: List<android.graphics.RectF>, bottom: Float): 
     return t0
 }
 
+/** Feld ganz auf die Fläche [e] holen; ist es größer, steht wenigstens sein Anfang darauf. */
+fun TextBox.inside(e: RectF): TextBox {
+    val b = bounds()
+    return translated(min(0f, e.right - b.right).coerceAtLeast(e.left - b.left), min(0f, e.bottom - b.bottom).coerceAtLeast(e.top - b.top))
+}
+
+/** Markierungen, die ganz in einem der Textfelder [texts] liegen (die gehören zu deren Text). */
+internal fun highlightsIn(pg: PageInk, texts: List<TextBox>): List<Highlight> {
+    if (texts.isEmpty() || pg.highlights.isEmpty()) return emptyList()
+    val boxes = texts.map { it.bounds().apply { inset(-2f, -2f) } }
+    return pg.highlights.filter { h ->
+        var i = 0; var inside = h.rects.size >= 4
+        while (inside && i + 3 < h.rects.size) {
+            val cx = (h.rects[i] + h.rects[i + 2]) / 2; val cy = (h.rects[i + 1] + h.rects[i + 3]) / 2
+            inside = boxes.any { it.contains(cx, cy) }
+            i += 4
+        }
+        inside
+    }
+}
+
+/** Die Markierungen auf dem Feld [old], jede mit ihrer Lage auf [nu] (null = ihr Wort gibt es dort nicht mehr). */
+internal fun PageInk.marksOn(old: TextBox, nu: TextBox?): List<Pair<Highlight, Highlight?>> =
+    highlightsIn(this, listOf(old)).map { m -> m to nu?.let { m.onText(old, it) } }
+
+/**
+ * Textfeld [old] durch [nu] ersetzen (null = weg). Die Markierungen darauf bleiben an ihren Wörtern, auch wenn davor getippt
+ * wurde, die Schrift größer ist oder die Zeilen anders umbrechen; mit dem Wort verschwindet auch seine Markierung.
+ */
+internal fun PageInk.swapText(old: TextBox, nu: TextBox?) {
+    val k = texts.indexOfFirst { it === old }
+    if (k < 0) return
+    val marks = marksOn(old, nu)
+    if (nu == null) texts.removeAt(k) else texts[k] = nu
+    for ((m, n) in marks) { val i = highlights.indexOf(m); if (n == null) highlights.removeAt(i) else highlights[i] = n }
+}
+
+/** Diese Markierung auf dem Feld [old], an dieselben Wörter in [nu] gelegt; null = die gibt es dort nicht mehr. */
+private fun Highlight.onText(old: TextBox, nu: TextBox): Highlight? {
+    val a = old.layout().carets; val b = nu.layout().carets
+    val moved = translated(nu.x - old.x, nu.y - old.y)
+    // gleich gesetzt: nur verschoben. Formeln und Code kennen keine Stellen je Zeichen
+    if (a == null || b == null || a.contentEquals(b)) return moved
+    val on = old.text.indices.filter { !old.text[it].isWhitespace() && old.charRect(a, it).let { r -> contains(r.centerX(), r.centerY(), 0f) } }
+    if (on.isEmpty()) return moved
+    val (lo, hi) = movedRange(old.text, nu.text, on.first(), on.last() + 1) ?: return null
+    val lines = ArrayList<RectF>(); var open = false
+    for (i in lo until hi) {
+        if (nu.text[i] == '\t') open = false   // nächste Tabellenzelle
+        if (nu.text[i].isWhitespace()) continue
+        val r = nu.charRect(b, i)
+        if (open && lines.last().top == r.top) lines.last().union(r) else { lines.add(r); open = true }
+    }
+    if (lines.isEmpty()) return null
+    val s = nu.text.substring(lo, hi)
+    return Highlight(lines.flatMap { listOf(it.left, it.top, it.right, it.bottom) }.toFloatArray(), color,
+        if (s == old.text.substring(on.first(), on.last() + 1)) text else s.trim(), kind)
+}
+
+/** Zeichen [i] auf der Seite, so hoch wie eine Markierung darüber. [c] = [TextLayout.Laid.carets] dieses Felds. */
+private fun TextBox.charRect(c: FloatArray, i: Int): RectF {
+    val x0 = c[2 * i]; val base = c[2 * i + 1]
+    // letztes Zeichen vor einem Umbruch: die nächste Stelle steht schon in der Zeile darunter
+    val x1 = if (c[2 * i + 3] == base) c[2 * i + 2] else x0 + TextLayout.withFont(this) { TextLayout.measure(text.substring(i, i + 1), size, false) }
+    return RectF(x + x0, y + base - size * 0.92f, x + x1, y + base + size * 0.28f)
+}
+
+/** Wo die Zeichen [lo] bis vor [hi] aus [s] in [n] stehen, wenn an einer Stelle getippt, ersetzt oder gelöscht wurde; null = weg. */
+internal fun movedRange(s: String, n: String, lo: Int, hi: Int): Pair<Int, Int>? {
+    val most = min(s.length, n.length); val d = n.length - s.length
+    // [p] Zeichen am Anfang und [q] am Ende sind gleich geblieben
+    fun at(p: Int, q: Int) = (if (lo < p) lo else if (lo >= s.length - q) lo + d else p) to (if (hi > s.length - q) hi + d else if (hi <= p) hi else n.length - q)
+    val p = s.commonPrefixWith(n).length; val q = s.commonSuffixWith(n).length
+    // „ab “ vor „aber“ getippt: das „ab“ kann zum Anfang oder zum Ende gehören – es zählt, womit das Markierte heil bleibt
+    val c = listOf(at(p, min(q, most - p)), at(min(p, most - q), q))
+    return (c.firstOrNull { (a, b) -> a < b && n.substring(a, b) == s.substring(lo, hi) } ?: c[0]).takeIf { it.first < it.second }
+}
+
 /** Füllung beim Umfärben der Form: folgt, wenn sie den Farbton des Rands hatte; eine eigens gewählte andere Farbe bleibt. */
 fun refill(st: Stroke, color: Int): Int =
     if (st.fill != 0 && (st.fill xor st.color) and 0xFFFFFF == 0) (color and 0xFFFFFF) or (st.fill and 0xFF000000.toInt()) else st.fill
@@ -282,6 +360,9 @@ enum class TextKind(val key: String, val label: String) {
     /** Graph: [TextBox.text] ist die Beschreibung ([GraphSpec] als JSON), die Schriftgröße skaliert ihn (12 = 100 %). */
     GRAPH("graph", "Graph");
 
+    /** Schrift wählbar; Formeln, Code und Graphen haben ihre feste. */
+    val hasFont get() = this == TEXT || this == TABLE
+
     companion object {
         fun of(k: String?) = entries.firstOrNull { it.key == k } ?: TEXT
     }
@@ -303,8 +384,8 @@ class TextBox(
     val table: TableStyle? = null,
     /** Feste Breite in pt: Text bricht dort um (0 = Zeile läuft, bis man umbricht). Nur normaler Text. */
     val wrapW: Float = 0f,
-    /** Schrift (siehe [FontLib]); "" = Liberation Sans. */
-    val font: String = "",
+    /** Schrift, nur wenn [TextKind.hasFont] (siehe [FontLib]). */
+    val font: String = FontLib.SANS,
 ) {
     private var laid: TextLayout.Laid? = null
     fun layout(): TextLayout.Laid = laid ?: TextLayout.layout(this).also { laid = it }
@@ -323,8 +404,21 @@ class TextBox(
         TextBox(x, y, size, color, text, kind, lang, spans, table, wrapW, font)
     /** Gleicher Text mit anderer fester Breite (0 = Zeile läuft weiter). */
     fun withWrap(w: Float) = TextBox(x, y, size, color, text, kind, lang, spans, table, w, font)
-    /** Notiz: der Text, wie er beim Bearbeiten neben dem Symbol steht. */
-    fun noteBody() = TextBox(x + NOTE_ICON_PT + size * 0.4f, y, size, color, text)
+    /** Gleich in allem, was gespeichert wird. */
+    fun same(o: TextBox) = toJson().toString() == o.toJson().toString()
+    /**
+     * Notiz: der Text, wie er beim Bearbeiten und eingebrannt neben dem Symbol steht. Er bleibt auf der Seite ([page], samt Rand): Lange Zeilen
+     * brechen um; ist neben dem Symbol kaum Platz (rechter Rand), steht er darunter, ganz unten darüber.
+     */
+    fun noteBody(page: RectF): TextBox {
+        val gap = size * 0.4f; val e = RectF(page.left + gap, page.top, page.right - gap, page.bottom - gap)
+        val left = x + NOTE_ICON_PT + gap; val beside = e.right - left >= 10 * size
+        val w = if (beside) e.right - left else min(16 * size, e.width())
+        val t = TextBox(if (beside) left else min(x, e.right - 6 * size), if (beside) y else y + NOTE_ICON_PT + gap, size, color, text)
+            .let { if (it.bounds().width() > w) it.withWrap(w) else it }
+        val low = t.bounds().bottom
+        return (if (beside || low <= e.bottom) t else t.translated(0f, y - gap - low)).inside(e)
+    }
     /** Gleiche Stelle, neuer Ursprung (verschoben/skaliert): Inhalt und Formatierung bleiben. */
     fun at(x: Float, y: Float, size: Float = this.size) =
         TextBox(x, y, size, color, text, kind, lang, spans, if (size != this.size) table?.scaled(size / this.size) else table,
@@ -337,7 +431,7 @@ class TextBox(
         .apply { if (spans.isNotEmpty()) put("st", JSONArray().apply { spans.forEach { put(it) } }) }
         .apply { table?.takeUnless { it.isEmpty }?.let { put("tb", it.toJson()) } }
         .apply { if (wrapW > 0f) put("w", Math.round(wrapW * 100) / 100.0) }
-        .apply { if (font.isNotEmpty()) put("fn", font) }
+        .apply { if (font.isNotEmpty() && kind.hasFont) put("fn", font) }
 
     companion object {
         val NO_SPANS = IntArray(0)
@@ -350,7 +444,7 @@ class TextBox(
             parseColor(o.getString("c")), o.getString("s"), TextKind.of(o.optString("kind")), o.optString("lang"),
             o.optJSONArray("st")?.let { a -> IntArray(a.length()) { a.getInt(it) } } ?: NO_SPANS,
             TableStyle.fromJson(o.optJSONObject("tb")),
-            o.optDouble("w", 0.0).toFloat(), o.optString("fn", ""),
+            o.optDouble("w", 0.0).toFloat(), o.optString("fn", if (TextKind.of(o.optString("kind")).hasFont) "" else FontLib.SANS),
         )
     }
 }
@@ -535,15 +629,27 @@ class PageSnap(
     fun marginsDiffer(o: PageSnap) = !m.contentEquals(o.m) || paper != o.paper || sides != o.sides
 }
 
-/** Notizen einer Seite ([w] × [h], wie angezeigt) um 90° im Uhrzeigersinn mitdrehen: (x, y) -> (h - y, x). Texte und Bilder bleiben aufrecht. */
+/**
+ * Notizen einer Seite ([w] × [h], wie angezeigt) um 90° im Uhrzeigersinn mitdrehen: (x, y) -> (h - y, x). Texte und Bilder bleiben
+ * aufrecht, Markierungen auf getipptem Text also auch.
+ */
 internal fun PageInk.turn(w: Float, h: Float) {
     val ns = strokes.map { s ->
         val pts = FloatArray(3 * s.n)
         for (k in 0 until s.n) { pts[3 * k] = h - s.y(k); pts[3 * k + 1] = s.x(k); pts[3 * k + 2] = s.w(k) }
         Stroke(s.tool, s.color, pts, s.n, s.shape, s.fill, s.dash)
     }
-    val nt = texts.map { t -> val b = t.bounds(); t.at(h - b.centerY() - b.width() / 2, b.centerX() - b.height() / 2) }
+    val own = HashMap<Highlight, Pair<Float, Float>>()
+    val nt = texts.map { t ->
+        val b = t.bounds()
+        val n = t.at(h - b.centerY() - b.width() / 2, b.centerX() - b.height() / 2)
+        // ein breites Feld ragte sonst über die neue Seite (h × w) hinaus; was im Rand stand, bleibt im Rand
+        val nu = if (RectF(-0.5f, -0.5f, w + 0.5f, h + 0.5f).contains(b)) n.inside(RectF(0f, 0f, h, w)) else n
+        highlightsIn(this, listOf(t)).forEach { own.getOrPut(it) { nu.x - t.x to nu.y - t.y } }
+        nu
+    }
     val nh = highlights.map { hl ->
+        own[hl]?.let { (dx, dy) -> return@map hl.translated(dx, dy) }
         val q = FloatArray(hl.rects.size)
         for (k in 0..q.size - 4 step 4) { q[k] = h - hl.rects[k + 3]; q[k + 1] = hl.rects[k]; q[k + 2] = h - hl.rects[k + 1]; q[k + 3] = hl.rects[k + 2] }
         Highlight(q, hl.color, hl.text, hl.kind)
@@ -810,6 +916,8 @@ class History(private val limit: Int = 200) {
     private var openLayout: List<PageRef>? = null
     private var openPaper: Paper? = null
 
+    /** Der letzte Schritt (nur zum Vergleichen: kam seither einer dazu?). */
+    val last: Any? get() = undo.lastOrNull()
     val canUndo get() = undo.isNotEmpty()
     val canRedo get() = redo.isNotEmpty()
 

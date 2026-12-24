@@ -91,7 +91,7 @@ object Elements {
             }
             if (s.n == 1) { p.strokeWidth = max(s.w(0), 1.2f / k); cv.drawPoint(s.x(0), s.y(0), p) }
         }
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        val fill = TextLayout.paint()
         // Markierungen in den ausgewählten Textfeldern mit zeigen
         for (h in c.highlights) {
             fill.color = (h.color and 0xFFFFFF) or 0x66000000
@@ -107,7 +107,7 @@ object Elements {
         for (t in c.texts) runCatching {
             val l = TextLayout.layout(t)
             cv.save(); cv.translate(t.x, t.y)
-            for (r in l.runs) { fill.color = if (r.color != 0) r.color else t.color; fill.textSize = r.size; fill.typeface = if (r.mono) Fonts.mono else Fonts.sans; cv.drawText(r.text, r.x, r.y, fill) }
+            for (r in l.runs) { fill.color = if (r.color != 0) r.color else t.color; fill.textSize = r.size; fill.typeface = if (r.mono) Fonts.mono else FontLib.typeface(t.font); fill.textScaleX = r.k; cv.drawText(r.text, r.x, r.y, fill) }
             for (r in l.rules) cv.drawRect(r.x0, r.y - r.t / 2, r.x1, r.y + r.t / 2, fill)
             cv.restore()
         }

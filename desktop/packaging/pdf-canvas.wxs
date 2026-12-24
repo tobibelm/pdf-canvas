@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Windows-Installer (WiX 3.14, gebaut von package.sh). Eine MSI für beide Wege:
+    „Nur für mich“       ohne Administratorrechte, unter %LOCALAPPDATA%
+    „Für alle Benutzer“  in C:\Programme, Windows fragt nach Administratorrechten
+  Warum nicht die MSI von jpackage (so waren 0.42.0 und 0.43.0): Sie kann nur einen der beiden Wege, löscht beim Entfernen UND beim Update den
+  ganzen Installationsordner samt fremder Dateien und überschreibt, welches Programm PDFs öffnet.
+  Prüfen: packaging/msi-test.ps1
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="PDF Canvas" Manufacturer="PDF Canvas" Version="$(var.V)" Language="1031" Codepage="1252" UpgradeCode="6f1c2b7e-4d3a-4e8b-9a51-2c7d0e5f8a13">
+    <Package InstallerVersion="500" Compressed="yes" Platform="x64" Languages="1031" SummaryCodepage="1252" Description="PDF-Annotator: Skripte beschriften, Rand dazu, rechnen" />
+    <Media Id="1" Cabinet="Data.cab" EmbedCab="yes" />
+    <Condition Message="PDF Canvas braucht Windows 10 oder neuer.">Installed OR VersionNT &gt;= 603</Condition>
+
+    <!-- Beide Wege in einer MSI (Windows Installer 5): so beginnt sie „nur für mich“; ScopeDlg oder eine vorhandene Fassung in „Programme“ schaltet um. -->
+    <Property Id="ALLUSERS" Value="2" Secure="yes" />
+    <Property Id="MSIINSTALLPERUSER" Value="1" Secure="yes" />
+    <Property Id="INSTALLDIR" Secure="yes" />
+
+    <!-- Erst prüfen (Platz, laufendes Programm), dann die alte Fassung ganz entfernen, dann die neue installieren. Nicht in einem Rutsch
+         (afterInstallInitialize): Ohne Administratorrechte kann Windows die alte Fassung nicht wieder eintragen, wenn die neue scheitert; danach
+         ging weder Entfernen noch Installieren. „amus“, damit auch eine Fassung mit älterem Java vollständig ankommt (sonst lässt Windows die Datei weg). -->
+    <MajorUpgrade AllowDowngrades="yes" Schedule="afterInstallValidate" />
+    <Property Id="REINSTALLMODE" Value="amus" />
+
+    <!-- Wo es schon installiert ist: Updates bleiben in diesem Ordner (0.42.0 und 0.43.0 haben ihn sich unter einem eigenen Namen gemerkt). -->
+    <Property Id="MACHINEDIR" Secure="yes"><RegistrySearch Id="MachineDir" Root="HKLM" Key="Software\PDF Canvas" Name="InstallDir" Type="raw" Win64="yes" /></Property>
+    <Property Id="USERDIR" Secure="yes"><RegistrySearch Id="UserDir" Root="HKCU" Key="Software\PDF Canvas" Name="InstallDir" Type="raw" /></Property>
+    <Property Id="USERDIR43" Secure="yes"><RegistrySearch Id="UserDir43" Root="HKCU" Key="Software\PDF Canvas\PDF Canvas\0.43.0" Name="RM_RF48431AECBD69377EA800D62616352F20" Type="raw" /></Property>
+    <Property Id="USERDIR42" Secure="yes"><RegistrySearch Id="UserDir42" Root="HKCU" Key="Software\PDF Canvas\PDF Canvas\0.42.0" Name="RM_RF48431AECBD69377EA800D62616352F20" Type="raw" /></Property>
+    <CustomAction Id="UserDirFrom43" Property="USERDIR" Value="[USERDIR43]" />
+    <CustomAction Id="UserDirFrom42" Property="USERDIR" Value="[USERDIR42]" />
+    <CustomAction Id="UserDirDefault" Property="USERDIR" Value="[LocalAppDataFolder]PDF Canvas\" />
+    <CustomAction Id="MachineDirDefault" Property="MACHINEDEFAULT" Value="[%ProgramW6432]\PDF Canvas\" />
+    <CustomAction Id="ToMachine" Property="ALLUSERS" Value="1" />
+    <CustomAction Id="NotPerUser" Property="MSIINSTALLPERUSER" Value="{}" />
+    <CustomAction Id="DirMachineOld" Property="INSTALLDIR" Value="[MACHINEDIR]" />
+    <CustomAction Id="DirUser" Property="INSTALLDIR" Value="[USERDIR]" />
+
+    <!-- 0.42.0 und 0.43.0 löschen beim Entfernen ihren ganzen Ordner. Welcher das ist, lesen sie aus diesem Wert; ohne ihn entfernen sie nur ihre eigenen
+         Dateien (und vergessen dabei ihre Marke app\.package). -->
+    <CustomAction Id="KeepForeignCmd" Property="WixQuietExec64CmdLine" Value="&quot;[System64Folder]cmd.exe&quot; /c del /q &quot;[USERDIR]app\.package&quot; &amp; for %v in (0.42.0 0.43.0) do reg delete &quot;HKCU\Software\PDF Canvas\PDF Canvas\%v&quot; /v RM_RF48431AECBD69377EA800D62616352F20 /f" />
+    <CustomAction Id="KeepForeign" BinaryKey="WixCA" DllEntry="WixQuietExec64" Execute="immediate" Return="ignore" />
+    <!-- Wechsel zu „alle Benutzer“: Windows ersetzt nur Fassungen derselben Art. Die eigene wird darum danach entfernt, ohne ein laufendes Programm zu beenden. -->
+    <CustomAction Id="OldUser" Property="OLDUSER" Value="[WIX_UPGRADE_DETECTED]" />
+    <CustomAction Id="RemoveOldUser" Directory="TARGETDIR" ExeCommand="&quot;[System64Folder]msiexec.exe&quot; /x [OLDUSER] /qn /norestart MSIRESTARTMANAGERCONTROL=Disable" Execute="immediate" Return="ignore" />
+
+    <Property Id="ARPPRODUCTICON" Value="App.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/tobibelm/pdf-canvas" />
+    <Icon Id="App.ico" SourceFile="pdf-canvas.ico" />
+    <CustomAction Id="ArpLocation" Property="ARPINSTALLLOCATION" Value="[INSTALLDIR]" />
+
+    <InstallUISequence>
+      <!-- Erst nachsehen, dann entscheiden, dann alte Fassungen derselben Art suchen -->
+      <AppSearch Before="FindRelatedProducts" />
+      <Custom Action="ToMachine" After="AppSearch">MACHINEDIR AND NOT Installed</Custom>
+      <Custom Action="NotPerUser" After="ToMachine">MACHINEDIR AND NOT Installed</Custom>
+      <Custom Action="OldUser" After="FindRelatedProducts">WIX_UPGRADE_DETECTED AND ALLUSERS&lt;&gt;1</Custom>
+      <Custom Action="UserDirFrom43" After="OldUser">NOT USERDIR AND USERDIR43</Custom>
+      <Custom Action="UserDirFrom42" After="UserDirFrom43">NOT USERDIR AND USERDIR42</Custom>
+      <Custom Action="UserDirDefault" After="UserDirFrom42">NOT USERDIR</Custom>
+      <Custom Action="MachineDirDefault" After="UserDirDefault">1</Custom>
+      <Custom Action="DirMachineOld" After="MachineDirDefault">NOT INSTALLDIR AND NOT Installed AND MACHINEDIR</Custom>
+      <Custom Action="DirUser" After="DirMachineOld">NOT INSTALLDIR AND NOT Installed</Custom>
+      <Custom Action="KeepForeignCmd" After="ExecuteAction">OLDUSER AND ALLUSERS=1</Custom>
+      <Custom Action="KeepForeign" After="KeepForeignCmd">OLDUSER AND ALLUSERS=1</Custom>
+      <Custom Action="RemoveOldUser" After="KeepForeign">OLDUSER AND ALLUSERS=1</Custom>
+    </InstallUISequence>
+    <InstallExecuteSequence>
+      <!-- Dasselbe ohne Fenster (msiexec /qn): die Ordner müssen feststehen, bevor Windows rechnet -->
+      <Custom Action="UserDirFrom43" After="AppSearch">NOT USERDIR AND USERDIR43</Custom>
+      <Custom Action="UserDirFrom42" After="UserDirFrom43">NOT USERDIR AND USERDIR42</Custom>
+      <Custom Action="UserDirDefault" After="UserDirFrom42">NOT USERDIR</Custom>
+      <Custom Action="DirMachineOld" After="UserDirDefault">NOT INSTALLDIR AND NOT Installed AND ALLUSERS=1 AND MACHINEDIR</Custom>
+      <Custom Action="DirUser" After="DirMachineOld">NOT INSTALLDIR AND NOT Installed AND ALLUSERS&lt;&gt;1</Custom>
+      <Custom Action="ArpLocation" After="CostFinalize">NOT Installed</Custom>
+      <Custom Action="KeepForeignCmd" Before="KeepForeign">WIX_UPGRADE_DETECTED</Custom>
+      <Custom Action="KeepForeign" Before="InstallValidate">WIX_UPGRADE_DETECTED</Custom>
+    </InstallExecuteSequence>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder"><Directory Id="INSTALLDIR" Name="PDF Canvas" /></Directory>
+      <Directory Id="ProgramMenuFolder"><Directory Id="MenuDir" Name="PDF Canvas" /></Directory>
+      <Directory Id="DesktopFolder" />
+    </Directory>
+
+    <!-- HKMU = HKLM bei „alle Benutzer“, sonst HKCU -->
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="Eintraege" Guid="5d0a2f9b-7c41-4a53-9d0e-1b8f6c2e7a34">
+        <RegistryKey Root="HKMU" Key="Software\PDF Canvas"><RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" /></RegistryKey>
+        <!-- „Öffnen mit“ für PDFs, ohne das eingestellte Programm zu verdrängen. Die Kennung ist die von 0.42.0: Wer PDF Canvas als Standard gewählt hat, behält es. -->
+        <RegistryKey Root="HKMU" Key="Software\Classes\progid624b3589e3733859b76583f6ec89da11">
+          <RegistryValue Type="string" Value="PDF-Dokument" />
+          <RegistryValue Key="DefaultIcon" Type="string" Value="[INSTALLDIR]PDF Canvas.exe,0" />
+          <RegistryValue Key="shell\open" Type="string" Value="Mit PDF Canvas öffnen" />
+          <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[INSTALLDIR]PDF Canvas.exe&quot; &quot;%1&quot;" />
+        </RegistryKey>
+        <RegistryValue Root="HKMU" Key="Software\Classes\.pdf\OpenWithProgids" Name="progid624b3589e3733859b76583f6ec89da11" Type="string" Value="" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="MenuDir">
+      <Component Id="Startmenue" Guid="c3e7b1d4-0f52-4c86-8a19-6e4d9b7f2c05">
+        <Shortcut Id="Startmenue" Name="PDF Canvas" Target="[INSTALLDIR]PDF Canvas.exe" WorkingDirectory="INSTALLDIR" />
+        <RemoveFolder Id="MenuDir" On="uninstall" />
+        <RegistryValue Root="HKMU" Key="Software\PDF Canvas" Name="Startmenue" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="Desktop" Guid="8b6f4a20-93de-4b17-b5c8-2a7e1d0c5f69">
+        <Shortcut Id="Desktop" Name="PDF Canvas" Target="[INSTALLDIR]PDF Canvas.exe" WorkingDirectory="INSTALLDIR" />
+        <RegistryValue Root="HKMU" Key="Software\PDF Canvas" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <Feature Id="Alles" Title="PDF Canvas" Level="1">
+      <ComponentGroupRef Id="Files" /><!-- von heat aus dem App-Image -->
+      <ComponentRef Id="Eintraege" /><ComponentRef Id="Startmenue" /><ComponentRef Id="Desktop" />
+    </Feature>
+
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+    <Property Id="SCOPE" Value="user" />
+    <WixVariable Id="WixUIDialogBmp" Value="msi-seite.jpg" />
+    <WixVariable Id="WixUIBannerBmp" Value="msi-kopf.jpg" />
+    <UI>
+      <UIRef Id="WixUI_InstallDir" />
+      <Dialog Id="ScopeDlg" Width="370" Height="270" Title="!(loc.InstallDirDlg_Title)">
+        <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="290" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Für wen installieren?" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Davon hängt der Ordner ab." />
+        <Control Id="Scope" Type="RadioButtonGroup" X="20" Y="60" Width="330" Height="74" Property="SCOPE">
+          <RadioButtonGroup Property="SCOPE">
+            <RadioButton Value="user" X="0" Y="0" Width="320" Height="16" Text="&amp;Nur für mich" />
+            <RadioButton Value="machine" X="0" Y="54" Width="320" Height="16" Text="Für &amp;alle Benutzer dieses PCs" />
+          </RadioButtonGroup>
+        </Control>
+        <Control Id="UserText" Type="Text" X="33" Y="77" Width="315" Height="30" NoPrefix="yes" Text="Ohne Administratorrechte, in [USERDIR]" />
+        <Control Id="MachineText" Type="Text" X="33" Y="131" Width="315" Height="30" NoPrefix="yes" Text="In „Programme“ ([MACHINEDEFAULT]). Windows fragt dabei nach Administratorrechten." />
+        <Control Id="OldText" Type="Text" X="33" Y="158" Width="315" Height="24" NoPrefix="yes" Hidden="yes" Text="Die Fassung, die es schon nur für dich gibt, wird danach entfernt.">
+          <Condition Action="show">OLDUSER</Condition>
+        </Control>
+        <Control Id="Notes" Type="Text" X="20" Y="196" Width="330" Height="30" NoPrefix="yes" Text="Die Notizen liegen getrennt vom Programm. Sie bleiben beim Installieren, Aktualisieren und Entfernen immer erhalten." />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)"><Publish Event="NewDialog" Value="WelcomeDlg">1</Publish></Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Property="ALLUSERS" Value="{}" Order="1">SCOPE="user"</Publish>
+          <Publish Property="MSIINSTALLPERUSER" Value="1" Order="2">SCOPE="user"</Publish>
+          <Publish Property="WIX_UPGRADE_DETECTED" Value="[OLDUSER]" Order="3">SCOPE="user"</Publish>
+          <Publish Property="INSTALLDIR" Value="[USERDIR]" Order="4">SCOPE="user"</Publish>
+          <Publish Property="ALLUSERS" Value="1" Order="5">SCOPE="machine"</Publish>
+          <Publish Property="MSIINSTALLPERUSER" Value="{}" Order="6">SCOPE="machine"</Publish>
+          <Publish Property="WIX_UPGRADE_DETECTED" Value="{}" Order="7">SCOPE="machine"</Publish>
+          <Publish Property="INSTALLDIR" Value="[MACHINEDEFAULT]" Order="8">SCOPE="machine"</Publish>
+          <Publish Event="NewDialog" Value="InstallDirDlg" Order="9">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)"><Publish Event="SpawnDialog" Value="CancelDlg">1</Publish></Control>
+      </Dialog>
+      <!-- Reihenfolge der Seiten (die Lizenzseite von WixUI_InstallDir entfällt); liegt es schon in „Programme“, wird genau das aktualisiert -->
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="ScopeDlg" Order="6">NOT Installed AND NOT MACHINEDIR</Publish>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="6">NOT Installed AND MACHINEDIR</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="ScopeDlg" Order="6">NOT MACHINEDIR</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="6">MACHINEDIR</Publish>
+      <!-- „C:\Programme“ oder „Dokumente“ gewählt: in einen eigenen Unterordner statt lose dazwischen -->
+      <Publish Dialog="InstallDirDlg" Control="Next" Property="INSTALLDIR" Value="[INSTALLDIR]PDF Canvas\" Order="5">NOT (INSTALLDIR ~&gt;&lt; "canvas")</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="SetTargetPath" Value="INSTALLDIR" Order="6">1</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="7">WIXUI_INSTALLDIR_VALID="1"</Publish>
+    </UI>
+  </Product>
+</Wix>

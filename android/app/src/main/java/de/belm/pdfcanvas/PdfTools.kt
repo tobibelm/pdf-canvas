@@ -2,6 +2,7 @@ package de.belm.pdfcanvas
 
 import android.content.Context
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.LayerUtility
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
@@ -12,12 +13,22 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
 import com.tom_roush.pdfbox.util.Matrix
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import com.tom_roush.pdfbox.pdmodel.interactive.action.PDAction
+import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDDestination
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDNamedDestination
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDField
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDVariableText
 import java.io.File
 import kotlin.math.max
 import kotlin.math.min
@@ -89,8 +100,7 @@ object PdfTools {
             val out = File.createTempFile("part", ".pdf", ctx.cacheDir)
             try {
                 open(ctx, src).use { doc ->
-                    // von hinten löschen: Seitenreihenfolge der Auswahl bleibt wie im Original
-                    for (i in doc.numberOfPages - 1 downTo 0) if (i !in want) doc.removePage(i)
+                    PdfExporter.keepPages(doc, want)
                     doc.save(out)
                 }
                 made(idx, out)
@@ -105,10 +115,23 @@ object PdfTools {
             val m = PDFMergerUtility()
             val parts = ArrayList<PDDocument>()
             try {
-                for (f in files) m.appendDocument(all, open(ctx, f).also { parts.add(it) })
+                for (f in files) m.appendDocument(all, open(ctx, f).also { parts.add(it); resolveNames(it) })
                 all.save(out)
             } finally { parts.forEach { runCatching { it.close() } } }
         }
+    }
+
+    /** Sprungziele mit Namen in feste Seiten wandeln: LaTeX nennt sie in jedem Skript gleich („section.1“) – zusammengefügt spränge das eine Inhaltsverzeichnis ins andere Skript. */
+    private fun resolveNames(doc: PDDocument) {
+        val cat = doc.documentCatalog
+        fun page(d: PDDestination?) = (d as? PDNamedDestination)?.let { cat.findNamedDestinationPage(it) }
+        fun fix(a: PDAction?) { if (a is PDActionGoTo) page(a.destination)?.let { a.destination = it } }
+        fun walk(n: PDOutlineNode) {
+            for (i in n.children()) { runCatching { page(i.destination)?.let { i.destination = it }; fix(i.action) }; walk(i) }
+        }
+        cat.documentOutline?.let { walk(it) }
+        for (p in doc.pages) for (a in p.annotations) if (a is PDAnnotationLink) runCatching { page(a.destination)?.let { a.destination = it }; fix(a.action) }
+        cat.names?.cosObject?.removeItem(COSName.DESTS); cat.cosObject.removeItem(COSName.DESTS)
     }
 
     /** Stufen: längste Bildkante in Pixeln und JPEG-Güte. */
@@ -126,15 +149,18 @@ object PdfTools {
     fun compress(ctx: Context, src: File, out: File, level: Level): Int {
         var changed = 0
         open(ctx, src).use { doc ->
-            val seen = HashSet<Any>()
+            // schon gesehen → sein Ersatz (null = bleibt): dasselbe Bild auf jeder Folie muss auf jeder ersetzt werden, sonst liegt es doppelt in der Datei
+            val done = HashMap<Any, PDImageXObject?>()
             fun walk(res: PDResources?, depth: Int) {
                 if (res == null || depth > 3) return
                 for (name in res.xObjectNames.toList()) {
                     val x = runCatching { res.getXObject(name) }.getOrNull() ?: continue
-                    if (!seen.add(x.cosObject)) continue
+                    if (x.cosObject in done) { done[x.cosObject]?.let { res.put(name, it) }; continue }
+                    done[x.cosObject] = null
                     if (x is PDFormXObject) { walk(x.resources, depth + 1); continue }
                     if (x !is PDImageXObject) continue
                     val repl = runCatching { shrink(doc, x, level) }.getOrNull()?.takeIf { it.cosObject.length < x.cosObject.length } ?: continue
+                    done[x.cosObject] = repl
                     res.put(name, repl)
                     changed++
                 }
@@ -170,9 +196,13 @@ object PdfTools {
     }
 
     /** Handschrift, Markierungen (Anmerkungen) und Formularinhalte in die Seiten zeichnen – beim Einsetzen als Form ([place]) kommt nur der Seiteninhalt mit. */
-    private fun burn(doc: PDDocument) {
-        runCatching { doc.documentCatalog.acroForm?.let { f -> runCatching { f.refreshAppearances() }; f.flatten() } }
-        AnnotImport.flatten(doc, all = true)
+    private fun burn(doc: PDDocument) { burnForm(doc); AnnotImport.flatten(doc, all = true) }
+    private fun burnForm(doc: PDDocument) = runCatching { doc.documentCatalog.acroForm?.let { f -> runCatching { f.refreshAppearances() }; f.flatten() } != null }.getOrDefault(false)
+
+    /** Seite 1 allein mit allem, was [burn] einzeichnet, für die Vorschau: Androids PdfRenderer lässt es weg. false = nichts davon da, [out] bleibt leer. */
+    fun firstPage(ctx: Context, src: File, out: File): Boolean = open(ctx, src).use { sd ->
+        val form = burnForm(sd)
+        PDDocument().use { od -> od.importPage(sd.getPage(0)); (AnnotImport.flatten(od, all = true) || form).also { if (it) od.save(out) } }
     }
 
     /** Seite mit einem Bild. [fitA4]: eingepasst in A4 (quer, wenn das Bild breiter ist; Rand 8 mm), sonst ist die Seite das Bild bei 150 dpi. */
@@ -202,9 +232,12 @@ object PdfTools {
         }
     }
 
-    /** Nur Zeichen, die [font] darstellen kann – alles andere wird „?“ (sonst bricht das Schreiben ab). */
-    private fun safe(font: com.tom_roush.pdfbox.pdmodel.font.PDFont, t: String) =
-        t.map { ch -> if (ch.code >= 32 && runCatching { font.encode(ch.toString()) }.isSuccess) ch else '?' }.joinToString("")
+    /** Eine Zeile Text ([std] als Schrift, was sie nicht kann, aus denen der App; Emojis fallen weg) und ihre Breite. */
+    private class Line(fonts: PdfExporter.DocFonts, std: PDType1Font, t: String, private val size: Float) {
+        private val parts = fonts.pieces(std, t).filter { it.first != null }
+        val width = parts.sumOf { (f, s) -> f!!.getStringWidth(s).toDouble() }.toFloat() / 1000f * size
+        fun show(cs: PDPageContentStream) = parts.forEach { (f, s) -> cs.setFont(f, size); cs.showText(s) }
+    }
 
     /**
      * Seite [idx] als Form einbinden, so wie sie angezeigt wird (mit /Rotate gedreht, ohne Verzerrung).
@@ -280,13 +313,11 @@ object PdfTools {
     /** Text als Wasserzeichen quer über jede Seite ([angle] in Grad, [opacity] 0–1). */
     fun watermark(ctx: Context, src: File, out: File, text: String, size: Float, opacity: Float, angle: Float, only: Set<Int>? = null) {
         open(ctx, src).use { doc ->
-            val font = PDType1Font.HELVETICA_BOLD
             val gs = PDExtendedGraphicsState().apply { nonStrokingAlphaConstant = opacity; strokingAlphaConstant = opacity }
-            val t = safe(font, text)
+            val t = Line(PdfExporter.DocFonts(doc, ctx), PDType1Font.HELVETICA_BOLD, text, size); val tw = t.width
             for ((pi, page) in doc.pages.withIndex()) {
                 if (only != null && pi !in only) continue
                 val box = page.cropBox ?: page.mediaBox
-                val tw = font.getStringWidth(t) / 1000f * size
                 // auf gedrehten Seiten den Winkel mitdrehen, damit der Text so schräg steht wie eingestellt
                 val a = Math.toRadians((angle + rotOf(page)).toDouble())
                 val cx = box.lowerLeftX + box.width / 2; val cy = box.lowerLeftY + box.height / 2
@@ -295,9 +326,9 @@ object PdfTools {
                 PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                     cs.setGraphicsStateParameters(gs)
                     cs.setNonStrokingColor(0.45f, 0.45f, 0.45f)
-                    cs.beginText(); cs.setFont(font, size)
+                    cs.beginText()
                     cs.setTextMatrix(Matrix.getRotateInstance(a, x, y))
-                    cs.showText(t); cs.endText()
+                    t.show(cs); cs.endText()
                 }
             }
             doc.save(out)
@@ -307,15 +338,14 @@ object PdfTools {
     /** Seitenzahlen. [align]: 0 links, 1 Mitte, 2 rechts; [top]: oben statt unten; [format] mit {n} und {N}. */
     fun pageNumbers(ctx: Context, src: File, out: File, format: String, align: Int, top: Boolean, start: Int, size: Float = 10f, only: Set<Int>? = null, skipFirst: Boolean = false) {
         open(ctx, src).use { doc ->
-            val font = PDType1Font.HELVETICA
+            val fonts = PdfExporter.DocFonts(doc, ctx)
             val total = doc.numberOfPages
             for ((i, page) in doc.pages.withIndex()) {
                 if (only != null && i !in only) continue
                 if (skipFirst && i == 0) continue
                 val box = page.cropBox ?: page.mediaBox
                 val rot = rotOf(page)
-                val t = safe(font, format.replace("{n}", (start + i).toString()).replace("{N}", (start + total - 1).toString()))
-                val tw = font.getStringWidth(t) / 1000f * size
+                val t = Line(fonts, PDType1Font.HELVETICA, format.replace("{n}", (start + i).toString()).replace("{N}", (start + total - 1).toString()), size); val tw = t.width
                 val m = 28f
                 // in Anzeige-Koordinaten rechnen (Breite/Höhe je nach Drehung getauscht) und dann in den User-Space abbilden
                 val shownW = if (rot == 90 || rot == 270) box.height else box.width
@@ -325,9 +355,9 @@ object PdfTools {
                 val (x, y) = dispToUser(box, rot, xd, yd)
                 PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                     cs.setNonStrokingColor(0.2f, 0.2f, 0.2f)
-                    cs.beginText(); cs.setFont(font, size)
+                    cs.beginText()
                     cs.setTextMatrix(Matrix.getRotateInstance(Math.toRadians(rot.toDouble()), x, y))
-                    cs.showText(t); cs.endText()
+                    t.show(cs); cs.endText()
                 }
             }
             doc.save(out)
@@ -392,28 +422,44 @@ object PdfTools {
         out
     }
 
-    /** Werte eintragen ([values]: Feldname → Wert, leer = unverändert); [flat]: danach fest einbrennen. */
+    /** Werte eintragen ([values]: Feldname → Wert, leer = Feld leeren; was fehlt, bleibt); [flat]: danach fest einbrennen. */
     fun fillForm(ctx: Context, src: File, out: File, values: Map<String, String>, flat: Boolean) {
         open(ctx, src).use { doc ->
             val form = doc.documentCatalog.acroForm ?: throw IllegalArgumentException(L.t("Keine Formularfelder"))
             form.needAppearances = false
             for ((name, v) in values) {
                 val f = form.getField(name) ?: continue
-                runCatching {
-                    when (f) {
-                        is com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox -> if (v == "on") f.check() else f.unCheck()
-                        is com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice -> {
-                            // angezeigter Text → Exportwert
-                            val i = f.optionsDisplayValues.indexOf(v)
-                            if (v.isNotEmpty()) f.setValue(if (i >= 0 && i < f.optionsExportValues.size) f.optionsExportValues[i] else v)
-                        }
-                        else -> if (v.isNotEmpty() || f.valueAsString.isNotEmpty()) f.setValue(v)
+                fun put() = when (f) {
+                    is com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox -> if (v == "on") f.check() else f.unCheck()
+                    is com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice -> {
+                        // angezeigter Text → Exportwert
+                        val i = f.optionsDisplayValues.indexOf(v)
+                        if (v.isNotEmpty() || f.value.isNotEmpty()) f.setValue(if (i >= 0 && i < f.optionsExportValues.size) f.optionsExportValues[i] else v) else Unit
                     }
+                    else -> if (v.isNotEmpty() || f.valueAsString.isNotEmpty()) f.setValue(v) else Unit
+                }
+                val before = f.valueAsString
+                runCatching { put() }.recoverCatching { widerFont(ctx, doc, form, f); put() }.onFailure {
+                    // nicht „fertig“ melden, wenn etwas Eingetragenes fehlt; Unverändertes (seltsames Feld) hält den Rest nicht auf
+                    if (v != before) throw IllegalArgumentException(L.t("Feld „{0}“ ließ sich nicht ausfüllen – vielleicht ein Zeichen, das die Schrift nicht kennt", f.alternateFieldName?.takeIf { it.isNotBlank() } ?: name))
                 }
             }
             if (flat) form.flatten()
             doc.save(out)
         }
+    }
+
+    /** Die Schrift des Formulars kennt ein Zeichen nicht („č“, „Ω“): das Feld bekommt die eingebettete der App, Größe und Farbe bleiben. */
+    private fun widerFont(ctx: Context, doc: PDDocument, form: PDAcroForm, f: PDField) {
+        val t = f as? PDVariableText ?: return
+        val res = form.defaultResources ?: PDResources().also { form.defaultResources = it }
+        val name = COSName.getPDFName("PdfcSans")
+        if (res.getFont(name) == null) res.put(name, ctx.assets.open(Fonts.SANS_ASSET).use { PDType0Font.load(doc, it, false) })
+        val da = t.defaultAppearance.orEmpty()
+        val re = Regex("/\\S+(\\s+[\\d.]+\\s+Tf)")
+        t.defaultAppearance = if (re.containsMatchIn(da)) re.replace(da, "/PdfcSans$1") else "/PdfcSans 0 Tf 0 g"
+        // eigene Angabe am einzelnen Kästchen ginge sonst vor
+        for (w in t.widgets) if (w.cosObject !== t.cosObject) w.cosObject.removeItem(COSName.DA)
     }
 
     /** Formulare und/oder Anmerkungen fest in die Seiten einbrennen. */
@@ -431,19 +477,27 @@ object PdfTools {
         open(ctx, src).use { doc -> doc.save(out) }
     }
 
-    /** Seiten auf Blättern anordnen: 2 (quer) oder 4 je A4-Blatt. */
+    /** A4-Blatt für mehrere Seiten: Lage und Aufteilung. */
+    class Sheet(val w: Float, val h: Float, val cols: Int, val rows: Int)
+
+    /** Quer liegende Folien ([wide]) stehen zu zweit übereinander und zu viert auf einem Querblatt – sonst bliebe das halbe Blatt leer. */
+    fun sheet(perSheet: Int, wide: Boolean): Sheet {
+        val cols = if (perSheet == 2 && wide) 1 else 2
+        return if (wide == (perSheet == 4)) Sheet(842f, 595f, cols, perSheet / cols) else Sheet(595f, 842f, cols, perSheet / cols)
+    }
+
+    /** Seiten auf Blättern anordnen: 2 oder 4 je A4-Blatt; das Blatt richtet sich nach der Mehrzahl der Seiten. */
     fun nUp(ctx: Context, src: File, out: File, perSheet: Int) {
         open(ctx, src).use { sd ->
             burn(sd)
             PDDocument().use { od ->
                 val lu = LayerUtility(od)
-                val land = perSheet == 2
-                val sheet = if (land) PDRectangle(842f, 595f) else PDRectangle(595f, 842f)
-                val cols = 2; val rows = if (land) 1 else 2
-                val cw = sheet.width / cols; val ch = sheet.height / rows
+                val wide = sd.pages.count { p -> (p.cropBox.width > p.cropBox.height) == (p.rotation % 180 == 0) } * 2 > sd.numberOfPages
+                val sh = sheet(perSheet, wide); val cols = sh.cols; val rows = sh.rows
+                val cw = sh.w / cols; val ch = sh.h / rows
                 var i = 0
                 while (i < sd.numberOfPages) {
-                    val page = PDPage(sheet); od.addPage(page)
+                    val page = PDPage(PDRectangle(sh.w, sh.h)); od.addPage(page)
                     PDPageContentStream(od, page).use { cs ->
                         for (k in 0 until perSheet) {
                             val idx = i + k

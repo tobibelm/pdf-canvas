@@ -217,8 +217,14 @@ internal fun DocumentView.startInk(e: MotionEvent, idx: Int) {
                 else -> Mode.MOVE_SEL
             }
         }
-        // neben der Seite angesetzt: Strich beginnt, sobald der Stift die Seite erreicht (moveInk)
-        p < 0 -> if (tool == Tool.PEN || tool == Tool.MARKER) Mode.DRAW else Mode.NONE
+        // neben der Seite angesetzt: es beginnt, sobald der Stift die Seite erreicht (moveInk)
+        p < 0 -> when (tool) {
+            Tool.PEN, Tool.MARKER -> Mode.DRAW
+            Tool.LASSO -> Mode.LASSO
+            Tool.SHAPE, Tool.TAPE -> Mode.SHAPE
+            Tool.HILITE, Tool.UNDERLINE -> Mode.HILITE
+            else -> Mode.NONE
+        }
         tool == Tool.LASSO -> Mode.LASSO
         tool == Tool.SHAPE || tool == Tool.TAPE -> Mode.SHAPE
         tool == Tool.TEXT -> Mode.TEXT_TAP
@@ -236,23 +242,16 @@ internal fun DocumentView.startInk(e: MotionEvent, idx: Int) {
     when (mode) {
         Mode.ERASE -> { if (p >= 0) history.touch(d, pid(p)); eraseAt(sx, sy) }
         Mode.DRAW -> if (p >= 0) beginStroke(e, idx, sx, sy)
-        Mode.SHAPE -> {
-            shapeX0 = localX(sx, p); shapeY0 = localY(sy, p)
-            cur = if (tool == Tool.TAPE) Stroke(Tool.TAPE, cfg.tape.color) else Stroke(Tool.PEN, cfg.shape.color, cfg.shapeKind, if (cfg.shapeKind.closed) cfg.shapeFill else 0, cfg.shapeDash)
-            buildShape(shapeX0, shapeY0)
-        }
-        Mode.LASSO -> {
-            lassoN = 0
-            addLasso(localX(sx, p), localY(sy, p))
-        }
+        Mode.SHAPE, Mode.LASSO, Mode.HILITE -> if (p >= 0) beginOnPage(sx, sy)
         Mode.MOVE_SEL -> { selDx = 0f; selDy = 0f; dragRawX = e.getRawX(idx); dragRawY = e.getRawY(idx) }
         Mode.RESIZE_SEL -> sel?.let { s ->
             val hp = handlePoints(s)
-            // Ecke: Gegenecke ist der Anker; Seitenmitte: gegenüberliegende Seite
+            // Ecke: Gegenecke ist der Anker; Seitenmitte: gegenüberliegende Seite (die des Elements, sonst wanderte sie mit)
             val opp = if (pendingHandle < 4) (pendingHandle + 2) % 4 else 4 + (pendingHandle - 4 + 2) % 4
             val o = hp[pendingHandle]; val a = hp[opp]
             selAxis = when (pendingHandle) { 5, 7 -> 1; 4, 6 -> 2; else -> 0 }
-            selOx = o.first; selOy = o.second; selAx = a.first; selAy = a.second; selK = 1f
+            selOx = o.first; selOy = o.second; selK = 1f
+            selAx = a.first.coerceIn(s.bounds.left, s.bounds.right); selAy = a.second.coerceIn(s.bounds.top, s.bounds.bottom)
         }
         Mode.END_SEL -> sel?.let { s ->
             endIdx = pendingHandle - 10
@@ -265,14 +264,24 @@ internal fun DocumentView.startInk(e: MotionEvent, idx: Int) {
             rebuildEndPreview(s)
         }
         Mode.CROP_SEL -> sel?.let { s -> cropEdge = pendingHandle - 20; cropPreview = s.images[0] }
-        Mode.HILITE -> {
-            hiStart = nearestChar(localX(sx, p), localY(sy, p))
-            hiEnd = hiStart
-            hiRects = hiliteRects(hiStart, hiEnd)
-        }
         else -> Unit
     }
     invalidate()
+}
+
+/** Form, Lasso oder Markierung auf [inkPage] anfangen: beim Aufsetzen oder sobald der Stift von außen die Seite erreicht. */
+private fun DocumentView.beginOnPage(sx: Float, sy: Float) {
+    val x = localX(sx, inkPage); val y = localY(sy, inkPage)
+    when (mode) {
+        Mode.SHAPE -> {
+            shapeX0 = x; shapeY0 = y
+            cur = if (tool == Tool.TAPE) Stroke(Tool.TAPE, cfg.tape.color) else Stroke(Tool.PEN, cfg.shape.color, cfg.shapeKind, if (cfg.shapeKind.closed) cfg.shapeFill else 0, cfg.shapeDash)
+            buildShape(x, y)
+        }
+        Mode.LASSO -> { lassoN = 0; addLasso(x, y) }
+        Mode.HILITE -> { hiStart = nearestChar(x, y); hiEnd = hiStart; hiRects = hiliteRects(hiStart, hiEnd) }
+        else -> Unit
+    }
 }
 
 /** Strich auf [inkPage] anfangen: beim Aufsetzen oder sobald der Stift von außen die Seite erreicht. */
@@ -308,6 +317,14 @@ internal fun DocumentView.moveInk(e: MotionEvent) {
             inkPage = p; lastSx = sx; lastSy = sy
             beginStroke(e, idx, sx, sy)
             if (!frontActive) invalidate()
+            return
+        }
+        Mode.LASSO, Mode.SHAPE, Mode.HILITE -> {
+            val p = pageAtScreen(sx, sy)
+            if (p < 0) return
+            inkPage = p; downX = sx; downY = sy; lastSx = sx; lastSy = sy
+            if (mode == Mode.HILITE) mode = startHilite(p)
+            beginOnPage(sx, sy); invalidate()
             return
         }
         Mode.ERASE, Mode.MOVE_SEL, Mode.RESIZE_SEL, Mode.END_SEL, Mode.CROP_SEL -> Unit
@@ -392,7 +409,8 @@ internal fun DocumentView.moveInk(e: MotionEvent) {
             listener?.onSelectionDrag(dragRawX, dragRawY, false)
         }
         Mode.HILITE -> {
-            val n = nearestChar(localX(sx, inkPage), localY(sy, inkPage), hiGroup.getOrNull(hiStart))
+            val lx = localX(sx, inkPage); val ly = localY(sy, inkPage)
+            val n = markEnd(hiChars, hiEnd, nearestChar(lx, ly, hiGroup.getOrNull(hiStart)), lx, ly) { hiGroup.getOrElse(it) { -1 } }
             if (n != hiEnd) { hiEnd = n; hiRects = hiliteRects(hiStart, hiEnd) }
         }
         Mode.TEXT_TAP -> Unit
@@ -591,7 +609,7 @@ internal fun DocumentView.finishInk() {
             if (frontActive) overlay?.endStroke()
         }
         Mode.ERASE -> if (d != null) changed(emptyList())
-        Mode.LASSO -> finishLasso()
+        Mode.LASSO -> if (inkPage >= 0) finishLasso()
         // ins andere Fenster gezogen? Dann hat die Activity sie dort abgelegt
         Mode.MOVE_SEL -> {
             stopEdgeScroll()
@@ -782,12 +800,14 @@ internal fun DocumentView.textTapAt(p: Int, sx: Float, sy: Float) {
     if (p < 0) return
     val lx = localX(sx, p); val ly = localY(sy, p)
     val tol = max(4f, 12f * density / scale)
+    // so nah wie in tapSelect: dazwischen wurde weder ausgewählt noch ein neues Feld angelegt
+    val near = 9f * density / scale
     val dr = draft
     if (dr != null && draftPage == p && dr.bounds().apply { inset(-tol, -tol) }.contains(lx, ly)) {
         // in den gerade getippten Text: nur den Cursor setzen
         listener?.onDraftCursor(draftIndexAt(dr, lx, ly))
     } else {
-        val hit = doc?.peek(pid(p))?.texts?.lastOrNull { it !== draftHides && it.bounds().apply { inset(-tol, -tol) }.contains(lx, ly) }
+        val hit = doc?.peek(pid(p))?.texts?.lastOrNull { it !== draftHides && it.bounds().apply { inset(-near, -near) }.contains(lx, ly) }
         // vorhandenes Feld: erst auswählen (verschieben, Größe), nochmal antippen = bearbeiten
         if (hit != null) { tapSelect(sx, sy); return }
         listener?.onTextRequest(p, lx, ly - cfg.textSizePt * 0.6f, null)

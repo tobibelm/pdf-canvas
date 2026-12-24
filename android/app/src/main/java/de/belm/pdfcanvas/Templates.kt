@@ -43,6 +43,10 @@ object Templates {
             ctx.contentResolver.openInputStream(uri).use { input -> requireNotNull(input) { L.t("Datei lässt sich nicht öffnen") }; f.outputStream().use { input.copyTo(it) } }
             // prüfen, dass es eine lesbare PDF ist
             ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { PdfRenderer(it).use { r -> require(r.pageCount > 0) { L.tc("Leere PDF", "error") } } }
+            // in der App gezeichnete Vorlage: Handschrift steht dort als Anmerkung, die weder PdfRenderer noch der Export als Hintergrund zeichnet
+            val burned = File(f.path + ".tmp")
+            runCatching { if (PdfTools.firstPage(ctx, f, burned)) burned.copyTo(f, overwrite = true) }
+            burned.delete()
         } catch (e: Throwable) {
             f.delete(); throw e
         }

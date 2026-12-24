@@ -109,14 +109,14 @@ class StressTest {
     @Test fun charsMatchThePicture() {
         for ((n, make) in listOf<Pair<String, (PDPage) -> Unit>>("plain" to {}, "rot90" to { it.rotation = 90 }, "rot180" to { it.rotation = 180 }, "rot270" to { it.rotation = 270 },
             "crop" to { it.cropBox = PDRectangle(50f, 100f, 400f, 500f) }, "crop90" to { it.cropBox = PDRectangle(50f, 100f, 400f, 500f); it.rotation = 90 })) {
-            val p = PdfPages(pdf("c-$n.pdf", 1, make)); val lock = java.util.concurrent.CountDownLatch(1); var cs = emptyList<Pair<Char, java.awt.geom.Rectangle2D.Float>>()
+            val p = PdfPages(pdf("c-$n.pdf", 1, make)); val lock = java.util.concurrent.CountDownLatch(1); var cs = emptyList<de.belm.pdfcanvas.CharBox>()
             p.chars(0) { cs = it; lock.countDown() }; lock.await()
             var img: BufferedImage? = null; while (img == null) { img = p.image(0, 2f) {}; Thread.sleep(20) }
-            val r = cs.first { it.first == 'H' }.second
+            val r = cs.first { it.ch == 'H' }
             var dark = 0
-            for (y in (r.y * 2).toInt()..((r.y + r.height) * 2).toInt()) for (x in (r.x * 2).toInt()..((r.x + r.width) * 2).toInt())
+            for (y in (r.y0 * 2).toInt()..(r.y1 * 2).toInt()) for (x in (r.x0 * 2).toInt()..(r.x1 * 2).toInt())
                 if (x in 0 until img.width && y in 0 until img.height && img.getRGB(x, y) and 0xFF < 120) dark++
-            assertTrue(dark > 20, "$n: H bei $r, dort nur $dark dunkle Punkte (Seite ${p.sizes[0]})")
+            assertTrue(dark > 20, "$n: H bei ${r.x0}, ${r.y0}, dort nur $dark dunkle Punkte (Seite ${p.sizes[0]})")
             p.close()
         }
     }

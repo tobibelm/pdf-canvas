@@ -232,7 +232,7 @@ class Store(private val ctx: Context) {
             // (nur bei echtem Wechsel: ein aus dem Papierkorb zurückgeholter Eintrag behält den gemerkten Stand)
             val old = all.firstOrNull { it.sha == sha }
             if (old != null && old.exportUri != exportUri)
-                ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().remove("exTail_$sha").remove("saveBlocked_$sha").apply()
+                ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().remove("exTail_$sha").remove("saveBlocked_$sha").remove("saveLost_$sha").apply()
             val list = all.filter { it.sha != sha }.toMutableList()
             list.add(0, Recent(uri, name, sha, System.currentTimeMillis(), exportUri))
             writeRecents(list)
@@ -245,7 +245,8 @@ class Store(private val ctx: Context) {
     }
 
     /**
-     * Datei außerhalb der App umbenannt ([new]) oder gelöscht (null): Einträge nachziehen. Trug der Eintrag den alten
+     * Datei außerhalb der App umbenannt ([new]) oder gelöscht (null): Einträge nachziehen. Ein gelöschtes Original gibt es nur
+     * noch als Kopie in der App: der Eintrag zählt dann als eigenes Dokument („local:“). Trug der Eintrag den alten
      * Dateinamen ([oldName]), heißt er jetzt wie die Datei ([newName]) – eigene Namen in der Bibliothek bleiben.
      */
     fun moved(old: String, new: String?, oldName: String? = null, newName: String? = null) {
@@ -256,18 +257,21 @@ class Store(private val ctx: Context) {
             writeRecents(all.map { r ->
                 val name = if (r.uri == old && new != null && oldName != null && newName != null && base(r.name) == base(oldName))
                     (if (newName.endsWith(".pdf", true)) newName else "$newName.pdf") else r.name
-                Recent(if (r.uri == old && new != null) new else r.uri, name, r.sha, r.opened, if (r.exportUri == old) new else r.exportUri)
+                Recent(if (r.uri == old) new ?: "local:$name" else r.uri, name, r.sha, r.opened, if (r.exportUri == old) new else r.exportUri)
             })
         }
     }
 
-    /** Ganzer Ordner umbenannt/verschoben: alle Einträge darunter ([oldPrefix] + „/…“) nachziehen. */
-    fun movedFolder(oldPrefix: String, newPrefix: String) {
+    /**
+     * Ganzer Ordner umbenannt/verschoben: alle Einträge darunter ([oldPrefix] + [sep] + …; Android trennt mit „%2F“) nachziehen.
+     * [newPrefix] null = gelöscht: die Dokumente bleiben, ihr Speicherort dort ist weg (wie bei [moved]).
+     */
+    fun movedFolder(oldPrefix: String, newPrefix: String?, sep: String = "/") {
         synchronized(lock) {
-            fun map(u: String?) = if (u != null && u.startsWith("$oldPrefix/")) newPrefix + u.removePrefix(oldPrefix) else u
+            fun map(u: String?) = if (u != null && u.startsWith(oldPrefix + sep)) newPrefix?.plus(u.removePrefix(oldPrefix)) else u
             val all = recents()
             if (all.none { map(it.uri) != it.uri || map(it.exportUri) != it.exportUri }) return
-            writeRecents(all.map { r -> Recent(map(r.uri)!!, r.name, r.sha, r.opened, map(r.exportUri)) })
+            writeRecents(all.map { r -> Recent(map(r.uri) ?: "local:${r.name}", r.name, r.sha, r.opened, map(r.exportUri)) })
         }
     }
 
@@ -395,7 +399,7 @@ class Store(private val ctx: Context) {
         File(File(ctx.filesDir, "text"), "$sha.sizes").delete()
         File(ctx.cacheDir, "boxes/$sha").deleteRecursively()
         File(ctx.cacheDir, "thumbs").listFiles { _, n -> n.startsWith("r_${sha}_") }?.forEach { it.delete() }
-        ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().remove("pdfDirty_$sha").remove("keepInApp_$sha").remove("ncPulled_$sha").remove("saveBlocked_$sha").apply()
+        ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().remove("pdfDirty_$sha").remove("keepInApp_$sha").remove("ncPulled_$sha").remove("saveBlocked_$sha").remove("saveLost_$sha").apply()
         Nextcloud.dropLink(ctx, sha)
         savedCache.remove(sha)
         // Freigaben der Datei abgeben – für den Eintrag im Papierkorb erst beim endgültigen Löschen (sonst ginge sie
@@ -417,6 +421,10 @@ class Store(private val ctx: Context) {
 
     /** Notizen haben nur diese App als Kopie (kein gespeichertes PDF, keine Nextcloud)? */
     fun notesOnlyHere(r: Recent) = (hasInk(r.sha) || pdfOnlyHere(r)) && r.exportUri == null && Nextcloud.link(ctx, r.sha) == null
+
+    /** Stehen die letzten Änderungen an den Notizen nur in dieser App (gespeicherte PDF bzw. Server sind auf einem älteren Stand)? */
+    fun newerHere(r: Recent) = hasInk(r.sha) && (Nextcloud.link(ctx, r.sha)?.let { inkSavedAt(r.sha) > it.syncedAt }
+        ?: (r.exportUri != null && ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).getBoolean("pdfDirty_${r.sha}", false)))
 
     /** Eigenes Dokument (Foto, Zusammenfügen, Teilen …): die PDF-Kopie in der App ist die einzige, solange nichts gespeichert wurde. */
     fun pdfOnlyHere(r: Recent) = r.uri.startsWith("local:") && r.exportUri == null && Nextcloud.link(ctx, r.sha) == null && pdfFile(r.sha).exists()

@@ -19,7 +19,6 @@ internal val EN_PC: Map<String, String> = mapOf(
     "Datei auf dem Server öffnen …" to "Open file on the server …",
     "Nicht erreichbar" to "Not reachable",
     "Lade vom Server …" to "Loading from the server …",
-    "WebDAV nicht erreichbar" to "WebDAV not reachable",
     "WebDAV ist nicht angemeldet" to "Not signed in to WebDAV",
     "Keine Notizen auf dem Server" to "No notes on the server",
     "Notizen sind hier gesichert" to "Notes are saved here",
@@ -31,7 +30,9 @@ internal val EN_PC: Map<String, String> = mapOf(
     "Abmelden …" to "Sign out …",
     "Von „{0}“ abmelden? Deine Dateien und Notizen bleiben." to "Sign out of “{0}”? Your files and notes stay.",
     "Nicht angemeldet" to "Not signed in",
-    "Offline – zuletzt gesehener Stand" to "Offline – last known state",
+    "zuletzt gesehener Stand" to "last known state",
+    "Bitte mindestens zwei Zeichen eingeben" to "Please type at least two characters",
+    "Drucke …" to "Printing …",
     // Suchen, Inhalt
     "Suche …" to "Searching …",
     "Suchen …" to "Find …",
@@ -75,7 +76,6 @@ internal val EN_PC: Map<String, String> = mapOf(
     "Die Notizen zu „{0}“ kommen in den Papierkorb (Einstellungen oben rechts › Papierkorb) und lassen sich dort zurückholen. Original-PDF und gespeicherte annotierte PDFs bleiben unangetastet." to
         "The notes for “{0}” go to the trash (settings at the top right › Trash) and can be restored there. The original PDF and saved annotated PDFs are not touched.",
     "nicht gefunden" to "not found",
-    "Ordner nicht gefunden" to "Folder not found",
     "Ordner nicht lesbar" to "Folder not readable",
     "Im Explorer öffnen" to "Open in file manager",
     "Aus der Bibliothek entfernen …" to "Remove from library …",

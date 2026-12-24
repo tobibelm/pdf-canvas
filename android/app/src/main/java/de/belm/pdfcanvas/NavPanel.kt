@@ -17,6 +17,7 @@ import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -32,7 +33,6 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode
 import com.tom_roush.pdfbox.text.PDFTextStripper
-import com.tom_roush.pdfbox.text.TextPosition
 import org.json.JSONArray
 import java.io.File
 import java.util.concurrent.Executors
@@ -291,34 +291,7 @@ class DocIndex(private val ctx: Context, private val pdf: File, private val cach
         }
     }
 
-    private fun extract(src: Int): List<CharBox>? {
-        val out = ArrayList<CharBox>()
-        val ok = runCatching {
-            val doc = doc()
-            val strip = object : PDFTextStripper() {
-                override fun writeString(text: String?, positions: MutableList<TextPosition>?) {
-                    positions ?: return
-                    if (out.isNotEmpty()) {
-                        // Wortgrenze als Leerzeichen-Kasten am Ende des vorigen Zeichens
-                        val l = out.last()
-                        out.add(CharBox(l.x1, l.y0, l.x1 + 0.1f, l.y1, ' '))
-                    }
-                    for (tp in positions) {
-                        val h = max(tp.heightDir, tp.fontSizeInPt * 0.7f)
-                        val s = tp.unicode ?: continue
-                        s.forEachIndexed { k, ch ->
-                            val r = displayRect(tp, h * 1.05f, h * 0.28f, k / s.length.toFloat(), (k + 1) / s.length.toFloat()) ?: return@forEachIndexed
-                            out.add(CharBox(r[0], r[1], r[2], r[3], ch))
-                        }
-                    }
-                }
-            }
-            strip.sortByPosition = true
-            strip.startPage = src + 1; strip.endPage = src + 1
-            strip.getText(doc)
-        }.isSuccess
-        return if (ok) out else null
-    }
+    private fun extract(src: Int): List<CharBox>? = runCatching { pageText(doc(), src) }.getOrNull()
 
     fun close() {
         if (closed) return
@@ -329,14 +302,7 @@ class DocIndex(private val ctx: Context, private val pdf: File, private val cach
     }
 }
 
-/**
- * Einheitliche Zeichen für die Suche (NFKC): µ (U+00B5) = μ (U+03BC), Ω (U+2126) = Ω (U+03A9), Ligaturen ﬁ/ﬂ aus LaTeX-PDFs,
- * geschütztes Leerzeichen, ä als ein Zeichen. Gilt für Seitentext und Suchbegriff; der Seitentext wird nur einmal je Seite so gelesen.
- */
-internal fun searchFold(t: String): String = java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFKC)
-
 private val WS = Regex("\\s+")
-private val HYPHEN = Regex("(?<=\\p{Ll})- (?!(und|oder|bzw)\\b)(?=\\p{Ll})")
 
 /** Das Navigations-Panel: Inhalt | Suche | Seiten | Lesezeichen | Notizen. */
 class NavPanel(
@@ -350,8 +316,8 @@ class NavPanel(
     initialQuery: String = "",
     private val onSearchHit: ((String, List<SearchHit>, Int) -> Unit)? = null,
 ) {
-    class SearchHit(val disp: Int, val src: Int, val occIdx: Int, val needle: String, val words: List<String>, val snippet: CharSequence,
-                    /** Treffer in der Handschrift: die erkannte Zeile (Seiten-Koordinaten) statt einer Stelle im PDF-Text. */
+    class SearchHit(val disp: Int, val src: Int, val occIdx: Int, val needle: String, val snippet: CharSequence,
+                    /** Eigener Text: die erkannte Zeile der Handschrift bzw. das getippte Feld (Seiten-Koordinaten) statt einer Stelle im PDF-Text. */
                     val inkRect: android.graphics.RectF? = null)
 
     private val ui = PopupUi(ctx)
@@ -465,17 +431,35 @@ class NavPanel(
         fun run(q: String, fresh: Boolean = true) {
             lastQuery = q
             if (fresh) results.removeAllViews()
-            val texts: Array<out String?> = index.texts ?: index.partial ?: return
-            val reading = if (index.texts == null) L.t(" · lese noch {0} / {1}", readDone, texts.size) else ""
+            // Text der PDF nicht lesbar: die eigenen Notizen lassen sich trotzdem durchsuchen
+            val unreadable = index.texts == null && index.textFailed
+            val texts: Array<out String?> = index.texts ?: index.partial ?: if (unreadable) emptyArray() else return
+            val reading = if (index.texts == null && !unreadable) L.t(" · lese noch {0} / {1}", readDone, texts.size) else ""
             if (q.trim().length < 2) {
                 shown = -1
-                status.text = if (index.texts == null) L.t("Text wird gelesen … {0} / {1}", readDone, texts.size) else if (texts.size == 1) L.t("1 Seite durchsuchbar") else L.t("{0} Seiten durchsuchbar", texts.size)
+                status.text = if (unreadable) L.t("Der Text dieser PDF lässt sich nicht lesen") else if (index.texts == null) L.t("Text wird gelesen … {0} / {1}", readDone, texts.size) else if (texts.size == 1) L.t("1 Seite durchsuchbar") else L.t("{0} Seiten durchsuchbar", texts.size)
                 return
             }
             val needle = searchFold(q.trim()).lowercase()
             val words = needle.split(' ').filter { it.isNotEmpty() }
             val hits = ArrayList<SearchHit>()
             var total = 0
+            /** Ausschnitt aus [t] um die Stelle [at], alle [marks] gelb; [low]: derselbe Text, wie gesucht wird. */
+            fun excerpt(t: String, low: String, at: Int, len: Int, marks: List<String>, lead: String = ""): CharSequence {
+                val a = (at - 40).coerceAtLeast(0); val b = (at + len + 60).coerceAtMost(t.length)
+                val pre = lead + if (a > 0) "…" else ""
+                val snip = SpannableString(pre + t.substring(a, b) + (if (b < t.length) "…" else ""))
+                for (w in marks) {
+                    var m = low.indexOf(w, a)
+                    while (m >= 0 && m + w.length <= b) {
+                        val x = m - a + pre.length
+                        snip.setSpan(BackgroundColorSpan(0x66FFE14D), x, x + w.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        snip.setSpan(ForegroundColorSpan(Ui.TEXT), x, x + w.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        m = low.indexOf(w, m + w.length)
+                    }
+                }
+                return snip
+            }
             for ((src, t) in texts.withIndex()) {
                 t ?: continue
                 val disp = doc.displayOfSrc(src)
@@ -493,39 +477,24 @@ class NavPanel(
                     while (c >= 0) { extra++; c = low.indexOf(key, c + key.length) }
                     total += (extra - 50).coerceAtLeast(0) }
                 while (at >= 0 && perPage < 50) {
-                    val a = (at - 40).coerceAtLeast(0); val b = (at + key.length + 60).coerceAtMost(t.length)
-                    val lead = if (a > 0) 1 else 0
-                    val snip = SpannableString((if (a > 0) "…" else "") + t.substring(a, b) + (if (b < t.length) "…" else ""))
-                    for (w in marks) {
-                        var m = low.indexOf(w, a)
-                        while (m >= 0 && m + w.length <= b) {
-                            snip.setSpan(BackgroundColorSpan(0x66FFE14D), m - a + lead, m - a + lead + w.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            snip.setSpan(ForegroundColorSpan(Ui.TEXT), m - a + lead, m - a + lead + w.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            m = low.indexOf(w, m + w.length)
-                        }
-                    }
-                    hits.add(SearchHit(disp, src, perPage, needle, words, snip))
+                    hits.add(SearchHit(disp, src, perPage, needle, excerpt(t, low, at, key.length, marks)))
                     perPage++; total++
                     at = low.indexOf(key, at + key.length)
                 }
             }
-            // dazu Treffer in der Handschrift (im Hintergrund erkannt, siehe InkIndex)
+            // dazu der eigene Text: Handschrift (im Hintergrund erkannt, siehe InkIndex) und Getipptes
+            fun own(disp: Int, t: String, r: android.graphics.RectF) {
+                // gleiche Länge wie der angezeigte Text, sonst passen die Treffer-Stellen nicht (z. B. „İ“ wird klein zwei Zeichen)
+                val low = searchFold(t).lowercase().takeIf { it.length == t.length } ?: t.lowercase().takeIf { it.length == t.length } ?: t
+                val (at, len) = words.map { low.indexOf(it) to it.length }.filter { it.first >= 0 }.minByOrNull { it.first } ?: (0 to 0)
+                hits.add(SearchHit(disp, -1, 10_000 + hits.size, needle, excerpt(t, low, at, len, words, "✎ "), android.graphics.RectF(r)))
+                total++
+            }
             val act = ctx as? EditorActivity
             val sess = act?.panes?.firstOrNull { it.view === view }?.s
-            if (act != null && sess != null) for ((disp, l) in act.inkHits(sess, words)) {
-                // gleiche Länge wie der angezeigte Text, sonst passen die Treffer-Stellen nicht (z. B. „İ“ wird klein zwei Zeichen)
-                val low = searchFold(l.text).lowercase().takeIf { it.length == l.text.length }
-                    ?: l.text.lowercase().takeIf { it.length == l.text.length } ?: l.text
-                val snip = SpannableString("✎ " + l.text)
-                for (w in words) {
-                    var m = low.indexOf(w)
-                    while (m >= 0) {
-                        snip.setSpan(BackgroundColorSpan(0x66FFE14D), m + 2, m + 2 + w.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        m = low.indexOf(w, m + w.length)
-                    }
-                }
-                hits.add(SearchHit(disp, -1, 10_000 + hits.size, needle, words, snip, android.graphics.RectF(l.r)))
-                total++
+            if (act != null && sess != null) for ((disp, l) in act.inkHits(sess, words)) own(disp, l.text, l.r)
+            for ((disp, ref) in doc.layout.withIndex()) for (t in doc.peek(ref.id)?.texts.orEmpty()) {
+                if (t.kind != TextKind.GRAPH && searchFold(t.text).lowercase().let { s -> words.all { it in s } }) own(disp, t.text.replace(WS, " "), t.bounds())
             }
             hits.sortWith(compareBy({ it.disp }, { it.occIdx }))
             status.text = (if (hits.isEmpty()) (if (reading.isEmpty()) L.t("Nichts gefunden") else L.t("Noch nichts gefunden"))
@@ -541,6 +510,15 @@ class NavPanel(
                 (ctx as? EditorActivity)?.let { if (it.textEdit == null) it.imeWanted(false) }
                 close()
                 if (onSearchHit != null) onSearchHit.invoke(lastQuery, hits, p) else view.goToPage(hits[p].disp)
+            }.apply {
+                // am Tablet verdeckt die Tastatur fast alle Treffer: wer an der Liste zieht, will sie sehen
+                setOnScrollListener(object : AbsListView.OnScrollListener {
+                    override fun onScrollStateChanged(l: AbsListView, state: Int) {
+                        if (state == AbsListView.OnScrollListener.SCROLL_STATE_TOUCH_SCROLL)
+                            (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(l.windowToken, 0)
+                    }
+                    override fun onScroll(l: AbsListView, first: Int, visible: Int, total: Int) {}
+                })
             })
         }
 
@@ -548,7 +526,7 @@ class NavPanel(
             status.text = L.t("Text wird gelesen …")
             index.loadTexts({ done, _ -> readDone = done; run(input.text.toString(), fresh = false) }) {
                 if (index.textFailed && it.isEmpty()) status.text = L.t("Der Text dieser PDF lässt sich nicht lesen")
-                else if (it.all { t -> t.isBlank() }) status.text = L.t("Kein Text gefunden – vermutlich eine eingescannte PDF (Bild ohne Text).")
+                else if (it.all { t -> t.isBlank() } && input.text.trim().length < 2) status.text = L.t("Kein Text gefunden – vermutlich eine eingescannte PDF (Bild ohne Text).")
                 else run(input.text.toString(), fresh = false)
             }
             run(lastQuery)
@@ -564,10 +542,7 @@ class NavPanel(
         })
         (ctx as? EditorActivity)?.imeWanted(true)
         input.requestFocus()
-        input.post {
-            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-            imm.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
-        }
+        askIme(input)
         input.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {}
             override fun onViewDetachedFromWindow(v: View) {
@@ -677,7 +652,10 @@ class NavPanel(
             cm?.setPrimaryClip(android.content.ClipData.newPlainText("Lernzettel", sheet))
             toast(if (items.size == 1) L.t("Lernzettel kopiert (1 Eintrag)") else L.t("Lernzettel kopiert ({0} Einträge)", items.size))
         }
-        body.addView(row)
-        body.addView(list(items.map { it.label to L.t("S. {0}", it.page + 1) }) { k -> view.goToPage(items[k].page); close() })
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(row)
+        box.addView(list(items.map { it.label to L.t("S. {0}", it.page + 1) }) { k -> view.goToPage(items[k].page); close() },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        body.addView(box)
     }
 }

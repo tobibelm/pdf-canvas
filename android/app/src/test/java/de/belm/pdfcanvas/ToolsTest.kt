@@ -139,8 +139,16 @@ class ToolsTest {
             assertEquals(before.height - 20 * MM, b.height, 0.5f)
             assertEquals(before.width, d.getPage(1).cropBox.width, 0.5f) // Seite 2 nicht betroffen
         }
-        val w = out("w.pdf"); PdfTools.watermark(ctx, src, w, "ENTWURF ✓ Größe", 50f, 0.3f, 0f)
-        PDDocument.load(w).use { val t = PDFTextStripper().getText(it); assertTrue(t, t.contains("ENTWURF ? Größe")) }
+        val w = out("w.pdf"); PdfTools.watermark(ctx, src, w, "Kovač ✓ Größe", 50f, 0.3f, 0f)
+        PDDocument.load(w).use { val t = PDFTextStripper().getText(it); assertTrue(t, t.contains("Kovač ✓ Größe")) }
+        val nk = out("nk.pdf"); PdfTools.pageNumbers(ctx, src, nk, "Kovač – {n} ⇒ {N}", 2, false, 1, 14f)
+        PDDocument.load(nk).use { d ->
+            val at = ArrayList<com.tom_roush.pdfbox.text.TextPosition>()
+            val s = object : PDFTextStripper() { override fun processTextPosition(p: com.tom_roush.pdfbox.text.TextPosition) { at.add(p); super.processTextPosition(p) } }.apply { startPage = 2; endPage = 2 }.getText(d)
+            assertTrue(s, s.contains("Kovač – 2 ⇒ 3"))
+            // rechtsbündig: das letzte Zeichen endet 28 pt vor dem Rand
+            assertEquals(d.getPage(1).cropBox.width - 28f, at.maxOf { it.xDirAdj + it.widthDirAdj }, 0.5f)
+        }
         PdfTools.watermark(ctx, src, out("w45.pdf"), "ENTWURF", 50f, 0.3f, 45f); assertEquals(3, pages(out("w45.pdf")))
         val n = out("n.pdf"); PdfTools.pageNumbers(ctx, src, n, "{n} / {N}", 1, false, 1, 14f, skipFirst = true)
         PDDocument.load(n).use { d ->

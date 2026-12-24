@@ -125,9 +125,10 @@ object Folders {
     /** Unterordner und PDFs, Ordner zuerst. Kann bei Cloud-Apps etwas dauern → nicht auf dem Haupt-Thread. */
     fun children(ctx: Context, tree: Uri, docId: String): List<Entry> {
         val out = ArrayList<Entry>()
-        ctx.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId),
+        // keine Antwort oder „Datei fehlt“ heißt: nicht (mehr) da – nicht „leer“
+        (try { ctx.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId),
             arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED),
-            null, null, null)?.use { c ->
+            null, null, null) } catch (e: Exception) { if (e.missing()) null else throw e } ?: throw IllegalStateException(L.t("Ordner nicht erreichbar – gelöscht, umbenannt oder Karte entfernt?"))).use { c ->
             while (c.moveToNext()) {
                 val name = c.getString(1) ?: continue
                 if (name.startsWith(".")) continue
@@ -171,24 +172,6 @@ object Folders {
             return dst
         } catch (t: Throwable) {
             runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, dst) }
-            throw t
-        }
-    }
-
-    /** Wie [copyFileInto], aber die Quelle ist eine Content-URI (z. B. die zuletzt gespeicherte Fassung mit Notizen). */
-    fun copyFromUriInto(ctx: Context, srcUri: Uri, tree: Uri, parentDocId: String, name: String): Uri {
-        if (children(ctx, tree, parentDocId).any { !it.dir && it.name.equals(name, ignoreCase = true) })
-            throw IllegalStateException(L.t("„{0}“ gibt es dort schon", name))
-        val cr = ctx.contentResolver
-        val inp = cr.openInputStream(srcUri) ?: throw IllegalStateException(L.t("Quelle lässt sich nicht lesen"))
-        val dst = createPdfIn(ctx, tree, parentDocId, name)
-            ?: throw IllegalStateException(L.t("Datei-App hat das Anlegen abgelehnt"))
-        try {
-            cr.openOutputStream(dst, "w")?.use { out -> inp.use { it.copyTo(out) } }
-                ?: throw IllegalStateException(L.t("Ziel lässt sich nicht schreiben"))
-            return dst
-        } catch (t: Throwable) {
-            runCatching { DocumentsContract.deleteDocument(cr, dst) }
             throw t
         }
     }
@@ -275,10 +258,12 @@ object Folders {
     /** Größe einer Datei in Bytes; -1, wenn der Anbieter sie nicht nennt. */
     private fun sizeOf(cr: android.content.ContentResolver, u: Uri): Long = runCatching { cr.openFileDescriptor(u, "r")?.use { it.statSize } ?: -1L }.getOrDefault(-1L)
 
-    /** Datei umbenennen; liefert die neue Uri (kann sich ändern). Blockiert. */
+    /** Datei umbenennen; liefert die neue Uri (kann sich ändern – dann wandert die dauerhafte Freigabe mit). Blockiert. */
     fun rename(ctx: Context, doc: Uri, name: String): Uri =
-        DocumentsContract.renameDocument(ctx.contentResolver, doc, name)
-            ?: throw IllegalStateException(L.t("Datei-App hat das Umbenennen abgelehnt"))
+        (DocumentsContract.renameDocument(ctx.contentResolver, doc, name)
+            ?: throw IllegalStateException(L.t("Datei-App hat das Umbenennen abgelehnt"))).also { nu ->
+            if (nu != doc) { persistIfNeeded(ctx, nu); release(ctx, doc) }
+        }
 
     /** Datei löschen. Blockiert. */
     fun delete(ctx: Context, doc: Uri) {
@@ -299,4 +284,7 @@ object Folders {
             p.isWritePermission && DocumentsContract.isTreeUri(p.uri) && under(u, p.uri)
         }
     }.getOrDefault(false)
+
+    /** Darf in [u] geschrieben werden – über einen verknüpften Ordner oder eine eigene Freigabe der Datei? */
+    fun writable(ctx: Context, u: Uri): Boolean = ctx.contentResolver.persistedUriPermissions.any { it.uri == u && it.isWritePermission } || covers(ctx, u)
 }

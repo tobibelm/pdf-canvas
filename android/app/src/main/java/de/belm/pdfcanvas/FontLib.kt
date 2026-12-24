@@ -6,11 +6,15 @@ import java.io.File
 
 /**
  * Schriftarten für Textfelder: die eingebaute Liberation Sans, eigene Schriften (aus Dateien importiert, liegen im App-Ordner)
- * und ein paar Systemschriften, soweit das Gerät sie hat. Schlüssel: "" = Liberation Sans, "imp:Datei.ttf", "sys:Datei.ttf".
+ * und ein paar Systemschriften, soweit das Gerät sie hat. Schlüssel: [SANS], "bld:Datei.ttf", "imp:Datei.ttf", "sys:Datei.ttf".
+ * "" = Liberation Sans in Feldern aus Fassungen bis 0.43. Android rundete damals jede Buchstabenbreite auf ganze Punkt; diese
+ * Felder behalten ihre Zeilen und ihre Breite, sonst passte die Handschrift daneben nicht mehr (siehe [TextLayout.withFont]).
  * Im PDF werden benutzte Zeichen der gewählten Schrift eingebettet.
  */
 object FontLib {
     class Entry(val key: String, val label: String)
+    /** Liberation Sans für neue Felder: Breiten genau wie in der PDF und am PC. Ältere Fassungen lesen es als Liberation Sans. */
+    const val SANS = "std"
 
     private var appDir: File? = null
     private var appCtx: Context? = null
@@ -41,7 +45,7 @@ object FontLib {
         key.startsWith("bld:") -> appCtx?.let { c -> runCatching { c.assets.open("fonts/" + key.removePrefix("bld:")) }.getOrNull() }
         else -> file(key)?.inputStream()
     }
-    fun exists(key: String) = key.isEmpty() || key.startsWith("bld:") && BUNDLED.any { "bld:" + it.first == key } || file(key) != null
+    fun exists(key: String) = key.isEmpty() || key == SANS || key.startsWith("bld:") && BUNDLED.any { "bld:" + it.first == key } || file(key) != null
 
     fun file(key: String): File? = when {
         key.startsWith("imp:") -> appDir?.let { File(it, key.removePrefix("imp:")) }?.takeIf { it.exists() }
@@ -52,7 +56,7 @@ object FontLib {
     /** Schrift für Bildschirm und Layout; unbekannt/fehlt = Liberation Sans. */
     @Synchronized
     fun typeface(key: String): Typeface {
-        if (key.isEmpty()) return Fonts.sans
+        if (key.isEmpty() || key == SANS) return Fonts.sans
         return faces.getOrPut(key) {
             if (key.startsWith("bld:")) appCtx?.let { c -> runCatching { Typeface.createFromAsset(c.assets, "fonts/" + key.removePrefix("bld:")) }.getOrNull() }
             else file(key)?.let { f -> runCatching { Typeface.createFromFile(f) }.getOrNull() }
@@ -61,7 +65,7 @@ object FontLib {
 
     fun list(ctx: Context): List<Entry> {
         val out = ArrayList<Entry>()
-        out.add(Entry("", "Liberation Sans"))
+        out.add(Entry(SANS, "Liberation Sans"))
         for ((f, label) in BUNDLED) out.add(Entry("bld:$f", L.t(label)))
         dir(ctx).listFiles()?.filter { it.extension.lowercase() in setOf("ttf", "otf") }?.sortedBy { it.name.lowercase() }
             ?.forEach { out.add(Entry("imp:" + it.name, it.nameWithoutExtension.replace('_', ' ').replace('-', ' '))) }

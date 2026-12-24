@@ -43,11 +43,12 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     fun room(): Float = (view.ext(pos().coerceAtLeast(0)).right - tx - 8f).coerceAtLeast(120f)
     // neues normales Textfeld ohne eigene Breite: bis zum Seitenrand, dort bricht die Zeile um (statt endlos weiterzulaufen)
     if (existing == null && wrapW == 0f && (startKind == null || startKind == TextKind.TEXT)) wrapW = room()
-    var font = existing?.font ?: prefs.getString("textFont", "") ?: ""
-    if (!FontLib.exists(font)) font = ""
+    var font = existing?.font ?: prefs.getString("textFont", "").orEmpty().ifEmpty { FontLib.SANS }
+    if (!FontLib.exists(font)) font = FontLib.SANS
     val d = ui.d
     fun px(v: Float) = (v * d).toInt()
     val formatted = { kind == TextKind.TEXT || kind == TextKind.TABLE }
+    var closed = false
 
     val barView = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -71,10 +72,14 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
         imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN
     }
 
-    fun visibleBottom(): Int {
+    val text0 = input.text.toString()
+
+    /** Was man tippt, bleibt über der Textleiste und seitlich dort, wo auch sie liegt: neben der Werkzeugleiste. */
+    fun reveal() {
         val a = IntArray(2); barView.getLocationInWindow(a)
         val v = IntArray(2); view.getLocationInWindow(v)
-        return (a[1] - v[1]).coerceAtMost(view.height)
+        val x = a[0] - v[0]
+        view.revealDraft((a[1] - v[1]).coerceAtMost(view.height), x.coerceAtLeast(px(12f)), (x + barView.width).coerceAtMost(view.width - px(12f)))
     }
 
     // ---- Bausteine: gleich große Kacheln, Gruppen durch feine Striche getrennt
@@ -195,11 +200,11 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
                 val f = ui.field(c, L.t("Breite in mm"), "%.0f".format((if (wrapW > 0f) wrapW else room) / 72f * 25.4f),
                     type = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL)
                 ui.hint(c, L.t("Tipp: Die Breite lässt sich auch direkt am rechten Rand des Textfelds ziehen."))
-                ui.button(c, L.t("Übernehmen"), primary = true) {
+                ui.okOnEnter(f, ui.button(c, L.t("Übernehmen"), primary = true) {
                     val mm = f.text.toString().replace(',', '.').toFloatOrNull()
                     if (mm == null || mm <= 0f) { toast(L.t("Bitte eine Zahl eingeben")); return@button }
                     close(); wrapW = (mm / 25.4f * 72f).coerceIn(20f, room); render(); imeWanted(true)
-                }
+                })
             }
         })
         popMenu(anchor, items)
@@ -208,7 +213,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     lateinit var fontChip: TextView
     val fontMenu = { anchor: View ->
         val items = ArrayList<Item?>()
-        for (e in FontLib.list(this)) items.add(Item(if (e.key == font) "✓" else "", L.t(e.label), FontLib.typeface(e.key)) {
+        for (e in FontLib.list(this)) items.add(Item(if (e.key == font.ifEmpty { FontLib.SANS }) "✓" else "", L.t(e.label), FontLib.typeface(e.key)) {
             font = e.key; prefs.edit().putString("textFont", e.key).apply(); render()
         })
         items.add(null)
@@ -218,7 +223,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     fontChip = tile(header, "", L.t("Schrift")) { if (pop?.isShowing == true) pop?.dismiss() else fontMenu(fontChip) }
     val sizeLabel = TextView(this).apply { textSize = 13f; setTextColor(Ui.TEXT); gravity = Gravity.CENTER; minWidth = px(46f) }
     val sizeBox = line().apply { setPadding(px(10f), 0, 0, 0) }
-    tile(sizeBox, "−", L.t("Kleiner")) { size = (size / 1.15f).coerceAtLeast(6f); render() }
+    tile(sizeBox, "−", L.t("Kleiner")) { size = (size / 1.15f).coerceAtLeast(minOf(6f, size)); render() }
     // Größe antippen: übliche Größen oder eine eigene eintippen
     sizeLabel.setOnClickListener { anchor ->
         if (pop?.isShowing == true) { pop?.dismiss(); return@setOnClickListener }
@@ -229,20 +234,17 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
         items.add(Item("…", L.t("Eigene Größe eintippen")) {
             ui.dialog(L.t("Schriftgröße"), width = 320) { c, close ->
                 val f = ui.field(c, L.t("Größe in pt (6–96)"), "%.0f".format(size), type = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL)
-                f.selectAll()
-                fun apply() {
+                ui.okOnEnter(f, ui.button(c, L.t("Übernehmen"), primary = true) {
                     val v = f.text.toString().replace(',', '.').toFloatOrNull()
-                    if (v == null) { toast(L.t("Bitte eine Zahl eingeben")); return }
+                    if (v == null) { toast(L.t("Bitte eine Zahl eingeben")); return@button }
                     close(); size = v.coerceIn(6f, 96f); render(); imeWanted(true)
-                }
-                f.setOnEditorActionListener { _, _, _ -> apply(); true }
-                ui.button(c, L.t("Übernehmen"), primary = true) { apply() }
+                })
             }
         })
         popMenu(anchor, items)
     }
     sizeBox.addView(sizeLabel)
-    tile(sizeBox, "+", L.t("Größer")) { size = (size * 1.15f).coerceAtMost(96f); render() }
+    tile(sizeBox, "+", L.t("Größer")) { size = (size * 1.15f).coerceAtMost(maxOf(96f, size)); render() }
     header.addView(sizeBox)
     colorDot = View(this).apply {
         contentDescription = L.t("Farbe"); tooltipText = L.t("Farbe")
@@ -257,6 +259,15 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     fun spans() = if (formatted()) TextFormat.spansOf(input.text) else TextBox.NO_SPANS
     var tstyle: TableStyle? = existing?.table ?: (startWidths != null || startLineWidth > 0f).let {
         if (it) TableStyle(startWidths ?: FloatArray(0), lineWidth = startLineWidth) else null
+    }
+    /**
+     * Das Feld mit dem Inhalt [s], ganz auf der Seite [p]: am Rand getippt rückt es nach links bzw. oben, statt hinauszulaufen.
+     * Tabellen erst am Schluss ([done]) – beim Ziehen an ihrem Rand liefe er sonst dem Finger davon.
+     */
+    fun box(p: Int, s: String = input.text.toString(), done: Boolean = false): TextBox {
+        val b = TextBox(tx, ty, size, color, s, kind, if (kind == TextKind.CODE) lang else "", spans(), if (kind == TextKind.TABLE) tstyle else null,
+            if (kind == TextKind.TEXT) wrapW else 0f, if (formatted()) font else "")
+        return if (view.doc?.canvas == true || kind == TextKind.TABLE && !done || existing?.same(b) == true) b else b.inside(view.ext(p))
     }
     // markierte Zellen (Ecke, an der angefangen wurde, und aktuelle); null = keine
     var cellA: Pair<Int, Int>? = null
@@ -330,7 +341,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
         var picked = initial or 0xFF000000.toInt()
         ui.dialog(L.t("Eigene Farbe")) { c, close ->
             ui.colorPicker(c, picked, ToolConfig.PEN_COLORS) { picked = it or 0xFF000000.toInt() }
-            ui.button(c, L.t("Übernehmen"), primary = true) { close(); onPick(picked); input.post { input.requestFocus() } }
+            ui.button(c, L.t("Übernehmen"), primary = true) { close(); onPick(picked) }
         }
     }
     /** Kachel „eigene Farbe“: kleiner Farbkreis */
@@ -508,7 +519,9 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     fun insert(s: String) {
         val a = input.selectionStart.coerceAtLeast(0); val b = input.selectionEnd.coerceAtLeast(0)
         input.text.replace(minOf(a, b), maxOf(a, b), s)
-        if (s.endsWith("{}")) input.setSelection(minOf(a, b) + s.length - 1)
+        // Bruch: zuerst in den Zähler
+        val k = s.indexOf("{}")
+        if (k >= 0) input.setSelection(minOf(a, b) + k + 1)
     }
     val syms = listOf("x₂" to "_{}", "x²" to "^{}", "a/b" to "\\frac{}{}", "√" to "\\sqrt{}", "U̲" to "\\ul{}",
         "Ω" to "Ω", "µ" to "µ", "π" to "π", "φ" to "φ", "ω" to "ω", "Δ" to "Δ", "ε" to "ε", "τ" to "τ", "α" to "α",
@@ -578,7 +591,12 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
             setStroke(if (on) px(3f) else px(1.5f), if (on) Ui.TEXT else if (Ui.dark) 0x66FFFFFF else Ui.LINE_STRONG)
         }
     }
-    render = {
+    // (ein noch offenes Fenster für Größe, Breite oder Farbe kann nach dem Schließen des Felds bestätigt werden)
+    var shown: TextBox? = null
+    // Fassung der PDF, bevor hier getippt wurde (−1: sie war nicht aktuell; null: noch nichts getippt)
+    var pdfBefore: Long? = null
+    render = fun() {
+        if (closed) return
         sizeLabel.text = "%.0f pt".format(size)
         kindChip.text = (if (kind == TextKind.TABLE) L.t("Tabelle") else L.t(kind.label)) + " ▾"
         fontChip.visibility = if (kind == TextKind.TEXT || kind == TextKind.TABLE) View.VISIBLE else View.GONE
@@ -602,14 +620,23 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
         langBtns.forEach { styleTile(it, it.tag == lang) }
         dot(colorDot, color, false)
         val p = pos()
-        if (p >= 0) view.setDraft(p, TextBox(tx, ty, size, color, input.text.toString(), kind, if (kind == TextKind.CODE) lang else "", spans(),
-            if (kind == TextKind.TABLE) tstyle else null, if (kind == TextKind.TEXT) wrapW else 0f, if (kind == TextKind.TEXT || kind == TextKind.TABLE) font else ""), existing,
-            input.selectionEnd, input.selectionStart)
-        barView.post { view.revealDraft(visibleBottom()) }
+        if (p >= 0) {
+            val b = box(p); tx = b.x; ty = b.y
+            // wie ein Strich nach einer Pause sichern (nur öffnen zählt nicht)
+            if (shown?.same(b)?.not() ?: (existing == null && b.text.isNotEmpty())) pane.s?.let { s ->
+                if (pdfBefore == null) pdfBefore = if (pdfDirty(s.sha)) -1L else prefs.getLong("exSaved_${s.sha}", 0L)
+                inkChanged(s, typing = true)
+            }
+            shown = b
+            view.setDraft(p, b, existing, input.selectionEnd, input.selectionStart)
+        }
+        barView.post { reveal() }
     }
 
     val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
     fun close() {
+        if (closed) return
+        closed = true
         pop?.dismiss()
         textCursor = null; textSelect = null; textWidth = null; textCellMenu = null; textColWidth = null; textTableHandle = null; textMove = null; textCells = null; textRowHeight = null
         view.cellSel = null
@@ -619,22 +646,40 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
         view.clearDraft()
         textEdit = null
     }
+    // Tabelle: leere Zellen am Ende gehören dazu (und nur geöffnet, z. B. mit Leerzeichen vom PC: nichts daran ändern)
+    fun typed() = input.text.toString().let { if (kind == TextKind.TABLE || it == text0) it else it.trimEnd() }
+    val put = { d: DocState ->
+        val s = typed(); val p = pos()
+        if (p >= 0) {
+            val pg = d.page(pageId); val nu = if (if (kind == TextKind.TABLE) s.isEmpty() else s.isBlank()) null else box(p, s, done = true)
+            if (existing != null && existing in pg.texts) { if (nu?.same(existing) != true) pg.swapText(existing, nu) } else if (nu != null) pg.texts.add(nu)
+        }
+    }
     val commit = {
-        // Tabelle: leere Zellen am Ende gehören dazu
-        val s = if (kind == TextKind.TABLE) input.text.toString() else input.text.toString().trimEnd()
-        val sp = spans()
-        if (kind != TextKind.TABLE && kind != TextKind.NOTE) prefs.edit().putString("textKind", kind.key).apply()
+        val s = typed()
+        val open = !closed
         close()
         val page = pos()
-        if (page < 0) { if (s.isNotBlank()) toast(L.t("Die Seite gibt es nicht mehr – Text nicht eingefügt"), long = true) }
+        if (!open) Unit
+        else if (page < 0) { if (s.isNotBlank()) toast(L.t("Die Seite gibt es nicht mehr – Text nicht eingefügt"), long = true) }
         else if (existing == null) {
-            cfg.textSizePt = size; cfg.text.color = color
+            // Vorgaben fürs nächste neue Feld: nicht aus einem bearbeiteten alten, und Tabellen und Notizen haben ihre eigene Größe
+            if (kind != TextKind.TABLE && kind != TextKind.NOTE) { prefs.edit().putString("textKind", kind.key).apply(); cfg.textSizePt = size }
+            cfg.text.color = color
             if (kind == TextKind.CODE) prefs.edit().putString("codeLang", lang).apply()
-            if (if (kind == TextKind.TABLE) s.isNotEmpty() else s.isNotBlank()) view.addTextBox(page, TextBox(tx, ty, size, color, s, kind, if (kind == TextKind.CODE) lang else "", sp, if (kind == TextKind.TABLE) tstyle else null, if (kind == TextKind.TEXT) wrapW else 0f, if (kind == TextKind.TEXT || kind == TextKind.TABLE) font else ""))
+            if (if (kind == TextKind.TABLE) s.isNotEmpty() else s.isNotBlank()) view.addTextBox(page, box(page, s, done = true))
             updateToolUi()
-        } else view.updateText(page, existing, s, size, color, kind, if (kind == TextKind.CODE) lang else "", sp, if (kind == TextKind.TABLE) tstyle else null, tx, ty, if (kind == TextKind.TEXT) wrapW else 0f, if (kind == TextKind.TEXT || kind == TextKind.TABLE) font else "")
+        } else box(page, s, done = true).let { b -> view.updateText(page, existing, s, b.size, b.color, b.kind, b.lang, b.spans, b.table, b.x, b.y, b.wrapW, b.font) }
     }
     val cancel = { close() }
+    // ✕: auch aus dem schon Gesicherten nehmen; die PDF ist dann so aktuell wie vorher, außer sie wurde inzwischen neu geschrieben
+    val discard = {
+        cancel()
+        pdfBefore?.let { was -> pane.s?.let { s ->
+            inkChanged(s)
+            if (was == prefs.getLong("exSaved_${s.sha}", 0L) && s.sha !in exporting) setPdfDirty(s.sha, false)
+        } }
+    }
     kindMenu = { anchor ->
         val kinds = if (kind == TextKind.TABLE) emptyList() else TextKind.entries.filter { it != TextKind.TABLE }
         val items = ArrayList<Item?>()
@@ -651,7 +696,10 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     header.removeView(fontChip)
     header.removeView(widthChip)
     header.removeView(colorDot)
-    act("✕", Ui.TEXT2) { cancel() }
+    act("✕", Ui.TEXT2) {
+        if (input.text.isBlank() || input.text.toString() == text0) discard()
+        else ui.confirm(L.t("Getipptes verwerfen?"), L.t("Es ist noch nicht auf der Seite und lässt sich nicht zurückholen."), L.t("Verwerfen"), danger = true) { discard() }
+    }
     act(L.t("Fertig"), Ui.ACCENT_TEXT) { commit() }
     val acts = (0 until bottom.childCount).map { bottom.getChildAt(it) }
     bottom.removeAllViews()
@@ -698,9 +746,9 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     // Art gewechselt (Tabelle hat mehr Werkzeuge): neu entscheiden
     val render0 = render
     render = { render0(); barView.post { if (barView.parent != null) arrange(fits()) } }
-    textEdit = TextEdit(commit, cancel, view)
-    textWidth = { w -> if (kind == TextKind.TEXT) { wrapW = w; render() } }
     fun keyboard() { if (!input.hasFocus()) input.requestFocus(); imm.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
+    textEdit = TextEdit(commit, cancel, view, put) { input.post { if (!closed) keyboard() } }
+    textWidth = { w -> if (kind == TextKind.TEXT) { wrapW = w; render() } }
     textCursor = { i -> clearCells(); input.setSelection(i.coerceIn(0, input.text.length)); keyboard() }
     textSelect = { a, b -> input.setSelection(a.coerceIn(0, input.text.length), b.coerceIn(0, input.text.length)); keyboard() }
     // Linie zwischen zwei Spalten: die beiden teilen sich ihren Platz (eine wächst, die andere schrumpft);
@@ -730,7 +778,7 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     // Zellen aufziehen: Finger lange halten (oder Stift über die Zelle hinaus), weiterziehen = mehrere
     textCells = { i, phase, vx, vy ->
         val cell = TextFormat.cellAt(input.text, i)
-        if (phase == 0) cellA = cell
+        if (phase == 0) { cellA = cell; input.setSelection(i.coerceIn(0, input.text.length)) }
         cellB = cell
         showCellSel()
         if (phase == 2) {
@@ -786,12 +834,29 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
     // Cursor woanders hingesetzt: vorgemerkte Formatierung verfällt
     var typedAt = -1
     onCursor = { if (textEdit != null) { if (input.selectionEnd != typedAt) typing.clear(); render() } }
-    // Tab auf der echten Tastatur: nächste Zelle
+    // Echte Tastatur: Tab = nächste Zelle, sonst einrücken (Android gäbe den Fokus dem nächsten Knopf, das weiter Getippte wäre weg).
+    // Hoch, Runter, Pos1 und Ende gehen nach den Zeilen auf dem Papier – das Feld selbst ist einen Punkt breit und hielte jeden Buchstaben für eine Zeile
     input.setOnKeyListener { _, code, ev ->
-        if (kind == TextKind.TABLE && code == KeyEvent.KEYCODE_TAB) {
-            if (ev.action == KeyEvent.ACTION_DOWN) tableEdit(TextFormat::nextCell)
-            true
-        } else false
+        if (code == KeyEvent.KEYCODE_TAB && !ev.isCtrlPressed && !ev.isAltPressed) {
+            if (ev.action == KeyEvent.ACTION_DOWN) {
+                if (kind == TextKind.TABLE) tableEdit(TextFormat::nextCell)
+                else input.text.replace(minOf(input.selectionStart, input.selectionEnd), maxOf(input.selectionStart, input.selectionEnd), TextLayout.INDENT)
+            }
+            return@setOnKeyListener true
+        }
+        val t = view.draft?.let { view.draftBody(it) }
+        val go = when (code) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MOVE_HOME -> -1
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MOVE_END -> 1
+            else -> 0
+        }
+        if (go == 0 || t == null || kind == TextKind.FORMULA || ev.isCtrlPressed || ev.isAltPressed) return@setOnKeyListener false
+        if (ev.action == KeyEvent.ACTION_DOWN) {
+            val at = { i: Int -> caretAt(t, i) }; val from = input.selectionEnd
+            val to = if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN) TextLayout.lineStep(t, from, go, at) else TextLayout.lineEdge(t, from, go, at)
+            if (ev.isShiftPressed) android.text.Selection.extendSelection(input.text, to) else input.setSelection(to)
+        }
+        true
     }
     input.addTextChangedListener(object : android.text.TextWatcher {
         var insAt = -1; var insN = 0
@@ -815,6 +880,8 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
                         // Liste fortsetzen bzw. beenden
                         TextFormat.continueList(e, at)?.let { input.setSelection(it.coerceIn(0, e.length)) }
                     }
+                    // ⇥ der Bildschirmtastatur, aus Excel eingefügt: nur eine Tabelle hat Zellen
+                    if (kind != TextKind.TABLE) for (i in (at + n).coerceAtMost(e.length) - 1 downTo at) if (e[i] == '\t') e.replace(i, i + 1, TextLayout.INDENT)
                 } finally { busy = false }
                 typedAt = input.selectionEnd
             }
@@ -845,13 +912,13 @@ internal fun EditorActivity.textEditor(pane: Pane, page: Int, x: Float, y: Float
         }
     })
     // Tastatur auf/zu -> Stelle wieder über die Leiste holen
-    barView.addOnLayoutChangeListener { _, _, t, _, _, _, ot, _, _ -> if (t != ot) view.revealDraft(visibleBottom()) }
+    barView.addOnLayoutChangeListener { _, _, t, _, _, _, ot, _, _ -> if (t != ot) reveal() }
     render()
     imeWanted(true)
     input.requestFocus()
     // neue Tabelle: in der ersten Zelle anfangen (das Fokussieren setzt den Cursor ans Ende)
     if (kind == TextKind.TABLE && existing == null) input.post { input.setSelection(0); render() }
-    input.post { imm.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
+    askIme(input)
 }
 
 /**
@@ -901,7 +968,7 @@ internal fun EditorActivity.tablePicker(pane: Pane, page: Int, x: Float, y: Floa
             background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 8 * d; setStroke(px(1f), Ui.LINE) }
             setOnClickListener { f(); showSize() }
         }, LinearLayout.LayoutParams(px(44f), px(38f)))
-        sizeRow.addView(TextView(this).apply { text = L.t("Schrift"); textSize = 14f; setTextColor(Ui.TEXT2); setPadding(0, 0, px(12f), 0) })
+        sizeRow.addView(TextView(this).apply { text = L.t("Schrift"); textSize = 14f; setTextColor(Ui.TEXT2); setPadding(0, 0, px(12f), 0); minWidth = px(60f) })
         step("−") { size = (size / 1.15f).coerceAtLeast(6f) }
         sizeRow.addView(sizeLabel)
         step("+") { size = (size * 1.15f).coerceAtMost(48f) }
@@ -916,7 +983,7 @@ internal fun EditorActivity.tablePicker(pane: Pane, page: Int, x: Float, y: Floa
             background = GradientDrawable().apply { setColor(Ui.TILE); cornerRadius = 8 * d; setStroke(px(1f), Ui.LINE) }
             setOnClickListener { f(); showLine() }
         }, LinearLayout.LayoutParams(px(44f), px(38f)))
-        lineRow.addView(TextView(this).apply { text = L.t("Linien"); textSize = 14f; setTextColor(Ui.TEXT2); setPadding(0, 0, px(12f), 0) })
+        lineRow.addView(TextView(this).apply { text = L.t("Linien"); textSize = 14f; setTextColor(Ui.TEXT2); setPadding(0, 0, px(12f), 0); minWidth = px(60f) })
         stepLine("−") { linePt = if (linePt <= 0.3f) 0f else (linePt - 0.2f).coerceAtLeast(0.2f) }
         lineRow.addView(lineLabel)
         stepLine("+") { linePt = if (linePt <= 0f) 0.4f else (linePt + 0.2f).coerceAtMost(4.0f) }

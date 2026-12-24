@@ -48,6 +48,11 @@ object CloudDialogs {
         }
     }
 
+    /** Ordner auf dem Server; geht es gerade nicht, der zuletzt gesehene Stand und der Grund. */
+    fun listing(ctx: Context, c: Nextcloud.Config, f: String): Pair<List<Nextcloud.Entry>, Throwable?> =
+        runCatching { Nextcloud.list(c, f).also { Nextcloud.saveListing(ctx, c.acc, f, it) } to null }
+            .getOrElse { e -> (Nextcloud.cachedListing(ctx, c.acc, f) ?: throw e) to e }
+
     /** PDF auf dem Server wählen; liefert (Konto, Pfad) oder null. */
     fun pick(parent: Component, ctx: Context, acc: String): Pair<String, String>? {
         val c = Nextcloud.config(ctx, acc) ?: return null
@@ -66,16 +71,15 @@ object CloudDialogs {
         val dlg = JDialog(javax.swing.SwingUtilities.getWindowAncestor(parent), L.t("Datei auf dem Server öffnen"), java.awt.Dialog.ModalityType.APPLICATION_MODAL)
         fun load(f: String) {
             pathLabel.text = L.t("Lade …")
-            object : SwingWorker<List<Nextcloud.Entry>, Unit>() {
-                override fun doInBackground() = runCatching { Nextcloud.list(c, f).also { Nextcloud.saveListing(ctx, acc, f, it) } }
-                    .getOrElse { e -> Nextcloud.cachedListing(ctx, acc, f) ?: throw e }
+            object : SwingWorker<Pair<List<Nextcloud.Entry>, Throwable?>, Unit>() {
+                override fun doInBackground() = listing(ctx, c, f)
                 override fun done() {
-                    runCatching { get() }.onSuccess { l ->
+                    runCatching { get() }.onSuccess { (l, why) ->
                         folder = f; model.clear()
                         if (f != "/") model.addElement(Nextcloud.Entry(f.substringBeforeLast('/', "").ifEmpty { "/" }, "..", true, null, 0, null))
                         l.filter { it.dir && !it.name.startsWith(".") }.sortedBy { it.name.lowercase() }.forEach { model.addElement(it) }
                         l.filter { !it.dir && it.name.endsWith(".pdf", true) }.sortedBy { it.name.lowercase() }.forEach { model.addElement(it) }
-                        pathLabel.text = f
+                        pathLabel.text = f + (why?.let { "   (" + it.deutsch() + " – " + L.t("zuletzt gesehener Stand") + ")" } ?: "")
                     }.onFailure { pathLabel.text = L.t("Nicht erreichbar") + ": " + (it.cause ?: it).deutsch() }
                 }
             }.execute()
@@ -93,6 +97,7 @@ object CloudDialogs {
             add(JScrollPane(list), BorderLayout.CENTER)
             add(JPanel().apply { add(cancel); add(open) }, BorderLayout.SOUTH)
         })
+        dlg.rootPane.defaultButton = open; Features.escCloses(dlg)
         dlg.size = Dimension(520, 560); dlg.setLocationRelativeTo(parent)
         load(folder)
         dlg.isVisible = true

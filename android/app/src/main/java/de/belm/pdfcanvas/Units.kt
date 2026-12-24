@@ -268,14 +268,16 @@ internal object Units {
         fun g(x: Double): Double { val a = ev(eq.lhs, Q(x, d)); val b = ev(eq.rhs, Q(x, d)); return if (a == null || b == null) Double.NaN else a.v - b.v }
         for (sign in doubleArrayOf(1.0, -1.0)) {
             var px = Double.NaN; var py = Double.NaN
-            for (k in -48..48) {
-                val x = sign * 10.0.pow(k / 4.0); val y = g(x)
+            for (k in -192..192) {
+                val x = sign * 10.0.pow(k / 16.0); val y = g(x)
                 if (y.isNaN()) { px = Double.NaN; continue }
                 if (y == 0.0) return Sol(Q(x, d), dim != null)
                 if (!px.isNaN() && py * y < 0) {
                     var lo = px; var hi = x; var ylo = py
                     repeat(200) { val mid = (lo + hi) / 2; val ym = g(mid); if (ym * ylo > 0) { lo = mid; ylo = ym } else hi = mid }
-                    return Sol(Q((lo + hi) / 2, d), dim != null)
+                    // Vorzeichenwechsel an einer Polstelle (g springt von +∞ nach −∞) ist keine Lösung: weitersuchen
+                    val r = (lo + hi) / 2
+                    if (abs(g(r)) <= 1e-6 * maxOf(abs(py), abs(y))) return Sol(Q(r, d), dim != null)
                 }
                 px = x; py = y
             }

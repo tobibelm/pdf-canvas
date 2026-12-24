@@ -11,6 +11,7 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Picture
+import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
@@ -36,9 +37,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
-
-/** Ein Zeichen im PDF-Text mit seinem Kasten (pt, Seite wie im Original angezeigt). */
-class CharBox(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val ch: Char)
 
 /**
  * Seiten untereinander, frei zoom-/schiebbar, Tinte direkt darauf.
@@ -240,7 +238,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
     internal val hiPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    internal val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    internal val textPaint = TextLayout.paint()
     internal val codeBg = Paint()
     internal val codeBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = CODE_BORDER }
     internal val eraserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -570,6 +568,12 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
             if (w > 0 && h > 0) { scale = scale.coerceIn(minScale, maxScale); tiles.clear(); scheduleSettle() }
             return
         }
+        // die Tastatur des Textfelds geht auf oder zu: die Seite bleibt stehen (beim Tippen rückt [revealDraft] sie zurecht)
+        if (w == oldw && draftH > 0) {
+            if (draft == null) { if (h >= draftH) draftH = 0; clamp() }
+            tiles.clear(); scheduleSettle(); return
+        }
+        draftH = 0
         // Blättern: war die ganze Seite zu sehen, bleibt sie das (z. B. beim Drehen)
         if (pagedOn() && scale <= wholeScale(turnHome, oldw, oldh) * 1.08f) { tiles.clear(); showWholePage(turnHome); return }
         val (p, off) = anchorAt(oldh / 2f)
@@ -676,7 +680,7 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         val pad = 24 * density
         // Heft, das am Ende weiterwächst: unten bündig – dort zieht man die nächste Seite heran
         val lo = if (canAppend()) min(height - ch - pad - extraBottom, pad) else keepY - ch - extraBottom
-        ty = ty.coerceIn(min(lo, height - keepY), height - keepY)
+        ty = ty.coerceIn(min(lo, height - keepY), homeH() - keepY)
     }
 
     internal fun reportPage() {
@@ -988,8 +992,8 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     /** Der laufende Textmarker-Strich markiert Text (auf Text aufgesetzt). */
     internal var markerHilite = false
 
-    /** Ziel für das nächste eingefügte Bild (View-Koordinaten, „Bild hier“), sonst mittig. */
-    var imageAt: android.graphics.PointF? = null
+    /** Ziel für das nächste eingefügte Bild („Bild hier“: Seite und Stelle darauf), sonst mittig. */
+    var imageAt: Pair<Int, android.graphics.PointF>? = null
 
     // ---- Lineal / Geodreieck ----
 
@@ -1316,10 +1320,11 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
         if (rulerDrag && e.actionMasked != MotionEvent.ACTION_DOWN) { rulerTouch(e); return true }
         if (tsDrag != 0 && e.actionMasked != MotionEvent.ACTION_DOWN) return tsTouch(e)
         if (draftDrag >= 0 && e.actionMasked != MotionEvent.ACTION_DOWN) return draftTouch(e)
-        if (colDrag >= 0 && e.actionMasked != MotionEvent.ACTION_DOWN) return colDragTouch(e)
-        if (rowDrag >= 0 && e.actionMasked != MotionEvent.ACTION_DOWN) return rowDragTouch(e)
-        if (draftMove && e.actionMasked != MotionEvent.ACTION_DOWN) return draftMoveTouch(e)
-        if (draftWidth && e.actionMasked != MotionEvent.ACTION_DOWN) return draftWidthTouch(e)
+        if (draftResizing && e.actionMasked != MotionEvent.ACTION_DOWN) {
+            if (colDrag >= 0) colDragTouch(e) else if (rowDrag >= 0) rowDragTouch(e) else if (draftMove) draftMoveTouch(e) else draftWidthTouch(e)
+            if (!draftResizing) draftFree.let { revealDraft(it.bottom, it.left, it.right) }
+            return true
+        }
         if (cellDrag && e.actionMasked != MotionEvent.ACTION_DOWN) return cellDragTouch(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1559,6 +1564,17 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     // =====================================================================
 
     internal var draftPage = -1
+    /** Fürs Tippen verschiebt [revealDraft] die Seite; [draftTx], [draftTy]: wo sie vorher stand, [draftEndX], [draftEnd]: wo das zuletzt endete. */
+    internal var draftTx = 0f
+    internal var draftTy = 0f
+    internal var draftEndX = 0f
+    internal var draftEnd = 0f
+    /** Höhe der Ansicht ohne die Tastatur des Textfelds (0 = sie ist nicht offen). */
+    internal var draftH = 0
+    /** Gleich nach dem Tippen geht die Tastatur erst noch zu: die Seite darf schon so tief stehen wie davor. */
+    internal fun homeH() = if (draft == null) max(height, draftH) else height
+    /** Bleibt die Ansicht nach dem Tippen niedriger (Fenster verkleinert, Tastatur für ein anderes Feld), gilt das ab jetzt. */
+    internal val draftDone = Runnable { if (draft == null && draftH > 0) { draftH = 0; clamp(); invalidate() } }
     /** Cursor im Entwurf (Zeichen-Index, -1 = am Ende). */
     internal var draftCursor = -1
     /** Anfang der Auswahl im Entwurf (-1 = keine, nur Cursor). */
@@ -1573,6 +1589,10 @@ class DocumentView(context: Context, attrs: AttributeSet?) : View(context, attrs
     /** Entwurf wird am Griff verschoben (letzte Lage in Seiten-Einheiten) */
     internal var draftMove = false
     internal var draftWidth = false
+    /** Lage oder Größe des Entwurfs wird gerade gezogen */
+    internal val draftResizing get() = colDrag >= 0 || rowDrag >= 0 || draftMove || draftWidth
+    /** freier Bereich aus dem letzten [revealDraft] */
+    internal val draftFree = Rect()
     internal var dmX = 0f
     internal var dmY = 0f
     /** Zellen der Tabelle im Entwurf werden aufgezogen */

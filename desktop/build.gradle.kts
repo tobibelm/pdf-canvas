@@ -6,7 +6,7 @@ plugins {
     application
 }
 
-val appVersion = "0.43.0"
+val appVersion = "0.44.0"
 version = appVersion
 
 kotlin { jvmToolchain(25) }
@@ -38,9 +38,9 @@ sourceSets.main {
     kotlin.srcDir(sharedSrc.map { layout.buildDirectory.dir("shared").get() })
     // Schriften der App (Textfelder sehen gleich aus und messen gleich)
     resources.srcDir("../android/app/src/main/assets")
-    // Fenster-Symbol
-    resources.srcDir("packaging")
 }
+// Fenster-Symbol
+tasks.processResources { from("packaging/pdf-canvas.png") }
 
 dependencies {
     // Apache 2.0 – genau die Version von pdfbox-android (2.0.27): neuere subsetten beim inkrementellen Speichern doppelt

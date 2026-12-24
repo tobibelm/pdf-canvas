@@ -417,7 +417,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         if (storePending) {
             // STO → Variable: letztes Ergebnis speichern
             storePending = false
-            last?.let { calc.vars[x] = it; error = L.t("→ {0} gespeichert", x); errorInfo = true; saveState() }
+            last?.let { calc.vars[x] = it; error = L.t("→ {0} gespeichert", "$x = ${resultText(it)}"); errorInfo = true; saveState() }
             refresh(); return
         }
         when (x) {
@@ -453,10 +453,10 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             "#DRG" -> { calc.angleDeg = !calc.angleDeg; if (last != null && done) evaluate(again = true); saveState(); buildPad() }
             "#SETUP" -> setup()
             "#RCL" -> recall()
-            "#STO" -> { storePending = last != null; errorInfo = last != null; error = if (last == null) L.t("Erst etwas ausrechnen") else L.t("STO → Variable (ALPHA A, B, C, D, X, Y)") }
+            "#STO" -> if (settle()) { storePending = last != null; errorInfo = last != null; error = if (last == null) L.t("Erst etwas ausrechnen") else L.t("STO → Variable (ALPHA A, B, C, D, X, Y)") }
             "#CONST" -> { setTab(1); return }
             "#CONV" -> { setTab(2); return }
-            "#RND" -> last?.let { v ->
+            "#RND" -> if (settle()) last?.let { v ->
                 // wie am Casio: Ergebnis auf die angezeigten Stellen runden (Rnd(Ans))
                 val r = Cx(CasioFmt.round(v.re), CasioFmt.round(v.im))
                 calc.ans = r; ansBefore = r; last = r; expr = "Rnd(ans)"; lastExpr = expr; cur = expr.length; done = true; asFraction = false; engShift = null
@@ -489,6 +489,13 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         } catch (e: StackOverflowError) {
             done = false; error = L.t("Ausdruck zu verschachtelt"); errorInfo = false
         }
+    }
+
+    /** Getipptes erst ausrechnen, damit gespeichert, kopiert oder eingesetzt wird, was dasteht – nicht das vorige Ergebnis. false: ging nicht, der Grund steht da. */
+    private fun settle(): Boolean {
+        if (done || expr.isBlank()) return true
+        evaluate(); refresh()
+        return done
     }
 
     private fun resultText(v: Cx): String {
@@ -901,11 +908,7 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         renderHist()
         // Tastatur-Modus heißt: Bildschirmtastatur gleich da
         input.requestFocus()
-        input.post {
-            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-            (ctx as? EditorActivity)?.imeWanted(true)
-            imm.showSoftInput(input, 0)
-        }
+        input.post { (ctx as? EditorActivity)?.imeWanted(true); askIme(input) }
     }
 
     private fun showFormats() {
@@ -933,12 +936,13 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
         android.widget.Toast.makeText(ctx, L.t("Kopiert: {0}", t), android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    private fun copy() { if (!done) return; val v = last ?: return; clip(if (v.isReal) resultText(v) else EtCalc.show(v).lineSequence().first()) }
+    private fun nothing() = android.widget.Toast.makeText(ctx, L.t("Erst etwas ausrechnen"), android.widget.Toast.LENGTH_SHORT).show()
+
+    private fun copy() { if (!settle()) return; val v = last ?: return nothing(); clip(if (v.isReal) resultText(v) else EtCalc.show(v).lineSequence().first()) }
 
     private fun toPage() {
-        // ließ sich die Eingabe nicht rechnen: nichts einsetzen (sonst käme das vorige Ergebnis auf die Seite)
-        if (!done && expr.isNotBlank()) { evaluate(); refresh(); if (!done) return }
-        val v = last ?: return
+        if (!settle()) return
+        val v = last ?: return nothing()
         val lhs = lastExpr.replace("||", "‖").replace("*", "·").replace("ans", "Ans").replace(Regex("\\bpi\\b"), "π")
         val res = EtCalc.formula(v)
         val rhs = lhs.substringAfter('=', "").trim()
@@ -1071,7 +1075,12 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         input.setOnClickListener { refreshSuggestions() }
-        result.setOnClickListener { showFormats() }
+        /** Erst rechnen, was dasteht (true = Ergebnis gilt); Umrechnungen gehen als Text an [conv]. */
+        fun withResult(conv: (String) -> Unit, calc: () -> Unit) {
+            if (input.text.isNotBlank() && !run()) return
+            convText?.let(conv) ?: calc()
+        }
+        result.setOnClickListener { withResult({ clip(it.substringAfter(" = ")) }) { showFormats() } }
         // Konstanten, Umrechnen, Rechnen
         val acts = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         fun act(label: String, primary: Boolean, f: () -> Unit) = acts.addView(TextView(ctx).apply {
@@ -1082,24 +1091,15 @@ class CalcPanel(private val ctx: Context, private val calc: EtCalc, private val 
             setPadding(px(8f), px(6f), px(8f), px(6f))
             setOnClickListener { f() }
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(px(3f), px(8f), px(3f), 0) })
-        act("Kopieren", false) { copy() }
-        // ließ sich die Eingabe nicht rechnen: nichts einsetzen
-        act("Auf Seite", true) {
-            if (input.text.isNotBlank() && !run()) return@act
-            convText?.let { onInsert(it); return@act }
-            toPage()
-        }
+        act("Kopieren", false) { withResult({ clip(it.substringAfter(" = ")) }) { copy() } }
+        act("Auf Seite", true) { withResult({ onInsert(it) }) { toPage() } }
         root.addView(acts)
         root.addView(hist)
         renderHistory()
         // Tastatur-Modus heißt: Bildschirmtastatur gleich da
         input.requestFocus()
-        input.post {
-            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-            // im Editor ist die Tastatur sonst gesperrt (Stift); hier ist sie ausdrücklich gewollt
-            (ctx as? EditorActivity)?.imeWanted(true)
-            imm.showSoftInput(input, 0)
-        }
+        // im Editor ist die Tastatur sonst gesperrt (Stift); hier ist sie ausdrücklich gewollt
+        input.post { (ctx as? EditorActivity)?.imeWanted(true); askIme(input) }
     }
 }
 

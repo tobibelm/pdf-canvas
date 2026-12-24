@@ -432,18 +432,26 @@ class PopupUi(private val ctx: Context) {
 
     private fun showIme(e: EditText) {
         (ctx as? EditorActivity)?.imeWanted(true)
-        val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-        e.post { if (e.isAttachedToWindow && e.hasFocus()) imm.showSoftInput(e, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) }
+        // Android sperrt die Tastatur für Dialoge, die beim Öffnen noch kein Feld hatten (Formular, andere Rubrik der Einstellungen)
+        val win = e.rootView; val lp = win.layoutParams as? android.view.WindowManager.LayoutParams
+        val lock = android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+        if (lp != null && lp.flags and lock != 0) {
+            lp.flags = lp.flags and lock.inv()
+            (ctx.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).updateViewLayout(win, lp)
+        }
+        askIme(e)
     }
 
     private fun hideIme(e: View) {
         val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
         e.windowToken?.let { imm.hideSoftInputFromWindow(it, 0) }
+        // auf der Seite wird getippt (Tabelle gerade eingefügt, Rückfrage beantwortet …): dieses Feld behält Fokus und Tastatur
+        if ((ctx as? EditorActivity)?.textEdit != null) return
         (ctx as? android.app.Activity)?.let { act ->
             act.currentFocus?.let { cf -> cf.clearFocus(); cf.windowToken?.let { imm.hideSoftInputFromWindow(it, 0) } }
             act.window?.decorView?.windowToken?.let { imm.hideSoftInputFromWindow(it, 0) }
         }
-        (ctx as? EditorActivity)?.let { if (it.textEdit == null) it.imeWanted(false) }
+        (ctx as? EditorActivity)?.imeWanted(false)
     }
 
     private fun detachHidesIme(v: View) {
@@ -630,7 +638,7 @@ class PopupUi(private val ctx: Context) {
         labels.forEachIndexed { i, l ->
             if (i % perRow == 0) { row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }; parent.addView(row) }
             val cell = TextView(ctx).apply {
-                text = l; textSize = 14f; gravity = Gravity.CENTER; isSingleLine = true
+                text = l; textSize = 14f; gravity = Gravity.CENTER; maxLines = 1 // (mit isSingleLine verkleinert Android die Schrift nie)
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
                 setPadding(px(6f), 0, px(6f), 0)
@@ -679,8 +687,8 @@ class PopupUi(private val ctx: Context) {
         }
         labels.forEachIndexed { i, l ->
             val b = TextView(ctx).apply {
-                text = l; textSize = 13f; gravity = Gravity.CENTER; isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END
-                setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                text = l; textSize = 13f; gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                setAutoSizeTextTypeUniformWithConfiguration(8, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
                 setPadding(px(4f), px(8f), px(4f), px(8f))
                 setOnClickListener { style(i); onPick(i) }
             }
@@ -765,8 +773,11 @@ class PopupUi(private val ctx: Context) {
                 LinearLayout.LayoutParams(px(if (colored) 32f else 20f), px(if (colored) 32f else 20f)))
             t.addView(TextView(ctx).apply {
                 text = label; textSize = 12f; setTextColor(Ui.TEXT2); gravity = Gravity.CENTER
-                setPadding(0, px(8f), 0, 0); maxLines = 2
-            })
+                setPadding(0, px(8f), 0, 0)
+                // große Systemschrift: ein einzelnes Wort wird kleiner, statt mitten im Wort umzubrechen
+                maxLines = if (label.any { it == ' ' || it == '-' }) 2 else 1
+                if (maxLines == 1) setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            }, LinearLayout.LayoutParams(-1, -2))
             row.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
                 if (i > 0) marginStart = px(8f)
             })
@@ -787,7 +798,8 @@ class PopupUi(private val ctx: Context) {
         val danger = icon == R.drawable.ic_delete
         row.addView(ImageView(ctx).apply { setImageResource(icon); imageTintList = ColorStateList.valueOf(if (danger) Ui.NEGATIVE else Ui.TEXT2) },
             LinearLayout.LayoutParams(px(18f), px(18f)))
-        val title = TextView(ctx).apply { text = label; textSize = 15f; setTextColor(if (danger) Ui.NEGATIVE else Ui.TEXT); setPadding(px(12f), 0, px(12f), 0) }
+        // („…“ nie allein in die zweite Zeile)
+        val title = TextView(ctx).apply { text = label.replace(" …", "\u00A0…"); textSize = 15f; setTextColor(if (danger) Ui.NEGATIVE else Ui.TEXT); setPadding(px(12f), 0, px(12f), 0) }
         // längere Zusatztexte unter den Namen statt rechts abgeschnitten („Finger schiebe…n tut der Stift“)
         if (meta != null && meta.length > 22) {
             val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(0, px(6f), 0, px(6f)) }
@@ -971,6 +983,12 @@ class PopupUi(private val ctx: Context) {
         return e
     }
 
+    /** Der Dialog fragt nur nach diesem Text: Antippen markiert ihn, Enter = [ok]. Die Tastatur geht nie von selbst auf (Wunsch seit 0.26.6). */
+    fun okOnEnter(e: EditText, ok: View) {
+        e.setSelectAllOnFocus(true)
+        e.setOnEditorActionListener { _, _, ev -> if (ev == null || ev.action == android.view.KeyEvent.ACTION_DOWN) ok.performClick(); true }
+    }
+
     /** Kurzer Warte-Hinweis (statt hellem ProgressDialog). */
     fun busy(msg: String): android.app.AlertDialog {
         val row = LinearLayout(ctx).apply {
@@ -994,12 +1012,11 @@ class PopupUi(private val ctx: Context) {
     }
 
     /** Ja/Nein-Frage im Panel-Stil: zwei gleich breite Knöpfe, Abbrechen links, Aktion rechts (wie alle Dialoge). */
-    fun confirm(title: String, message: String, yes: String, no: String = L.t("Abbrechen"), danger: Boolean = false, onYes: () -> Unit) {
+    fun confirm(title: String, message: String, yes: String, no: String = L.t("Abbrechen"), danger: Boolean = false, onYes: () -> Unit): android.app.AlertDialog =
         dialog(title) { c, close ->
             c.addView(TextView(ctx).apply { text = message; textSize = 15f; setTextColor(Ui.TEXT2); setLineSpacing(0f, 1.25f) })
             buttonRow(c, no, { close() }, yes, danger) { close(); onYes() }
         }
-    }
 
     /** Zwei Knöpfe nebeneinander: links zweitrangig, rechts die Hauptaktion (bei [danger] rot). */
     fun buttonRow(parent: LinearLayout, left: String, onLeft: () -> Unit, right: String, danger: Boolean = false, onRight: () -> Unit) {
@@ -1450,4 +1467,14 @@ class NoneMark(private val color: Int) : android.graphics.drawable.Drawable() {
     override fun setColorFilter(f: android.graphics.ColorFilter?) { p.colorFilter = f }
     @Deprecated("Deprecated in Java")
     override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+}
+
+/**
+ * Tastatur für [e] holen. Kurz davor wurde die Sperre des Fensters aufgehoben ([EditorActivity.imeWanted]). Neuere Android-Versionen melden
+ * das dem System nebenbei, und eine Anfrage, die es überholt, verfällt – darum gleich noch einmal (steht sie schon, ändert das nichts).
+ */
+internal fun askIme(e: EditText) {
+    val imm = e.context.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+    fun ask() { if (e.isAttachedToWindow && e.hasFocus()) imm.showSoftInput(e, 0) }
+    e.post { ask() }; e.postDelayed({ ask() }, 250)
 }

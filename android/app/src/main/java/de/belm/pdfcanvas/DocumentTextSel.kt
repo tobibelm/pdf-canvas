@@ -27,28 +27,17 @@ internal fun DocumentView.selectWordAt(sx: Float, sy: Float): Boolean {
     val c = chars[i]
     val tol = 8f * density / scale
     if (lx < c.x0 - tol || lx > c.x1 + tol || ly < c.y0 - tol || ly > c.y1 + tol) return false
-    fun word(k: Int) = chars[k].ch.isLetterOrDigit() || chars[k].ch == '-' || chars[k].ch == '\''
-    fun joined(a: Int, b: Int): Boolean {
-        val x = chars[a]; val y = chars[b]
-        val h = max(x.y1 - x.y0, 1f)
-        return groups.getOrElse(a) { -1 } == groups.getOrElse(b) { -1 } &&
-            abs((x.y0 + x.y1) / 2 - (y.y0 + y.y1) / 2) < h * 0.5f && y.x0 >= x.x0 - 1f && y.x0 - x.x1 < h * 0.25f
-    }
     // knapp neben dem Wort (auf dem Leerzeichen): das Wort daneben
     var w = i
     if (chars[i].ch.isWhitespace()) {
         w = listOf(i - 1, i + 1).filter { it in chars.indices && !chars[it].ch.isWhitespace() }
             .minByOrNull { k -> abs((chars[k].x0 + chars[k].x1) / 2 - lx) } ?: return false
     }
-    var a = w; var b = w
-    if (word(w)) {
-        while (a > 0 && word(a - 1) && joined(a - 1, a)) a--
-        while (b < chars.size - 1 && word(b + 1) && joined(b, b + 1)) b++
-    }
+    val word = wordRange(chars, groups, w)
     clearSelection()
     tsChars.clear()
     if (!refs[p].blank && charCache.containsKey(refs[p].src)) tsChars[p] = chars to groups
-    tsPage = p; tsEnd = p; tsA = a; tsB = b
+    tsPage = p; tsEnd = p; tsA = word.first; tsB = word.last
     tsBar = null; tsPending = null
     tsRecompute()
     return true
@@ -125,14 +114,6 @@ private fun DocumentView.applyHighlightEdit(commit: Boolean = true) {
         pictures.remove(id); invalidate()
     }
     if (commit && tsEditTouched) { tsEditTouched = false; changed(listOf(id)) }
-}
-
-/** Leerzeichen am Anfang und Ende abschneiden – eine Markierung beginnt und endet nie mit einem Leerzeichen. */
-internal fun trimWs(c: List<CharBox>, lo0: Int, hi0: Int): Pair<Int, Int> {
-    var lo = lo0; var hi = hi0
-    while (lo < hi && c[lo].ch.isWhitespace()) lo++
-    while (hi > lo && c[hi].ch.isWhitespace()) hi--
-    return lo to hi
 }
 
 /** Bearbeitete Markierung umfärben (Deckkraft bleibt, ein Rückgängig-Schritt). */
@@ -246,20 +227,6 @@ internal fun DocumentView.tsRecompute() {
     invalidate()
 }
 
-private fun textOf(c: List<CharBox>, lo: Int, hi: Int): String {
-    val sb = StringBuilder()
-    for (k in lo..hi) {
-        val ch = c[k]
-        // Zeilenwechsel ohne Leerzeichen dazwischen: eines einfügen
-        if (k > lo) {
-            val prev = c[k - 1]
-            if (abs((ch.y0 + ch.y1) / 2 - (prev.y0 + prev.y1) / 2) > (prev.y1 - prev.y0) * 0.5f && !prev.ch.isWhitespace() && !ch.ch.isWhitespace()) sb.append(' ')
-        }
-        sb.append(ch.ch)
-    }
-    return sb.toString().trim()
-}
-
 /** Ausgewählter Text (in Lesereihenfolge der PDF), Seiten durch Zeilenumbruch getrennt. */
 internal fun DocumentView.textSelText(): String {
     val parts = ArrayList<String>()
@@ -317,7 +284,9 @@ internal fun DocumentView.tsDragTo(sx: Float, sy: Float) {
     // eine Markierung gehört zu genau einer Seite: beim Bearbeiten auf ihr bleiben
     val p = if (tsEdit != null) tsEditPage else pageNear(sx, gy).coerceIn(0, refs.size - 1)
     val (chars, groups) = tsCharsOf(p) ?: return
-    val n = nearestChar(localX(sx, p), localY(gy, p), null, chars, groups)
+    val lx = localX(sx, p); val ly = localY(gy, p)
+    val was = if (tsDrag == 1) tsA.takeIf { tsPage == p } else tsB.takeIf { tsEnd == p }
+    val n = markEnd(chars, was ?: -1, nearestChar(lx, ly, null, chars, groups), lx, ly) { groups.getOrElse(it) { -1 } }
     if (n < 0) return
     if (tsDrag == 1) { tsPage = p; tsA = n } else { tsEnd = p; tsB = n }
     tsRecompute()
@@ -416,9 +385,10 @@ internal fun wordRange(chars: List<CharBox>, groups: IntArray, i: Int): IntRange
     fun word(k: Int) = chars[k].ch.isLetterOrDigit() || chars[k].ch == '-' || chars[k].ch == '\''
     fun joined(a: Int, b: Int): Boolean {
         val x = chars[a]; val y = chars[b]
+        if (groups.getOrElse(a) { -1 } != groups.getOrElse(b) { -1 }) return false
+        if (stacked(x, y)) return abs(x.x0 + x.x1 - y.x0 - y.x1) < x.x1 - x.x0 && max(y.y0 - x.y1, x.y0 - y.y1) < (x.x1 - x.x0) * 0.25f
         val h = max(x.y1 - x.y0, 1f)
-        return groups.getOrElse(a) { -1 } == groups.getOrElse(b) { -1 } &&
-            abs((x.y0 + x.y1) / 2 - (y.y0 + y.y1) / 2) < h * 0.5f && y.x0 >= x.x0 - 1f && y.x0 - x.x1 < h * 0.25f
+        return abs((x.y0 + x.y1) / 2 - (y.y0 + y.y1) / 2) < h * 0.5f && y.x0 >= x.x0 - 1f && y.x0 - x.x1 < h * 0.25f
     }
     if (!word(i)) return i..i
     var a = i; var b = i

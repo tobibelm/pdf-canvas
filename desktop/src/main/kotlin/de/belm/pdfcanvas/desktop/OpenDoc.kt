@@ -33,6 +33,9 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
     /** Zeile unten links; das Fenster zeigt die des aktiven Dokuments. */
     var status = session.openNote?.let { L.t(it) } ?: stateText()
         set(v) { field = v; win.showStatus(this) }
+    private var state = stateText()
+    /** Stand in die Zeile (gesichert, ungespeichert, Server weg …). [quiet]: ein Hinweis, der inzwischen dasteht, bleibt – sonst verdrängte ihn das Sichern nach 1,5 s. */
+    private fun showState(t: String, quiet: Boolean = false) { if (!quiet || status == state) status = t; state = t }
     /** Reihenfolge der Benutzung: nach dem Schließen kommt das zuletzt benutzte Dokument. */
     var used = 0
     /** Beim Weg in die Bibliothek nicht gespeichert (Frage abgebrochen, Fehler): erst beim Schließen wieder versuchen. */
@@ -41,7 +44,7 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
 
     init {
         // Notizen von außen ersetzt: erst getipptes Feld abschließen, danach Verlauf verwerfen und neu zeichnen
-        session.beforeReplace = { view.commitText(); view.clearSelection() }
+        session.beforeReplace = view::beforeReplace
         session.afterReplace = { view.notesReplaced(); pdfDirty = true }
         view.onTyping = { session.edits++; saveSoon() }
         session.pending = view::putPending
@@ -52,7 +55,7 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
     /** Frage zu diesem Dokument: erst zeigen, worum es geht (der Tab kann im Hintergrund liegen). Gibt die Nummer des Knopfs zurück. */
     private fun ask(msg: String, opts: Array<String>, first: Int, type: Int = JOptionPane.QUESTION_MESSAGE): Int {
         win.select(this)
-        return JOptionPane.showOptionDialog(win, msg, plain(name) + " – PDF Canvas", JOptionPane.DEFAULT_OPTION, type, null, opts, opts[first])
+        return JOptionPane.showOptionDialog(win, msg, "$name – PDF Canvas", JOptionPane.DEFAULT_OPTION, type, null, opts, opts[first])
     }
 
     /** Die geöffnete PDF bringt andere Notizen mit, ist aber nicht unsere Datei (z. B. Kopie von jemand anderem). */
@@ -78,7 +81,7 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
     fun changed() {
         session.edits++
         saveSoon(); pdfDirty = true
-        status = L.t("Nicht gespeichert")
+        showState(L.t("Nicht gespeichert"))
         win.refreshState()
         if (session.cloud) cloudTimer.restart()
     }
@@ -92,10 +95,10 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
         saveTimer.stop()
         return try {
             session.saveNotes(); dirty = false
-            status = stateText()
+            showState(stateText(), quiet = true)
             true
         } catch (e: Exception) {
-            status = L.t("Nicht gespeichert") + ": " + e.deutsch()
+            showState(L.t("Nicht gespeichert") + ": " + e.deutsch())
             // von selbst noch einmal versuchen (Platte voll, Datei kurz gesperrt)
             saveTimer.initialDelay = 10_000; saveTimer.restart()
             false
@@ -182,7 +185,11 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
         }
     }
 
-    private fun offline() { status = L.t("WebDAV nicht erreichbar") + " – " + L.t("Notizen sind hier gesichert") }
+    /** Abgleich ging nicht – mit Grund: keine Verbindung ist etwas anderes als ein geändertes Passwort oder ein voller Server. */
+    internal fun offline(e: Throwable) { offline = true; showState("WebDAV: " + e.deutsch() + " – " + L.t("Notizen sind hier gesichert")) }
+    private var offline = false
+    /** Der Server hat geantwortet: die Meldung von vorhin gilt nicht mehr. */
+    private fun online() { if (offline) { offline = false; showState(stateText(), quiet = true) } }
 
     /** Zwei-Fassungen-Frage offen: nicht erneut abgleichen/fragen, bis entschieden ist. */
     private var clashPending = false
@@ -196,7 +203,7 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
         lastSync = System.currentTimeMillis()
         win.cloudIo.execute {
             val r = runCatching { CloudSync.syncNotes(session, session.dirty()) }
-            SwingUtilities.invokeLater { if (!session.closed) r.onSuccess { refreshAfter(it) }.onFailure { offline() } }
+            SwingUtilities.invokeLater { if (!session.closed) r.onSuccess { online(); refreshAfter(it) }.onFailure(::offline) }
         }
     }
 
@@ -206,7 +213,7 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
             val ok = runCatching { CloudSync.pushNotes(session) }
             SwingUtilities.invokeLater {
                 if (session.closed) return@invokeLater
-                ok.onSuccess { up -> if (!up && !clashPending) syncLater() }.onFailure { offline() }
+                ok.onSuccess { up -> online(); if (!up && !clashPending) syncLater() }.onFailure(::offline)
             }
         }
     }

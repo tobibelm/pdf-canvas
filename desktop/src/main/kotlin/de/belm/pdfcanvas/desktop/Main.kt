@@ -43,6 +43,7 @@ fun main(args: Array<String>) {
     if (files.isNotEmpty() && !handover.claim() && handover.send(files)) return
     setupLook(Theme.wantsDark(design(ctx)))
     L.init(ctx)
+    javax.swing.JComponent.setDefaultLocale(L.locale) // „Abbrechen“, „Ja“ und die Dateiauswahl in der Sprache des Programms
     Fonts.init(ctx)
     SwingUtilities.invokeLater { MainWindow(ctx, Store(ctx), handover).apply { isVisible = true; files.forEach(::open) } }
 }
@@ -81,7 +82,7 @@ fun setupLook(dark: Boolean = false) {
     UIManager.put("Slider.trackValueColor", Theme.ACCENT); UIManager.put("Slider.thumbColor", Theme.TEXT); UIManager.put("Slider.trackColor", Theme.LINE)
     UIManager.put("Slider.hoverThumbColor", Theme.TEXT); UIManager.put("Slider.pressedThumbColor", Theme.TEXT); UIManager.put("Slider.trackWidth", 3); UIManager.put("Slider.thumbSize", Dimension(15, 15))
     UIManager.put("Button.toolbar.selectedBackground", Theme.RAISED); UIManager.put("TitlePane.unifiedBackground", true)
-    for (k in listOf("LabelUI", "ToolTipUI")) UIManager.put(k, PlainUI::class.java.name)
+    for (k in listOf("LabelUI", "ToolTipUI", "RootPaneUI")) UIManager.put(k, PlainUI::class.java.name)
     mapOf("background" to Theme.DEEP, "selectedBackground" to Theme.PANEL, "hoverColor" to Theme.RAISED, "focusColor" to Theme.PANEL, "underlineColor" to Theme.ACCENT,
         "foreground" to Theme.TEXT2, "selectedForeground" to Theme.TEXT, "tabSeparatorColor" to Theme.LINE, "contentAreaColor" to Theme.LINE).forEach { (k, v) -> UIManager.put("TabbedPane.$k", c(v)) }
     UIManager.put("TabbedPane.tabHeight", 34); UIManager.put("TabbedPane.showTabSeparators", true); UIManager.put("TabbedPane.tabInsets", java.awt.Insets(4, 12, 4, 10))
@@ -132,6 +133,8 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
     private val options = JPanel(FlowLayout(FlowLayout.LEFT, 1, 0))
     /** Startseite (Bibliothek wie in der App), solange kein Dokument offen ist. */
     private var library: Library? = null
+    /** Wo man dort zuletzt war: zurück aus dem Dokument geht es im selben Ordner weiter. */
+    private var place: Library.Loc = Library.Loc.Home
     /** Dokument mit schwebender Leiste, Panel, Status und Seitenanzeige (wie in der App). */
     internal val stage = Stage(bar, panel, note, status, nav)
     /** Tabs über Dokument und Bibliothek (ihre Seiten sind leer, die Dokument-Fläche liegt darunter); ohne offenes Dokument unsichtbar. */
@@ -158,7 +161,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
     init {
         defaultCloseOperation = DO_NOTHING_ON_CLOSE
         javaClass.getResource("/pdf-canvas.png")?.let { iconImage = javax.imageio.ImageIO.read(it) }
-        size = Dimension(1200, 900)
+        size = startSize(java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds)
         setLocationRelativeTo(null)
         minimumSize = Dimension(620, 480)
         note.add(status)
@@ -268,8 +271,8 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         }
         menu("Einfügen", doc = true) {
             item("Bild …", "ctrl I", withView { v ->
-                val fc = JFileChooser().apply { fileFilter = FileNameExtensionFilter(L.t("Bilder"), *Pics.EXT) }
-                if (fc.showOpenDialog(this@MainWindow) == JFileChooser.APPROVE_OPTION) { if (v.insertImage(fc.selectedFile)) setTool(PcTool.LASSO) else say(L.t("Bild unlesbar: {0}", fc.selectedFile.name)) }
+                val fc = Features.chooser(ctx).apply { fileFilter = FileNameExtensionFilter(L.t("Bilder"), *Pics.EXT) }
+                if (fc.showOpenDialog(this@MainWindow) == JFileChooser.APPROVE_OPTION) { Features.remember(ctx, fc.selectedFile); if (v.insertImage(fc.selectedFile)) setTool(PcTool.LASSO) else say(L.t("Bild unlesbar: {0}", fc.selectedFile.name)) }
             })
             item("Tabelle …", null, withView { Features.table(this@MainWindow, it) })
             item("Graph …", "ctrl G", withView { Features.graph(this@MainWindow, it) })
@@ -409,16 +412,16 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         cur?.view?.leave(); cur = null
         stage.panelOpen = false
         closeDialogs()
-        // Vorschaubilder immer in echten Farben (der Nachtmodus gilt nur im Dokument); jetzt dürfen sie wieder entstehen
+        // der Nachtmodus gilt nur im Dokument; Vorschaubilder dürfen jetzt wieder entstehen
         Ink2D.night = false
         Thumbs.paused = false
-        library?.let { contentPane.remove(it) }
+        library?.let { place = it.loc; contentPane.remove(it) }
         contentPane.remove(stage)
         val lib = Library(ctx, store, Library.Actions(
             openRecent = ::openRecent, openFile = ::open, openCloud = ::openCloudPath, chooseFile = ::chooseAndOpen,
             newNotebook = ::newNotebook, pickCloud = ::openCloud, login = { CloudDialogs.login(this, ctx) },
             tools = { c -> javax.swing.JPopupMenu().apply { pdfTools.items().forEach { if (it == null) addSeparator() else add(it) } }.show(c, 0, c.height + 4) },
-            settings = { c -> designMenu().apply { addSeparator(); add(javax.swing.JMenuItem(L.t("Papierkorb …")).apply { addActionListener { trash() } }) }.show(c, 0, c.height + 4) }))
+            settings = { c -> designMenu().apply { addSeparator(); add(javax.swing.JMenuItem(L.t("Papierkorb …")).apply { addActionListener { trash() } }) }.show(c, 0, c.height + 4) }), place)
         library = lib
         docItems.forEach { it.isEnabled = false }
         contentPane.add(lib, BorderLayout.CENTER)
@@ -467,9 +470,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
 
     private fun openRecent(r: Store.Recent) {
         if (r.uri.startsWith("file:")) {
-            val f = File(r.uri.removePrefix("file:"))
-            if (!f.exists() && docs.none { it.session.uri == r.uri }) { JOptionPane.showMessageDialog(this, L.t("Datei nicht gefunden") + ":\n" + f.path, "PDF Canvas", JOptionPane.WARNING_MESSAGE); return }
-            open(f); return
+            open(File(r.uri.removePrefix("file:"))); return
         }
         // nextcloud:<pfad> oder nextcloud:<konto>:<pfad>
         val rest = r.uri.removePrefix("nextcloud:")
@@ -696,6 +697,8 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
     }
 
     companion object {
+        /** Startgröße: 1200 × 900, auf kleineren Bildschirmen so groß wie der Platz neben der Taskleiste. */
+        internal fun startSize(room: java.awt.Rectangle) = Dimension(minOf(1200, room.width), minOf(900, room.height))
         private const val NEED_DOC = "Für ein Bild zuerst ein Dokument öffnen, dann hineinziehen"
         /** Arten von Textfeldern, die man am PC tippen kann (Formel: an LaTeX angelehnt wie in der App, z. B. \frac{U}{R}). */
         val KINDS = listOf(de.belm.pdfcanvas.TextKind.TEXT to "Text", de.belm.pdfcanvas.TextKind.FORMULA to "Formel", de.belm.pdfcanvas.TextKind.CODE to "Code",
@@ -720,7 +723,8 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         docs.firstOrNull { it.session.holds(f) || (it.session.uri == uri && !f.exists()) }?.let { select(it); return }
         // inzwischen woanders geändert: sichern, schließen, neu einlesen – dabei werden die Notizen zusammengeführt
         docs.firstOrNull { it.session.uri == uri }?.let { if (!closeDoc(it)) return }
-        val s = load(L.t("Öffne …"), f) { DocSession.open(ctx, store, f) } ?: return
+        // ob es die Datei noch gibt, fragt erst der Hintergrund: ein abgeschaltetes Netzlaufwerk antwortet viele Sekunden nicht
+        val s = load(L.t("Öffne …"), f) { if (!f.exists()) throw java.nio.file.NoSuchFileException(f.path); DocSession.open(ctx, store, f) } ?: return
         // Kopie mit fremden Notizen: der Eintrag der Bibliothek zeigt weiter auf die eigene Datei
         val own = store.recent(s.sha)?.takeIf { s.otherNotes != null }
         store.touchRecent(own?.uri ?: uri, own?.name ?: f.name, s.sha)
@@ -744,6 +748,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
 
     private fun openFailed(e: Throwable) {
         val msg = if (e is InkUnreadable || e is AlreadyOpenPc) e.message
+            else if (e is java.nio.file.NoSuchFileException) L.t("Datei nicht gefunden") + ":\n" + e.file
             else if (e is org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException) L.t("Die PDF ist mit einem Passwort geschützt. Lade sie auf den PC und öffne sie dort: PDF Canvas legt dann eine Kopie ohne Passwort an.")
             else L.t("Datei nicht lesbar") + ": " + e.deutsch()
         JOptionPane.showMessageDialog(this, msg, "PDF Canvas", JOptionPane.ERROR_MESSAGE)
@@ -767,6 +772,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
             if (sel != null) d.status = hint else if (d.status == hint) d.status = d.stateText()
         } }
         v.onGraph = { k, t -> Features.graph(this, v, k to t) }
+        v.onHint = { d.status = it }
         // getipptes Feld gewählt: Leiste zeigt seine Art und Größe
         v.onEditChanged = { e -> if (cur === d) e?.let { ed ->
             if (curTool != PcTool.TEXT) setTool(PcTool.TEXT)   // z. B. Tabelle aus dem Menü
@@ -904,8 +910,8 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
     private fun arrange(d: OpenDoc) {
         if (cur !== d) cur?.view?.leave()
         cur = d; d.used = ++uses
-        library?.let { contentPane.remove(it); library = null; contentPane.add(stage, BorderLayout.CENTER); refreshBanner() }
-        // keine Vorschaubilder neben dem offenen Dokument (Nachtmodus-Farben, Rechenzeit)
+        library?.let { place = it.loc; contentPane.remove(it); library = null; contentPane.add(stage, BorderLayout.CENTER); refreshBanner() }
+        // keine Vorschaubilder neben dem offenen Dokument (Rechenzeit)
         Thumbs.paused = true
         panes.forEach { it.view.night = night }
         stage.show(panes.map { it.view }, panes.indexOf(d))
@@ -914,7 +920,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         closeDialogs()
         setTool(curTool); refreshState(); showStatus(d)
         docItems.forEach { it.isEnabled = true }
-        title = plain(d.name) + (if (d.session.cloud) " (WebDAV)" else "") + " – PDF Canvas"
+        title = d.name + (if (d.session.cloud) " (WebDAV)" else "") + " – PDF Canvas"
         revalidate(); repaint()
         d.view.requestFocusInWindow()
         d.shown()

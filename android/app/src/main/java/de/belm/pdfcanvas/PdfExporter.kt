@@ -29,6 +29,7 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.blend.BlendMode
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.color.PDColor
 import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB
 import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
@@ -264,6 +265,83 @@ object PdfExporter {
         return out
     }
 
+    /** Nur die Seiten [want] behalten. */
+    internal fun keepPages(doc: PDDocument, want: Set<Int>) {
+        val all = (0 until doc.numberOfPages).map { doc.getPage(it) }
+        for (i in all.indices.reversed()) if (i !in want) doc.removePage(i)
+        emptyRemoved(doc, all)
+    }
+
+    /**
+     * Entfernte Seiten leeren: Inhaltsverzeichnis und Links zeigen noch auf sie und hielten ihren Inhalt sonst in der Datei (groß – und auslesbar).
+     * Ihre Überschriften, was in ihren Formularfeldern steht und die Beschreibungen ihrer Bilder gehen mit.
+     */
+    private fun emptyRemoved(doc: PDDocument, before: List<PDPage>) {
+        val kept = doc.pages.mapTo(HashSet()) { it.cosObject }
+        val gone = before.map { it.cosObject }.filterTo(HashSet()) { it !in kept }
+        if (gone.isEmpty()) return
+        val cat = doc.documentCatalog.cosObject
+        (cat.getDictionaryObject(COSName.ACRO_FORM) as? COSDictionary)?.let { form ->
+            fun boxes(pages: Set<COSDictionary>) = pages.flatMapTo(HashSet()) { p -> (p.getDictionaryObject(COSName.ANNOTS) as? COSArray)?.let { a -> (0 until a.size()).mapNotNull { a.getObject(it) } }.orEmpty() }
+            val lost = boxes(gone); lost.removeAll(boxes(kept))
+            /** Felder ohne übrig gebliebenes Kästchen herausnehmen. */
+            fun prune(a: COSArray, depth: Int) {
+                for (i in a.size() - 1 downTo 0) {
+                    val f = a.getObject(i) as? COSDictionary ?: continue
+                    val kids = f.getDictionaryObject(COSName.KIDS) as? COSArray
+                    if (kids != null && depth < 32) prune(kids, depth + 1)
+                    if (if (kids != null) kids.size() == 0 else f in lost) { a.remove(i); lost.add(f) }
+                }
+            }
+            (form.getDictionaryObject(COSName.FIELDS) as? COSArray)?.let { prune(it, 0) }
+            // Rechenreihenfolge und XFA (dieselben Werte noch einmal als XML)
+            (form.getDictionaryObject(COSName.getPDFName("CO")) as? COSArray)?.let { prune(it, 0) }
+            form.removeItem(COSName.getPDFName("XFA"))
+        }
+        (cat.getDictionaryObject(COSName.OUTLINES) as? COSDictionary)?.let { dropTitles(doc, it, gone, HashSet(), 0) }
+        (cat.getDictionaryObject(COSName.STRUCT_TREE_ROOT) as? COSDictionary)?.let { if (dropTags(it, null, gone, HashSet(), 0)) cat.removeItem(COSName.STRUCT_TREE_ROOT) }
+        gone.forEach { it.clear() }
+    }
+
+    /**
+     * Angaben für Vorleseprogramme zu entfernten Seiten [gone] leeren (Word beschreibt dort jedes Bild und jede Formel).
+     * [page]: Seite des Elements darüber. Wahr: von [node] ist nichts übrig.
+     */
+    private fun dropTags(node: COSDictionary, page: COSDictionary?, gone: Set<COSDictionary>, seen: HashSet<COSDictionary>, depth: Int): Boolean {
+        if (depth > 200 || !seen.add(node)) return false
+        val own = node.getDictionaryObject(COSName.PG) as? COSDictionary ?: page
+        val k = node.getDictionaryObject(COSName.K)
+        val kids = k as? COSArray ?: COSArray().also { a -> k?.let { a.add(it) } }
+        val had = kids.size()
+        for (i in had - 1 downTo 0) {
+            val kid = kids.getObject(i)
+            if (if (kid is COSDictionary) dropTags(kid, own, gone, seen, depth + 1) else own in gone) kids.remove(i)
+        }
+        // leeren statt nur aushängen: andere Listen der Datei zeigen auch darauf
+        return (if (had > 0) kids.size() == 0 else own in gone).also { if (it) node.clear() }
+    }
+
+    /** Einträge des Inhaltsverzeichnisses unter [node], die nur auf entfernte Seiten [gone] führen, herausnehmen. Liefert, wie viele jetzt zu sehen sind. */
+    private fun dropTitles(doc: PDDocument, node: COSDictionary, gone: Set<COSDictionary>, seen: HashSet<COSDictionary>, depth: Int): Int {
+        val left = ArrayList<COSDictionary>(); var shown = 0
+        var n = node.getDictionaryObject(COSName.FIRST) as? COSDictionary
+        while (n != null && depth < 64 && seen.add(n)) {
+            val had = n.containsKey(COSName.FIRST); val under = if (had) dropTitles(doc, n, gone, seen, depth + 1) else 0
+            val to = runCatching { com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem(n).findDestinationPage(doc)?.cosObject }.getOrNull()
+            // bleibt: mit übrigen Unterpunkten, auf eine übrige Seite, oder ohne Seite als Ziel (z. B. Webadresse)
+            if (n.containsKey(COSName.FIRST) || to !in gone && !(had && to == null)) {
+                if (to in gone) { n.removeItem(COSName.DEST); n.removeItem(COSName.A) }
+                left.add(n); shown += 1 + if (n.getInt(COSName.COUNT, 0) > 0) under else 0
+            }
+            n = n.getDictionaryObject(COSName.NEXT) as? COSDictionary
+        }
+        fun link(d: COSDictionary, k: COSName, v: COSDictionary?) = if (v != null) d.setItem(k, v) else d.removeItem(k)
+        left.forEachIndexed { i, d -> link(d, COSName.PREV, left.getOrNull(i - 1)); link(d, COSName.NEXT, left.getOrNull(i + 1)) }
+        link(node, COSName.FIRST, left.firstOrNull()); link(node, COSName.LAST, left.lastOrNull())
+        if (shown == 0) node.removeItem(COSName.COUNT) else node.setInt(COSName.COUNT, if (depth == 0 || node.getInt(COSName.COUNT, 0) > 0) shown else -shown)
+        return shown
+    }
+
     /**
      * Herkunft und mitgereiste Notizen entfernen: Was ein PDF-Werkzeug daraus macht, ist ein eigenes Dokument – mit den Angaben
      * öffnete sich beim nächsten Mal wieder das alte statt des Ergebnisses. Striche und Texte in den Seiten bleiben.
@@ -395,6 +473,7 @@ object PdfExporter {
                     doc.addPage(page)
                     if (ref.blank) blankPattern(doc, page, ref.paper, opt.templateDir, templates, forms)
                 }
+                if (!incremental) emptyRemoved(doc, originals)
             }
             val marks = JSONObject()
             // Zahlen der Anmerkungs-Punkte teilen: jedes COSFloat kostet über 100 Byte – volle Skripte hätten
@@ -421,7 +500,7 @@ object PdfExporter {
             // Links als echte PDF-Links (Seite dieser PDF, Webseite) – funktionieren dann in jedem PDF-Programm
             runCatching { exportLinks(doc, state, opt, crops) }
             // Teil-Export: alle anderen Seiten weg (spart Schreiben, Speichern und Weiterverarbeiten)
-            if (opt.onlyPages != null) for (i in doc.numberOfPages - 1 downTo 0) if (i !in opt.onlyPages) doc.removePage(i)
+            opt.onlyPages?.let { keepPages(doc, it) }
             // Herkunft merken: überschreibt man damit das Original, findet die App beim nächsten Öffnen
             // das saubere Original (statt die Notizen doppelt – einmal fest, einmal bearbeitbar – zu zeigen)
             doc.documentInformation.setCustomMetadataValue(SOURCE_KEY, state.sha)
@@ -520,7 +599,8 @@ object PdfExporter {
     }
 
     /** Schriften werden pro Dokument nur bei Bedarf geladen. */
-    private class DocFonts(private val doc: PDDocument, private val ctx: Context) {
+    internal class DocFonts(private val doc: PDDocument, private val ctx: Context) {
+        init { FontLib.init(ctx) }
         private val sansLazy = lazy {
             runCatching { ctx.assets.open(de.belm.pdfcanvas.Fonts.SANS_ASSET).use { PDType0Font.load(doc, it, true) } }
                 .getOrDefault(PDType1Font.HELVETICA)
@@ -542,26 +622,32 @@ object PdfExporter {
             for (f in custom.values) if (f !== sans) (f as? PDType0Font)?.takeIf { it.willBeSubset() }?.subset()
         }
         val mono: PDFont by lazy { PDType1Font.COURIER }
-        private val ok = HashMap<Pair<PDFont, Char>, Boolean>()
+        private val ok = HashMap<Pair<PDFont, String>, Boolean>()
+        /** (Das weiche Trennzeichen zeigt der Bildschirm nicht, die Schriften haben dafür einen Strich.) */
+        private fun can(f: PDFont, c: String) = ok.getOrPut(f to c) { c != "\u00AD" && runCatching { f.encode(c) }.isSuccess }
 
-        /** Zeichen, die die Schrift nicht kann, durch Lesbares ersetzen statt den Export abzubrechen. */
-        fun safe(f: PDFont, s: String): String {
-            val sb = StringBuilder()
-            for (ch in s) {
-                val can = ok.getOrPut(f to ch) { runCatching { f.encode(ch.toString()) }.isSuccess }
-                sb.append(if (can) ch.toString() else fallback[ch] ?: "?")
+        /**
+         * [s] in Stücken, je mit der ersten Schrift, die es kann: [first], sonst Liberation Sans, sonst die mitgelieferten Symbole.
+         * null = keine davon: Emojis und andere Schriftzeichen, siehe [picture]. Der PC misst und zeichnet in derselben Reihenfolge (Typeface.pieces).
+         */
+        fun pieces(first: PDFont, s: String): List<Pair<PDFont?, String>> {
+            val out = ArrayList<Pair<PDFont?, String>>(); var i = 0
+            while (i < s.length) {
+                val c = String(Character.toChars(s.codePointAt(i))); i += c.length
+                // U+FE0F macht aus dem Zeichen davor ein Emoji, U+200D verbindet mehrere zu einem
+                val f = if (c == "\u200D" || s.startsWith("\uFE0F", i)) null else if (can(first, c)) first
+                    else ((if (first === mono) listOf(get("bld:FiraMono-Regular.ttf")) else emptyList()) + sans + get("bld:Symbols.ttf")).firstOrNull { can(it, c) }
+                val last = out.lastOrNull()
+                if (last != null && last.first === f) out[out.size - 1] = f to last.second + c else out.add(f to c)
             }
-            return sb.toString()
+            return out
         }
 
-        private val fallback = mapOf(
-            '‖' to "||", '∠' to "<", '∇' to "nabla", '∝' to "~", 'ħ' to "h", '⇒' to "=>", '→' to "->",
-            '₀' to "0", '₁' to "1", '₂' to "2", '₃' to "3", '₄' to "4", '₅' to "5", '₆' to "6", '₇' to "7", '₈' to "8", '₉' to "9",
-            'α' to "alpha", 'β' to "beta", 'γ' to "gamma", 'δ' to "delta", 'ε' to "eps", 'φ' to "phi", 'ω' to "omega",
-            'Ω' to "Ohm", 'Δ' to "Delta", 'π' to "pi", 'μ' to "µ", 'τ' to "tau", '√' to "sqrt", '∞' to "inf",
-            '≈' to "~", '≤' to "<=", '≥' to ">=", '≠' to "!=", '∫' to "int", '∑' to "Sum", '∂' to "d",
-        )
+        private val pics = HashMap<Pair<String, Int>, PDImageXObject>()
+        /** [s] als Bild, so wie der Bildschirm es zeigt; Schriftgröße und Grundlinie bei [PIC] Bildpunkten. */
+        fun picture(s: String, color: Int) = pics.getOrPut(s to color) { glyphPicture(s, PIC, color).let { b -> LosslessFactory.createFromImage(doc, b).also { b.recycle() } } }
     }
+    private const val PIC = 96f
 
     /** Striche als Pfade für /InkList (Anzeige-Koordinaten x, y, …): an Trennern geteilt, ein einzelner Punkt steht doppelt da. */
     internal fun inkPaths(s: Stroke): List<FloatArray> {
@@ -750,7 +836,7 @@ object PdfExporter {
                         }
                     }
                     "url" -> com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionURI().apply {
-                        val u = l.url ?: ""; uri = if (u.contains("://")) u else "https://$u"
+                        uri = l.href
                     }
                     else -> continue // andere PDF der Bibliothek: gibt es außerhalb der App nicht
                 }
@@ -866,7 +952,7 @@ object PdfExporter {
             // Graph-Objekte stehen immer im Seiteninhalt (eine Text-Anmerkung kann keine Kurven)
             else for (t in pg.texts) if (t.kind == TextKind.GRAPH) text(cs, t, fonts)
             // eingebrannt: zusätzlich der Notiztext (Symbol + Text wie in der App) – Seitenbild und Druck zeigen sonst nur das Symbol
-            if (opt.flatten) for (t in pg.texts) if (t.kind == TextKind.NOTE && t.text.isNotBlank()) text(cs, t.noteBody(), fonts)
+            if (opt.flatten) for (t in pg.texts) if (t.kind == TextKind.NOTE && t.text.isNotBlank()) text(cs, t.noteBody(android.graphics.RectF(-pg.marginL, -pg.marginT, shownW + pg.marginPt, shownH + pg.marginB)), fonts)
             cs.restoreGraphicsState()
         }
 
@@ -949,17 +1035,12 @@ object PdfExporter {
             if (t.kind != TextKind.NOTE || t.text.isBlank() || opt.flatten) continue
             val s = TextBox.NOTE_ICON_PT
             val (ax, ay) = toUser(t.x, t.y); val (bx, by) = toUser(t.x + s, t.y + s)
-            val a = com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationText()
-            a.rectangle = PDRectangle(min(ax, bx), min(ay, by), abs(bx - ax), abs(by - ay))
+            // Symbol wie in der App gezeichnet: das der PDF-Bibliothek war mit der Farbe gefüllt, bei Schwarz also ein schwarzes Quadrat
+            val a = markup(doc, "Text", PDRectangle(min(ax, bx), min(ay, by), abs(bx - ax), abs(by - ay)), m, "${AnnotSync.PREFIX}$id-t$ti", now) { cs -> text(cs, t, fonts) }
             a.contents = t.text
-            a.titlePopup = "PDF Canvas"
-            a.name = com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationText.NAME_NOTE
-            a.creationDate = now; a.setModifiedDate(now)
+            a.cosObject.setName(COSName.NAME, "Note")
             val c = t.color
             a.color = PDColor(floatArrayOf(Color.red(c) / 255f, Color.green(c) / 255f, Color.blue(c) / 255f), PDDeviceRGB.INSTANCE)
-            a.isPrinted = true
-            a.annotationName = "${AnnotSync.PREFIX}$id-t$ti"
-            runCatching { a.constructAppearances(doc) }
             page.annotations.add(a)
             own.add(a.annotationName)
         }
@@ -1046,29 +1127,43 @@ object PdfExporter {
             cs.fill()
             cs.restoreGraphicsState()
         }
-        for (r in l.runs) {
-            if (r.text.isEmpty()) continue
-            val rc = if (r.color != 0) r.color else c
-            cs.setNonStrokingColor(Color.red(rc) / 255f, Color.green(rc) / 255f, Color.blue(rc) / 255f)
-            val f = if (r.mono) fonts.mono else fonts.get(t.font)
-            val s = fonts.safe(f, r.text)
+        TextLayout.withFont(t) { for (r in l.runs) run(cs, t, r, fonts) }
+        cs.setNonStrokingColor(Color.red(c) / 255f, Color.green(c) / 255f, Color.blue(c) / 255f)
+        for (r in l.rules) {
+            cs.addRect(t.x + r.x0, t.y + r.y - r.t / 2, r.x1 - r.x0, r.t)
+            cs.fill()
+        }
+    }
+
+    /** Ein Stück Text gleicher Formatierung. */
+    private fun run(cs: PDPageContentStream, t: TextBox, r: TextLayout.Run, fonts: DocFonts) {
+        val c = if (r.color != 0) r.color else t.color
+        val red = Color.red(c) / 255f; val green = Color.green(c) / 255f; val blue = Color.blue(c) / 255f
+        val first = if (r.mono) fonts.mono else fonts.get(t.font); var at = 0
+        cs.setNonStrokingColor(red, green, blue)
+        for ((f, s) in fonts.pieces(first, r.text)) {
+            // was hinter einem Zeichen aus einer anderen Schrift steht, beginnt, wo der Bildschirm es zeigt
+            val x0 = if (at == 0) 0f else TextLayout.reach(r, at); at += s.length
+            val x = t.x + r.x + x0; val y = t.y + r.y
+            if (f == null) {
+                if (s.all { it.isWhitespace() || it.isISOControl() || it.category == CharCategory.FORMAT }) continue
+                val b = fonts.picture(s, c); val u = r.size / PIC
+                cs.drawImage(b, Matrix(b.width * u, 0f, 0f, -b.height * u, x, y - r.size + b.height * u))
+                continue
+            }
+            val k = if (f === first) r.k else min(r.k, (TextLayout.reach(r, at) - x0) / (f.getStringWidth(s) / 1000f * r.size).coerceAtLeast(0.01f))
             cs.beginText()
             cs.setFont(f, r.size)
             // fett: Umriss mitzeichnen, kursiv: schräg stellen (wie auf dem Bildschirm)
             if (r.bold) {
                 cs.setRenderingMode(com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode.FILL_STROKE)
-                cs.setStrokingColor(Color.red(rc) / 255f, Color.green(rc) / 255f, Color.blue(rc) / 255f)
+                cs.setStrokingColor(red, green, blue)
                 cs.setLineWidth(r.size * 0.035f)
             }
-            cs.setTextMatrix(Matrix(1f, 0f, if (r.italic) TextLayout.SLANT else 0f, -1f, t.x + r.x, t.y + r.y))
+            cs.setTextMatrix(Matrix(k, 0f, if (r.italic) TextLayout.SLANT else 0f, -1f, x, y))
             cs.showText(s)
             if (r.bold) cs.setRenderingMode(com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode.FILL)
             cs.endText()
-        }
-        cs.setNonStrokingColor(Color.red(c) / 255f, Color.green(c) / 255f, Color.blue(c) / 255f)
-        for (r in l.rules) {
-            cs.addRect(t.x + r.x0, t.y + r.y - r.t / 2, r.x1 - r.x0, r.t)
-            cs.fill()
         }
     }
 

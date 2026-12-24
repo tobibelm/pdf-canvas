@@ -262,15 +262,16 @@ class PdfToolsPc(private val win: MainWindow, private val ctx: Context) {
                     val names = PdfTools.BASES.keys.toList()
                     val box = JComboBox(names.map { L.t(it) }.toTypedArray()).apply { selectedIndex = names.indexOf("A4"); addActionListener { pv!!.update() } }
                     c.field(L.t("Zielformat"), box)
-                    c.hint(L.t("Querformat-Seiten bleiben quer. Der Inhalt wird eingepasst und zentriert."))
+                    c.hint(L.t("Querformat-Seiten bleiben quer. Der Inhalt wird eingepasst und zentriert.") + " " + L.t("Inhaltsverzeichnis und Links fallen dabei weg."))
                     fun size() = PdfTools.sizeOf(names[box.selectedIndex], false)
                     pv!!.make { val z = size(); { a, o -> PdfTools.resize(ctx, a, o, z, true); 0 } }
                     ask(t, s, L.t("Anpassen"), box, form) { val z = size(); Job(names[box.selectedIndex], L.t("Passe an …")) { PdfTools.resize(ctx, s.file, it, z, true); null } }
                 }
                 Tool.NUP -> {
-                    val box = JComboBox(arrayOf(L.t("2 (quer)"), "4")).apply { addActionListener { pv!!.update() } }
+                    val box = JComboBox(arrayOf("2", "4")).apply { addActionListener { pv!!.update() } }
                     fun per() = if (box.selectedIndex == 0) 2 else 4
                     c.field(L.t("Seiten pro Blatt"), box)
+                    c.hint(L.t("Inhaltsverzeichnis und Links fallen dabei weg."))
                     pv!!.make { val n = per(); { a, o -> PdfTools.nUp(ctx, a, o, n); 0 } }
                     ask(t, s, L.t("Anordnen"), box, form) { val n = per(); Job(L.t("{0} pro Blatt", n), L.t("Ordne an …")) { PdfTools.nUp(ctx, s.file, it, n); null } }
                 }
@@ -366,7 +367,7 @@ class PdfToolsPc(private val win: MainWindow, private val ctx: Context) {
         val fields = CloudDialogs.busy(win, L.t("Lese Felder …")) { PdfTools.formFields(ctx, s.file) }.getOrElse { fail(it); return }
         if (fields.isEmpty()) { win.tell(L.t("Diese PDF hat keine ausfüllbaren Formularfelder. Zum Ausfüllen von Hand: PDF öffnen und mit dem Text-Werkzeug hineinschreiben."), true); return }
         val values = fields.associateTo(LinkedHashMap()) { it.name to it.value }
-        c.hint(if (fields.size == 1) L.t("1 Feld. Leere Felder bleiben, wie sie sind.") else L.t("{0} Felder. Leere Felder bleiben, wie sie sind.", fields.size))
+        c.hint(if (fields.size == 1) L.t("1 Feld. Was du leer lässt, bleibt leer.") else L.t("{0} Felder. Was du leer lässt, bleibt leer.", fields.size))
         c.gap()
         val col = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS); border = BorderFactory.createEmptyBorder(2, 2, 2, 14) }
         var first: Component = c

@@ -68,6 +68,13 @@ object ImageIn {
             bmp = Bitmap.createBitmap(old, 0, 0, old.width, old.height, m, true)
             if (bmp !== old) old.recycle()
         }
+        // Durchsichtiges auf Weiß: JPEG kennt keine Deckkraft und machte es schwarz
+        if (bmp.hasAlpha()) {
+            val old = bmp
+            bmp = Bitmap.createBitmap(old.width, old.height, Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(bmp).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(old, 0f, 0f, null) }
+            bmp.setHasAlpha(false); old.recycle()
+        }
         return bmp
     }
 }
@@ -150,6 +157,12 @@ object PdfMaker {
             tmps.forEach { it.delete() }
         }
     }
+}
+
+/** [s] als Bild, so wie der Bildschirm es zeichnet (Emojis im PDF-Export): Schriftgröße [px], die Grundlinie liegt [px] unter dem oberen Rand. Am PC: DesktopStubs. */
+internal fun glyphPicture(s: String, px: Float, color: Int): Bitmap {
+    val p = TextLayout.paint().apply { textSize = px; this.color = color }
+    return Bitmap.createBitmap(kotlin.math.ceil(p.measureText(s)).toInt().coerceAtLeast(1), (px * 1.4f).toInt(), Bitmap.Config.ARGB_8888).also { Canvas(it).drawText(s, 0f, px, p) }
 }
 
 /** Bild [x] aus einer PDF höchstens [maxPx] groß als neues JPEG; [sub]: beim Einlesen nur jeden so vielten Bildpunkt (Speicher). Am PC: DesktopStubs. */

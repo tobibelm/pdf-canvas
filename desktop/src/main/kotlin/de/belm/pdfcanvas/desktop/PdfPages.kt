@@ -1,12 +1,10 @@
 package de.belm.pdfcanvas.desktop
 
-import de.belm.pdfcanvas.displayRect
+import de.belm.pdfcanvas.CharBox
+import de.belm.pdfcanvas.pageText
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.rendering.ImageType
 import org.apache.pdfbox.rendering.PDFRenderer
-import org.apache.pdfbox.text.PDFTextStripper
-import org.apache.pdfbox.text.TextPosition
-import java.awt.geom.Rectangle2D
 import java.awt.image.BufferedImage
 import java.io.File
 import java.util.concurrent.Executors
@@ -80,26 +78,10 @@ class PdfPages(file: File) : AutoCloseable {
     /** Irgendein schon fertiges Bild der Seite (beim Zoomen gestreckt zeigen, bis das scharfe da ist). */
     fun anyImage(src: Int): BufferedImage? = synchronized(cache) { cache.entries.lastOrNull { it.key.startsWith("$src@") }?.value }
 
-    /** Zeichen der Originalseite mit Rechteck in pt (oben links = 0,0, wie angezeigt). Läuft im Render-Thread. */
-    fun chars(src: Int, done: (List<Pair<Char, Rectangle2D.Float>>) -> Unit) {
+    /** Zeichen der Originalseite (pt, oben links = 0,0, wie angezeigt). Läuft im Render-Thread. */
+    fun chars(src: Int, done: (List<CharBox>) -> Unit) {
         exec.execute(Job(seq--, Runnable {
-            val out = ArrayList<Pair<Char, Rectangle2D.Float>>()
-            runCatching {
-                val st = object : PDFTextStripper() {
-                    override fun writeString(text: String?, positions: MutableList<TextPosition>) {
-                        for (t in positions) {
-                            val s = t.unicode ?: continue
-                            val h = maxOf(t.heightDir * 1.25f, t.fontSizeInPt * 0.9f)
-                            val r = displayRect(t, h * 0.85f, h * 0.15f)?.let { (x0, y0, x1, y1) -> Rectangle2D.Float(x0, y0, x1 - x0, y1 - y0) } ?: continue
-                            s.forEach { c -> out.add(c to r) }
-                        }
-                        out.add(' ' to Rectangle2D.Float(-1f, -1f, 0f, 0f))
-                    }
-                }
-                st.sortByPosition = true
-                st.startPage = src + 1; st.endPage = src + 1
-                st.getText(doc)
-            }
+            val out = runCatching { pageText(doc, src) }.getOrDefault(emptyList())
             SwingUtilities.invokeLater { done(out) }
         }))
     }

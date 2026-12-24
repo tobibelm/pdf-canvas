@@ -53,38 +53,37 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                 main.post { if (gen == pane.loadGen) pane.setProgress(L.t(text), frac) }
             }
             fun sizeIn(stamp: String?) = stamp?.substringBefore(':')?.toLongOrNull() ?: -1L
+            /** Gespeicherte Datei (z. B. über die Nextcloud-App von einem anderen Gerät geändert): mitgereiste Notizen übernehmen. */
+            fun readSaved(s0: String) {
+                val eu = store.recent(s0)?.exportUri?.takeIf { !ncLinked(s0) }?.let(Uri::parse) ?: return
+                // nur wenn sie sich seit dem letzten Blick erkennbar geändert hat. Ohne Stempel (Anbieter liefert keinen)
+                // nicht jedes Mal komplett einlesen – das kostete bei jedem Öffnen Sekunden (PDFBox).
+                val st = fileStamp(eu)
+                if (st == null || st == prefs.getString("exStamp_$s0", null)) return
+                runCatching {
+                    // offline hängt der Anbieter (z. B. Nextcloud-App) gern: dann einfach die eigene Fassung öffnen
+                    val imp = importWatched(eu, sizeIn(st), 10_000) { step("Datei lesen", it) }
+                    // nur wenn die Datei als dieses Dokument erkannt wurde, sind ihre Änderungen übernommen. Sonst (anderes
+                    // Programm hat sie neu geschrieben, Lesefehler) bleibt der alte Stand gemerkt – Speichern fragt dann
+                    // statt die fremden Änderungen still zu überschreiben
+                    // (Stand der gelesenen Bytes, nicht der Datei jetzt: während des Einlesens kann eine neuere ankommen)
+                    val read = tailStamp(store.pdfFile(imp))
+                    val ours = imp == s0 || originalOf(imp, null, s0) { step("Datei prüfen") } == s0
+                    val taken = ours && takenOver(s0, imp)
+                    // nicht übernommen: „unbekannt“ – das nächste Speichern fragt
+                    prefs.edit().putString("exTail_$s0", if (taken) read else "").apply()
+                    // erst nach erfolgreichem Lesen merken – sonst würde ein Abbruch (offline, Zeitüberschreitung) nie nachgeholt;
+                    // gerade im anderen Fenster offen (nichts übernommen): beim nächsten Öffnen noch einmal einlesen
+                    if (taken || s0 !in elsewhere) prefs.edit().putString("exStamp_$s0", st).apply()
+                }
+            }
+            var reachable = true
             // eben geschlossene Notizen erst fertig schreiben, sonst liest das Öffnen den alten Stand
             runCatching { inkIo.submit(Runnable {}).get() }
             lap("warten")
             val s: String = when {
                 sha != null -> sha.also { s0 ->
-                    store.recent(s0)?.let { r ->
-                        store.touchRecent(r.uri, r.name, s0)
-                        // gespeicherte Datei (z. B. über die Nextcloud-App von einem anderen Gerät geändert): mitgereiste Notizen übernehmen
-                        // nur wenn sie sich seit dem letzten Blick erkennbar geändert hat. Ohne Stempel (Anbieter liefert keinen)
-                        // nicht jedes Mal komplett einlesen – das kostete bei jedem Öffnen Sekunden (PDFBox).
-                        r.exportUri?.let(Uri::parse)?.takeIf { !ncLinked(s0) }?.let { eu ->
-                            val st = fileStamp(eu)
-                            if (st != null && st != prefs.getString("exStamp_$s0", null)) {
-                                runCatching {
-                                    // offline hängt der Anbieter (z. B. Nextcloud-App) gern: dann einfach die eigene Fassung öffnen
-                                    val imp = importWatched(eu, sizeIn(st), 10_000) { step("Datei lesen", it) }
-                                    // nur wenn die Datei als dieses Dokument erkannt wurde, sind ihre Änderungen übernommen. Sonst (anderes
-                                    // Programm hat sie neu geschrieben, Lesefehler) bleibt der alte Stand gemerkt – Speichern fragt dann
-                                    // statt die fremden Änderungen still zu überschreiben
-                                    // (Stand der gelesenen Bytes, nicht der Datei jetzt: während des Einlesens kann eine neuere ankommen)
-                                    val read = tailStamp(store.pdfFile(imp))
-                                    val ours = imp == s0 || originalOf(imp, null, s0) { step("Datei prüfen") } == s0
-                                    val taken = ours && takenOver(s0, imp)
-                                    // nicht übernommen: „unbekannt“ – das nächste Speichern fragt
-                                    prefs.edit().putString("exTail_$s0", if (taken) read else "").apply()
-                                    // erst nach erfolgreichem Lesen merken – sonst würde ein Abbruch (offline, Zeitüberschreitung) nie nachgeholt;
-                                    // gerade im anderen Fenster offen (nichts übernommen): beim nächsten Öffnen noch einmal einlesen
-                                    if (taken || s0 !in elsewhere) prefs.edit().putString("exStamp_$s0", st).apply()
-                                }
-                            }
-                        }
-                    }
+                    store.recent(s0)?.let { r -> store.touchRecent(r.uri, r.name, s0); readSaved(s0) }
                 }
                 ncFile != null && ncPath != null -> {
                     val imported = store.importFile(ncFile) { step("Wird kopiert", it) }
@@ -132,7 +131,8 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                             importWatched(uri, sizeIn(st), if (prev != null) 12_000 else 30_000) { step("Wird kopiert", it) }
                         } catch (e: Exception) {
                             // offline (z. B. „Öffnen mit“ aus der Nextcloud-App ohne Netz): letzte Fassung aus der App, sonst gleichnamige
-                            offline = prev ?: store.recents().filter { it.name == name && store.pdfFile(it.sha).exists() }.singleOrNull()
+                            // (die Größe muss passen: „Übung 1.pdf“ gibt es in jedem Fach)
+                            offline = prev ?: store.recents().filter { it.name == name && store.pdfFile(it.sha).exists() && sizeFits(it, sizeIn(st)) }.singleOrNull()
                             if (offline == null) throw java.io.IOException(
                                 if (e is Stalled) L.t("Datei kommt nicht an – offline? Einmal mit Netz öffnen, danach geht es auch ohne.")
                                 else L.t("Datei lässt sich nicht lesen: {0}", e.deutsch()), e)
@@ -140,7 +140,9 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                         }
                         val off = offline
                         if (off != null) {
-                            main.post { toast(L.t("Datei gerade nicht erreichbar (offline?) – letzte Fassung aus PDF Canvas geöffnet"), long = true) }
+                            reachable = false
+                            main.post { toast(if (prev != null || st != null) L.t("Datei gerade nicht erreichbar (offline?) – letzte Fassung aus PDF Canvas geöffnet")
+                                else L.t("Datei gerade nicht erreichbar (offline?) – gleichnamiges Dokument aus PDF Canvas geöffnet"), long = true) }
                             store.touchRecent(off.uri, off.name, off.sha)
                             off.sha
                         } else {
@@ -175,8 +177,10 @@ internal fun EditorActivity.open(pane: Pane, sha: String? = null, uri: Uri? = nu
                 }
                 else -> throw IllegalArgumentException(L.t("Keine Datei übergeben"))
             }
-            lap("datei")
             if (s in elsewhere) throw AlreadyOpen(s, nameOf(s))
+            // Original aus dem Ordner geöffnet: die daneben gespeicherte Fassung kann neuere Notizen eines anderen Geräts enthalten
+            if (sha == null && uri != null && reachable && store.recent(s)?.exportUri != uri.toString()) readSaved(s)
+            lap("datei")
             // Notizen aus der Nextcloud: nur wenn hier noch keine sind, vorab holen. Sonst gleicht syncNotes sie nach dem
             // Anzeigen im Hintergrund ab – das Öffnen wartet nicht aufs Netz.
             val linked = ncLinked(s)
@@ -350,6 +354,10 @@ internal fun EditorActivity.openFailed(pane: Pane, prevSha: String?, msg: String
  * Größe + Änderungszeit einer Datei (null, wenn der Anbieter das nicht liefert oder nicht antwortet – offline hängt
  * z. B. die Nextcloud-App bei der Abfrage, darum mit Zeitlimit).
  */
+/** Kann [r] die Datei mit [size] Bytes sein – so groß wie sein Original, die eingelesene oder die gespeicherte Fassung? -1 (unbekannt): ja. */
+internal fun EditorActivity.sizeFits(r: Store.Recent, size: Long) = size < 0 || size == store.pdfFile(r.sha).length() ||
+    listOf("inStamp_", "exStamp_").any { prefs.getString(it + r.sha, null)?.substringBefore(':')?.toLongOrNull() == size }
+
 internal fun EditorActivity.fileStamp(u: Uri): String? = timedOrNull(4000) { fileStampNow(u) }
 
 private fun EditorActivity.fileStampNow(u: Uri): String? = runCatching {
@@ -702,7 +710,7 @@ internal fun EditorActivity.saveStatus(s: Session): Pair<String, Int>? = when {
     !hasTarget(s.sha) -> if (s.doc.canvas) L.t("Leinwand · in der App") to Ui.MUTED
         else if (prefs.getBoolean("keepInApp_${s.sha}", false)) L.t("nur in der App") to Ui.MUTED else L.t("nur in der App") to Ui.WARN
     // die PDF kommt erst nach deiner Entscheidung – nicht „PDF folgt“
-    pdfDirty(s.sha) && saveBlocked(s.sha) -> L.t("PDF wartet: woanders geändert") to Ui.WARN
+    pdfDirty(s.sha) && saveBlocked(s.sha) -> (if (prefs.getBoolean("saveLost_${s.sha}", false)) L.t("PDF wartet: Datei nicht erreichbar") else L.t("PDF wartet: woanders geändert")) to Ui.WARN
     // Notizen liegen schon sicher in der App; die PDF wird beim Verlassen oder spätestens nach 10 min geschrieben
     pdfDirty(s.sha) -> if (autoPdf) L.t("Notizen gesichert, PDF folgt") to Ui.MUTED else L.t("PDF nicht gespeichert") to Ui.WARN
     else -> L.t("gespeichert") to Ui.POSITIVE

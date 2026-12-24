@@ -6,6 +6,14 @@ import android.view.View
 // EditorActivity: Steuerung mit einer echten Tastatur (Blättern, Rückgängig, Werkzeuge). Tippt man gerade Text,
 // bekommt das Textfeld die Tasten – hier landet dann nichts.
 
+/**
+ * Nach der ersten Taste gibt Android den Fokus dem ersten Knopf (dem Menü) und verschluckt sie; die nächste Leertaste drückte dann das
+ * Menü, statt zu blättern. Hat stattdessen die Seite den Fokus, kommen alle Tasten bei [handleKey] an.
+ */
+internal fun EditorActivity.keysGoToPage() {
+    root.viewTreeObserver.addOnTouchModeChangeListener { touch -> if (!touch && hasActive && root.rootView.findFocus() == null) active.view.requestFocus() }
+}
+
 /** true = Taste verwendet. */
 internal fun EditorActivity.handleKey(code: Int, e: KeyEvent): Boolean {
     if (textEdit != null || !hasActive || previewExit != null) return false

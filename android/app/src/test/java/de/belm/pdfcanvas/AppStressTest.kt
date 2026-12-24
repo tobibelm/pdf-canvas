@@ -86,6 +86,14 @@ class AppStressTest {
         assertEquals(listOf(100f, 50f, 112f, 85f), v.hiliteRects(0, 4, down).toList())
         val up = "Hallo".mapIndexed { i, c -> CharBox(100f, 78f - 7 * i, 112f, 85f - 7 * i, c) }
         assertEquals(listOf(100f, 50f, 112f, 85f), v.hiliteRects(0, 4, up).toList())
+        // gelesen und kopiert wird „Hallo“, nicht „H a l l o“, und Antippen nimmt das ganze Wort
+        for (c in listOf(down, up)) { assertEquals("Hallo", textOf(c, 0, 4)); assertEquals(0..4, wordRange(c, IntArray(5) { -1 }, 2)) }
+        // einzelne Zeichen untereinander sind keine quer stehende Zeile
+        val column = "123".mapIndexed { i, c -> CharBox(10f, 10f + 14 * i, 17f, 24f + 14 * i, c) }
+        assertEquals("1 2 3", textOf(column, 0, 2)); assertEquals(1..1, wordRange(column, IntArray(3) { 0 }, 1)); assertEquals(12, v.hiliteRects(0, 2, column).size)
+        // zwei Zellen einer Tabellenzeile
+        val cells = "ab".mapIndexed { i, c -> CharBox(10f + 60 * i, 10f, 17f + 60 * i, 24f, c) }
+        assertEquals("a b", textOf(cells, 0, 1))
         // zwei normale Zeilen bleiben zwei
         val two = "ab".mapIndexed { i, c -> CharBox(10f + 7 * i, 10f, 17f + 7 * i, 22f, c) } + "cd".mapIndexed { i, c -> CharBox(10f + 7 * i, 30f, 17f + 7 * i, 42f, c) }
         assertEquals(8, v.hiliteRects(0, 3, two).size)

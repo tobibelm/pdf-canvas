@@ -157,7 +157,8 @@ object TextFormat {
         val line = e.substring(ls, at)
         val kind = listKind(line) ?: return null
         val ind = indentOf(line)
-        if (line.length == prefixLen(line)) {
+        // (steht hinter dem Cursor noch etwas, war der Punkt nicht leer: dann kommt nur einer darüber)
+        if (line.length == prefixLen(line) && lineEnd(e, at + 1) == at + 1) {
             // leerer Punkt: eingerückt -> eine Stufe zurück, sonst endet die Liste (Zeile bleibt leer)
             e.delete(at, at + 1)
             if (ind > 0) { e.delete(ls, ls + ind.coerceAtMost(INDENT.length)); return lineEnd(e, ls) }
