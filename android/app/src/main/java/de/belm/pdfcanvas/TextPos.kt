@@ -187,3 +187,21 @@ internal fun textOf(c: List<CharBox>, lo: Int, hi: Int): String {
     }
     return sb.toString().trim()
 }
+
+/** Wort um Zeichen [i]: Buchstaben, Ziffern, „-“ und „'“ in derselben Zeile und demselben Bereich (PDF-Text bzw. Textfeld). */
+internal fun wordRange(chars: List<CharBox>, groups: IntArray, i: Int): IntRange {
+    if (i !in chars.indices) return i..i
+    fun word(k: Int) = chars[k].ch.isLetterOrDigit() || chars[k].ch == '-' || chars[k].ch == '\''
+    fun joined(a: Int, b: Int): Boolean {
+        val x = chars[a]; val y = chars[b]
+        if (groups.getOrElse(a) { -1 } != groups.getOrElse(b) { -1 }) return false
+        if (stacked(x, y)) return abs(x.x0 + x.x1 - y.x0 - y.x1) < x.x1 - x.x0 && max(y.y0 - x.y1, x.y0 - y.y1) < (x.x1 - x.x0) * 0.25f
+        val h = max(x.y1 - x.y0, 1f)
+        return abs((x.y0 + x.y1) / 2 - (y.y0 + y.y1) / 2) < h * 0.5f && y.x0 >= x.x0 - 1f && y.x0 - x.x1 < h * 0.25f
+    }
+    if (!word(i)) return i..i
+    var a = i; var b = i
+    while (a > 0 && word(a - 1) && joined(a - 1, a)) a--
+    while (b < chars.size - 1 && word(b + 1) && joined(b, b + 1)) b++
+    return a..b
+}

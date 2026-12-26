@@ -59,7 +59,7 @@ class LogicTest {
         assertEquals(2, st.size)
         assertTrue(st[0].minX != st[1].minX, "zweimal genau aufeinander")
         for (s in st) assertTrue(v.sy(s.minY, 2) in 0f..700f && v.sx(s.minX, 2) in 0f..900f, "nicht im Bild")
-        assertEquals(PcTool.LASSO, v.tool)
+        assertEquals(PcTool.MOUSE, v.tool)
     }
 
     @Test fun eraserRemovesTextLikeTheApp() {

@@ -26,6 +26,9 @@ class Tools {
     var textColor = 0xFF1A1A1A.toInt()
     var textSize = 12f
     var textKind = TextKind.TEXT
+    /** Zwei Seiten nebeneinander, für Hochformat und Querformat (Folien) je für sich gewählt; null = von selbst ([PageView]). */
+    var twoTall: Boolean? = null
+    var twoWide: Boolean? = null
 
     fun load(ctx: Context) {
         val p = prefs(ctx)
@@ -37,6 +40,8 @@ class Tools {
         shapeDash = p.getBoolean("shapeDash", false); if (p.getBoolean("shapeFill", false)) shapeFill = fillOf(shape.color)
         tape.color = p.getInt("tape", tape.color); tape.widthMm = p.getFloat("tapeW", tape.widthMm)
         textColor = p.getInt("text", textColor); textSize = p.getFloat("textSize", textSize)
+        fun choice(k: String) = if (p.contains(k)) p.getBoolean(k, false) else null
+        twoTall = choice("twoTall"); twoWide = choice("twoWide")
     }
 
     fun save(ctx: Context) = prefs(ctx).edit().putInt("pen", pen.color).putFloat("penW", pen.widthMm).putFloat("penO", pen.opacity)
@@ -44,7 +49,8 @@ class Tools {
         .putInt("hilite", hilite.color).putInt("under", underline.color).putInt("markKind", hiliteKind)
         .putInt("shape", shape.color).putFloat("shapeW", shape.widthMm).putString("shapeKind", shapeKind.name)
         .putBoolean("shapeDash", shapeDash).putBoolean("shapeFill", shapeFill != 0)
-        .putInt("tape", tape.color).putFloat("tapeW", tape.widthMm).putInt("text", textColor).putFloat("textSize", textSize).apply()
+        .putInt("tape", tape.color).putFloat("tapeW", tape.widthMm).putInt("text", textColor).putFloat("textSize", textSize)
+        .apply { twoTall?.let { putBoolean("twoTall", it) }; twoWide?.let { putBoolean("twoWide", it) } }.apply()
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE)
 

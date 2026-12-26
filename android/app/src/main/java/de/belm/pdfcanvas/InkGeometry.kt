@@ -14,3 +14,16 @@ internal inline fun wavyPoints(x0: Float, x1: Float, y1: Float, h: Float, pt: (F
 
 /** Strich- und Lückenlänge (Seiten-Punkte) für gestrichelte Formen – gleich in App und Export. */
 internal fun dashIntervals(w: Float) = floatArrayOf(maxOf(4f * w, 3f), maxOf(3f * w, 2f))
+
+/** Punkt im gefüllten Rechteck bzw. in der gefüllten Ellipse (Antippen der Fläche wählt die Form aus, nicht nur der Rand); [hollowToo]: auch ohne Füllung (Tippen im Formen-Werkzeug). */
+internal fun insideFilled(st: Stroke, x: Float, y: Float, hollowToo: Boolean = false): Boolean {
+    if (st.fill == 0 && !hollowToo) return false
+    return when (st.shape) {
+        Shape.RECT -> x >= st.minX && x <= st.maxX && y >= st.minY && y <= st.maxY
+        Shape.ELLIPSE -> {
+            val rx = (st.maxX - st.minX) / 2f; val ry = (st.maxY - st.minY) / 2f
+            rx > 0f && ry > 0f && ((x - st.minX - rx) / rx).let { it * it } + ((y - st.minY - ry) / ry).let { it * it } <= 1f
+        }
+        else -> false
+    }
+}

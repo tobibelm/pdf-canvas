@@ -155,9 +155,9 @@ object Features {
                 val pg = v.doc.peek(v.pid(p)) ?: continue
                 for (t in pg.texts) if (t.kind != TextKind.GRAPH) own(t.text)?.let { s ->
                     val b = t.bounds(); val on = found.getOrPut(p) { ArrayList() }
-                    model.addElement(Hit(p, b.top, L.t("Notiz") + ": " + s, on.size)); on.add(floatArrayOf(b.left, b.top, b.right, b.bottom))
+                    model.addElement(Hit(p, b.top, L.t("Notiz") + ": " + s, on.size, b.left)); on.add(floatArrayOf(b.left, b.top, b.right, b.bottom))
                 }
-                for (h in pg.highlights) own(h.text)?.let { s -> model.addElement(Hit(p, h.rects.getOrElse(1) { 0f }, L.t("Markierung") + ": " + s)) }
+                for (h in pg.highlights) own(h.text)?.let { s -> model.addElement(Hit(p, h.rects.getOrElse(1) { 0f }, L.t("Markierung") + ": " + s, x = h.rects.getOrElse(0) { 0f })) }
             }
             // dann der PDF-Text, Seite für Seite im Hintergrund
             val w = object : SwingWorker<Unit, Pair<Int, List<Pair<String?, FloatArray>>>>() {
@@ -178,7 +178,7 @@ object Features {
                     if (isCancelled) return   // späte Treffer der vorigen Suche
                     for ((p, hits) in chunks) for ((c, r) in hits) {
                         val on = found.getOrPut(p) { ArrayList() }
-                        if (c != null) model.addElement(Hit(p, r[1], "… $c …", on.size))
+                        if (c != null) model.addElement(Hit(p, r[1], "… $c …", on.size, r[0]))
                         on.add(r)
                     }
                     v.searchRects = found.mapValues { it.value.toList() }
@@ -193,7 +193,7 @@ object Features {
             // Enter: erst suchen, dann zum nächsten Treffer
             if (model.isEmpty || query() != searched) run() else { list.selectedIndex = (list.selectedIndex + 1) % model.size }
         }
-        list.addListSelectionListener { list.selectedValue?.let { h -> v.searchFocus = h.page to h.idx; v.showSpot(h.page, h.y) } }
+        list.addListSelectionListener { list.selectedValue?.let { h -> v.searchFocus = h.page to h.idx; v.showSpot(h.page, h.y, h.x) } }
         list.cellRenderer = object : javax.swing.DefaultListCellRenderer() {
             override fun getListCellRendererComponent(l: JList<*>?, value: Any?, i: Int, sel: Boolean, foc: Boolean): Component {
                 val h = value as Hit
@@ -211,53 +211,7 @@ object Features {
         dlg.size = Dimension(520, 460); dlg.setLocationRelativeTo(parent); dlg.isVisible = true
     }
 
-    class Hit(val page: Int, val y: Float, val text: String, val idx: Int = -1)
-
-    /** Inhaltsverzeichnis der PDF und eigene Lesezeichen; Klick springt hin. Lesezeichen anlegen/umbenennen/entfernen. */
-    fun outline(parent: Component, v: PageView, changed: () -> Unit) {
-        val dlg = single(parent, L.t("Inhalt und Lesezeichen"), java.awt.Dialog.ModalityType.MODELESS, v)
-        val model = DefaultListModel<Pair<String, Int>>()
-        fun fill() {
-            model.clear()
-            for ((id, name) in v.doc.bookmarks) v.doc.indexOf(id).takeIf { it >= 0 }?.let { model.addElement("★ $name" to it) }
-            v.pdf.outline().forEach { (title, src, depth) -> v.doc.displayOfSrc(src).takeIf { it >= 0 }?.let { model.addElement("  ".repeat(depth) + title to it) } }
-            if (model.isEmpty) model.addElement(L.t("Kein Inhaltsverzeichnis und keine Lesezeichen") to -1)
-        }
-        val list = JList(model).apply {
-            cellRenderer = object : javax.swing.DefaultListCellRenderer() {
-                override fun getListCellRendererComponent(l: JList<*>?, value: Any?, i: Int, sel: Boolean, foc: Boolean): Component {
-                    @Suppress("UNCHECKED_CAST") val e = value as Pair<String, Int>
-                    return super.getListCellRendererComponent(l, if (e.second >= 0) "${e.first}   ·  ${e.second + 1}" else e.first, i, sel, foc)
-                }
-            }
-            addListSelectionListener { selectedValue?.second?.takeIf { it >= 0 }?.let { v.goToPage(it) } }
-        }
-        val add = JButton(L.t("Lesezeichen hier")).apply {
-            addActionListener {
-                val p = v.currentPage(); val id = v.pid(p)
-                val name = JOptionPane.showInputDialog(dlg, L.t("Name"), v.doc.bookmarks[id] ?: L.t("Seite {0}", p + 1)) ?: return@addActionListener
-                if (name.isBlank()) v.doc.bookmarks.remove(id) else v.doc.bookmarks[id] = name.trim()
-                changed(); fill()
-            }
-        }
-        val del = JButton(L.t("Lesezeichen entfernen")).apply {
-            isEnabled = false
-            list.addListSelectionListener { isEnabled = list.selectedValue?.first?.startsWith("★") == true }
-            addActionListener {
-                val e = list.selectedValue ?: return@addActionListener
-                if (!e.first.startsWith("★")) return@addActionListener
-                v.doc.bookmarks.remove(v.pid(e.second)); changed(); fill()
-            }
-        }
-        fill(); whilePages(dlg, v, ::fill)
-        dlg.contentPane.add(JPanel(BorderLayout(6, 6)).apply {
-            border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
-            add(JScrollPane(list), BorderLayout.CENTER)
-            add(JPanel().apply { add(add); add(del) }, BorderLayout.SOUTH)
-        })
-        dlg.defaultCloseOperation = JDialog.DISPOSE_ON_CLOSE
-        dlg.size = Dimension(440, 520); dlg.setLocationRelativeTo(parent); dlg.isVisible = true
-    }
+    class Hit(val page: Int, val y: Float, val text: String, val idx: Int = -1, val x: Float = 0f)
 
     // ---------------------------------------------------------------- Graph, Tabelle
 
@@ -301,10 +255,9 @@ object Features {
         val rows = JSpinner(SpinnerNumberModel(3, 1, 40, 1)); val cols = JSpinner(SpinnerNumberModel(3, 1, 12, 1))
         val p = JPanel(GridLayout(0, 2, 6, 4)).apply { add(JLabel(L.t("Zeilen"))); add(rows); add(JLabel(L.t("Spalten"))); add(cols) }
         if (!ask(parent, p, L.t("Tabelle"), L.t("Einfügen"), rows)) return
-        val c = (cols.value as Int); val r = (rows.value as Int)
-        v.tool = PcTool.TEXT
-        v.beginTextWith(TextKind.TABLE, List(r) { "\t".repeat(c - 1) }.joinToString("\n"))
+        newTable(v, rows.value as Int, cols.value as Int)
     }
+    internal fun newTable(v: PageView, rows: Int, cols: Int) = v.beginTextWith(TextKind.TABLE, List(rows) { "\t".repeat(cols - 1) }.joinToString("\n"))
 
     // ---------------------------------------------------------------- Papier
 

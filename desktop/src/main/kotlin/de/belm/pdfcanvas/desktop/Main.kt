@@ -6,6 +6,7 @@ import de.belm.pdfcanvas.InkUnreadable
 import de.belm.pdfcanvas.L
 import de.belm.pdfcanvas.Nextcloud
 import de.belm.pdfcanvas.NoteMerge
+import de.belm.pdfcanvas.PageLink
 import de.belm.pdfcanvas.Store
 import de.belm.pdfcanvas.deutsch
 import java.awt.BorderLayout
@@ -45,13 +46,13 @@ fun main(args: Array<String>) {
     L.init(ctx)
     javax.swing.JComponent.setDefaultLocale(L.locale) // „Abbrechen“, „Ja“ und die Dateiauswahl in der Sprache des Programms
     Fonts.init(ctx)
-    SwingUtilities.invokeLater { MainWindow(ctx, Store(ctx), handover).apply { isVisible = true; files.forEach(::open) } }
+    SwingUtilities.invokeLater { MainWindow(ctx, Store(ctx), handover).apply { restorePlace(); isVisible = true; files.forEach(::open) } }
 }
 
 /** Gewähltes Design (wie „Design“ in der App, Standard hell). */
 fun design(ctx: Context): String = ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).getString("design", "light") ?: "light"
 
-/** Hell oder dunkles Graphit, Akzent-Blau, runde Ecken wie die App (FlatLaf). Wechsel zur Laufzeit: danach FlatLaf.updateUI(). */
+/** Hell oder dunkles Graphit, Akzent-Blau, runde Ecken wie die App (FlatLaf). Geht auch, während Fenster offen sind. */
 fun setupLook(dark: Boolean = false) {
     Theme.apply(dark)
     if (dark) com.formdev.flatlaf.FlatDarkLaf.setup() else com.formdev.flatlaf.FlatLightLaf.setup()
@@ -77,16 +78,23 @@ fun setupLook(dark: Boolean = false) {
         "ScrollBar.thumb" to c(Theme.LINE_STRONG), "Dialog.background" to c(Theme.PANEL), "CheckBox.background" to c(Theme.PANEL),
     ).forEach { (k, v) -> UIManager.put(k, v) }
     UIManager.put("Button.arc", 10); UIManager.put("ToggleButton.arc", 10); UIManager.put("Component.arc", 10); UIManager.put("TextComponent.arc", 10)
+    UIManager.put("Desk.background", c(Theme.DESK))   // Bildlaufleiste auf dem Tisch hinter der Seite
+    // der Klick, der ein Menü schließt, zeichnet oder radiert nicht auch noch; rechts daneben geklickt öffnet er gleich das nächste
+    UIManager.put("PopupMenu.consumeEventOnClose", javax.swing.UIDefaults.ActiveValue { (java.awt.EventQueue.getCurrentEvent() as? java.awt.event.MouseEvent)?.button != java.awt.event.MouseEvent.BUTTON3 })
     UIManager.put("PopupMenu.arc", 12); UIManager.put("ScrollBar.thumbArc", 999); UIManager.put("ScrollBar.width", 10)
     UIManager.put("MenuItem.selectionArc", 8); UIManager.put("Button.toolbar.hoverBackground", Theme.TILE)
     UIManager.put("Slider.trackValueColor", Theme.ACCENT); UIManager.put("Slider.thumbColor", Theme.TEXT); UIManager.put("Slider.trackColor", Theme.LINE)
     UIManager.put("Slider.hoverThumbColor", Theme.TEXT); UIManager.put("Slider.pressedThumbColor", Theme.TEXT); UIManager.put("Slider.trackWidth", 3); UIManager.put("Slider.thumbSize", Dimension(15, 15))
     UIManager.put("Button.toolbar.selectedBackground", Theme.RAISED); UIManager.put("TitlePane.unifiedBackground", true)
+    // etwas enger als üblich: sonst passt das Fenster mit allen neun Menüs nicht auf einen halben Laptop-Bildschirm (1920×1080 bei 150 %)
+    UIManager.put("MenuBar.itemMargins", java.awt.Insets(3, 6, 3, 6))
+    UIManager.put("TitlePane.titleMinimumWidth", 0)   // im schmalen Fenster gehört die Zeile den Menüs; wie die Datei heißt, steht am Tab
     for (k in listOf("LabelUI", "ToolTipUI", "RootPaneUI")) UIManager.put(k, PlainUI::class.java.name)
     mapOf("background" to Theme.DEEP, "selectedBackground" to Theme.PANEL, "hoverColor" to Theme.RAISED, "focusColor" to Theme.PANEL, "underlineColor" to Theme.ACCENT,
         "foreground" to Theme.TEXT2, "selectedForeground" to Theme.TEXT, "tabSeparatorColor" to Theme.LINE, "contentAreaColor" to Theme.LINE).forEach { (k, v) -> UIManager.put("TabbedPane.$k", c(v)) }
     UIManager.put("TabbedPane.tabHeight", 34); UIManager.put("TabbedPane.showTabSeparators", true); UIManager.put("TabbedPane.tabInsets", java.awt.Insets(4, 12, 4, 10))
-    com.formdev.flatlaf.FlatLaf.updateUI()
+    // wie FlatLaf.updateUI(), aber ohne schon geschlossene Fenster: die meldeten ihre Tastenkürzel wieder an und blieben für immer im Speicher
+    java.awt.Window.getWindows().filter { it.isDisplayable }.forEach(SwingUtilities::updateComponentTreeUI)
 }
 
 /**
@@ -96,6 +104,8 @@ fun setupLook(dark: Boolean = false) {
 class MainWindow internal constructor(private val ctx: Context, private val store: Store, handover: Handover? = null, private val updates: NewVersion = NewVersion(ctx)) : JFrame("PDF Canvas") {
     /** Offene Dokumente in der Reihenfolge der Tabs. */
     internal val docs = ArrayList<OpenDoc>()
+    /** Hält Tabs, Seitenzahl und Zoom aktuell. */
+    private val tick = Timer(250) { refreshState() }
     /** Links und rechts im Bild (ohne Splitscreen eins); bleibt gemerkt, solange die Bibliothek davor liegt. */
     internal var panes = emptyList<OpenDoc>(); private set
     /** Das bediente Dokument; null = Bibliothek. */
@@ -105,19 +115,29 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
     private var beside: OpenDoc? = null
     private var uses = 0
     private val tools = Tools().apply { load(ctx) }
-    private val status = JLabel(" ")
+    /** Speicherstand und Meldungen, fest neben den Tabs. */
+    private val status = object : JLabel(" ", RIGHT) {
+        init { border = javax.swing.BorderFactory.createEmptyBorder(0, 16, 0, 10) }
+        // lange Meldungen drängen die Tabs nicht weg: dann gekürzt, ganz im Hinweis
+        override fun getPreferredSize(): Dimension = super.getPreferredSize().apply { width = minOf(width, 130) }
+    }
     private val pageLabel = JLabel(" ")
     /** Ein Netz-Auftrag nach dem anderen (wie Nextcloud.ioLock in der App). */
     internal val cloudIo = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "cloud").apply { isDaemon = true } }
-    private val bar = Floating(WrapLayout(FlowLayout.LEFT, 1, 3))
-    /** Einstellungen des Werkzeugs unter der Leiste (Klick auf das gewählte Werkzeug, wie in der App). */
+    private fun row() = JPanel(FlowLayout(FlowLayout.LEFT, 1, 0))
+    /** Leiste: Datei und Suche, Werkzeuge, Einstellungen des gewählten Werkzeugs, Seite und Zoom. */
+    private val files = row(); private val toolBox = row(); private val options = row(); private val nav = row()
+    /** Einstellungen des Werkzeugs unter der Leiste (Knopf neben den Farben). */
     internal val panel = Floating(ColumnsLayout(), padV = 8)
-    private val note = Floating(BorderLayout(), 18f, 4, 8)
-    private val nav = Floating(FlowLayout(FlowLayout.CENTER, 0, 0), 18f, 0, 4)
     private val zoomLabel = JLabel(" ", JLabel.CENTER)
+    private val sideBtn = ToolButton(LineIcon.side())
+    private val twoBtn = ToolButton(LineIcon.two())
+    private val prefs = ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE)
+    /** Lage des Fensters, wenn es nicht den ganzen Bildschirm füllt. */
+    private var normal = bounds
     internal lateinit var undoBtn: JButton
     private lateinit var redoBtn: JButton
-    private var curTool = PcTool.PEN
+    private var curTool = PcTool.MOUSE
     /** Regler: erst sichern, wenn man kurz stillhält (jedes Sichern schreibt bis auf die Platte). */
     private val toolTimer = Timer(400) { tools.save(ctx) }.apply { isRepeats = false }
     /** Zuletzt gezeigte Einstellungen – das Panel wird nur neu gebaut, wenn es nötig ist. */
@@ -129,14 +149,12 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
     /** Menüpunkte, die ein offenes Dokument brauchen; vor init deklariert (siehe [night]). */
     private val docItems = ArrayList<javax.swing.JMenuItem>()
     internal val toolButtons = HashMap<PcTool, JToggleButton>()
-    /** Einstellungen des gewählten Werkzeugs in der Leiste. */
-    private val options = JPanel(FlowLayout(FlowLayout.LEFT, 1, 0))
     /** Startseite (Bibliothek wie in der App), solange kein Dokument offen ist. */
     private var library: Library? = null
     /** Wo man dort zuletzt war: zurück aus dem Dokument geht es im selben Ordner weiter. */
     private var place: Library.Loc = Library.Loc.Home
-    /** Dokument mit schwebender Leiste, Panel, Status und Seitenanzeige (wie in der App). */
-    internal val stage = Stage(bar, panel, note, status, nav)
+    /** Dokument mit Leiste, Einstellungen und Statuszeile. */
+    internal val stage = Stage(DockBar(files, toolBox, options, nav), panel)
     /** Tabs über Dokument und Bibliothek (ihre Seiten sind leer, die Dokument-Fläche liegt darunter); ohne offenes Dokument unsichtbar. */
     internal val tabs = object : javax.swing.JTabbedPane(TOP, SCROLL_TAB_LAYOUT) {
         /** Sonst wechselt jede Maustaste den Tab: die mittlere schließt, die rechte öffnet das Menü. */
@@ -148,7 +166,9 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
     }
     /** Eigene Änderungen an der Tab-Leiste sind kein Klick. */
     private var tabSync = false
-    private val splitBtn = JToggleButton(LineIcon.split())
+    private val splitBtn = ToolButton(LineIcon.split())
+    /** Zur Bibliothek, vorn in der Tab-Leiste (dort liegt sie wie ein erster Tab). */
+    private val homeBtn = ToolButton(LineIcon.library(20))
     private val banner = JPanel(BorderLayout()).apply { isVisible = false }
 
     internal val pdfTools = PdfToolsPc(this, ctx)
@@ -162,40 +182,48 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         defaultCloseOperation = DO_NOTHING_ON_CLOSE
         javaClass.getResource("/pdf-canvas.png")?.let { iconImage = javax.imageio.ImageIO.read(it) }
         size = startSize(java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds)
-        setLocationRelativeTo(null)
-        minimumSize = Dimension(620, 480)
-        note.add(status)
+        setLocationRelativeTo(null); normal = bounds
+        addComponentListener(object : java.awt.event.ComponentAdapter() {
+            // später: beim Maximieren meldet Windows die neue Lage noch vor dem neuen Zustand
+            override fun componentResized(e: java.awt.event.ComponentEvent) = SwingUtilities.invokeLater { if (extendedState == NORMAL) normal = bounds }
+            override fun componentMoved(e: java.awt.event.ComponentEvent) = componentResized(e)
+        })
+        if (prefs.contains("side")) stage.sideOpen = prefs.getBoolean("side", false)
         buildNav()
         restyle()
 
+        files.add(sideBtn.apply { style(this, L.t("Seitenleiste") + "  (F4)"); addActionListener { toggleSide() } })
         // Symbole statt Text (Namen und Kürzel im Hinweis beim Darüberfahren); Knöpfe fest 44 px wie in der App
-        button(LineIcon.library(), "ctrl T", L.t("Bibliothek") + "  (" + L.t("Strg") + "+T)") { toLibrary() }
-        button(LineIcon.save(), "ctrl S", L.t("Speichern") + "  (" + L.t("Strg") + "+S)") { cur?.savePdf() }
+        button(files, LineIcon.save(), "ctrl S", L.t("Speichern") + "  (" + L.t("Strg") + "+S)") { cur?.savePdf() }
+        key("ctrl T") { toLibrary() }
         key("ctrl O") { chooseAndOpen() }
         key("ctrl shift O") { openCloud() }
-        gap()
-        undoBtn = button(LineIcon.undo(), "ctrl Z", L.t("Rückgängig") + "  (" + L.t("Strg") + "+Z)") { view?.undo(); refreshState() }
-        redoBtn = button(LineIcon.redo(), "ctrl Y", L.t("Wiederholen") + "  (" + L.t("Strg") + "+Y)") { view?.redo(); refreshState() }
-        gap()
-        toolButton(LineIcon.pen { view?.let { Color(it.pen.color) } }, L.t("Stift") + "  (P)", PcTool.PEN, "P", selected = true)
+        gap(files)
+        undoBtn = button(files, LineIcon.undo(), "ctrl Z", L.t("Rückgängig") + "  (" + L.t("Strg") + "+Z)") { view?.undo(); refreshState() }
+        redoBtn = button(files, LineIcon.redo(), "ctrl Y", L.t("Wiederholen") + "  (" + L.t("Strg") + "+Y)") { view?.redo(); refreshState() }
+        gap(files)
+        button(files, LineIcon.search(22), null, L.t("Suchen") + "  (" + L.t("Strg") + "+F)") { view?.let { Features.search(this, it) } }
+        toolButton(LineIcon.mouse(), L.t("Maus") + "  (V)", PcTool.MOUSE, "V")
+        toolButton(LineIcon.hand(), L.t("Verschieben") + "  (" + L.t("Leertaste") + ")", PcTool.HAND, "SPACE")
+        gap(toolBox)
+        toolButton(LineIcon.pen { view?.let { Color(it.pen.color) } }, L.t("Stift") + "  (P)", PcTool.PEN, "P")
         toolButton(LineIcon.marker { view?.let { Color(it.marker.color) } }, L.t("Textmarker") + "  (M)", PcTool.MARKER, "M")
         toolButton(LineIcon.hilite { view?.let { Color(if (it.hiliteKind == de.belm.pdfcanvas.Highlight.HL_MARK) it.hilite.color else it.underline.color) } }, L.t("Text markieren") + "  (H)", PcTool.HILITE, "H")
         toolButton(LineIcon.shape { view?.let { Color(it.shape.color) } }, L.t("Formen") + "  (F)", PcTool.SHAPE, "F")
         toolButton(LineIcon.eraser(), L.t("Radierer") + "  (E)", PcTool.ERASER, "E")
         toolButton(LineIcon.lasso(), "Lasso  (L)", PcTool.LASSO, "L")
         toolButton(LineIcon.text(), "Text  (T)", PcTool.TEXT, "T")
-        toolButton(LineIcon.hand(), L.t("Verschieben") + "  (" + L.t("Leertaste") + ")", PcTool.HAND, "SPACE")
-        gap()
-        button(LineIcon.calc(), "ctrl R", L.t("Rechner") + "  (" + L.t("Strg") + "+R)") { calcWindow().isVisible = true }
-        // Farben und Einstellung des gewählten Werkzeugs ganz rechts: so bleiben die Werkzeuge stehen, wenn sie wechseln
-        options.isOpaque = false
-        bar.add(options)
+        gap(toolBox)
+        button(toolBox, LineIcon.calc(), "ctrl R", L.t("Rechner") + "  (" + L.t("Strg") + "+R)") { calcWindow().isVisible = true }
         key("ctrl EQUALS") { zoom(1.25f) }
         key("ctrl ADD") { zoom(1.25f) }
         key("ctrl SUBTRACT") { zoom(1 / 1.25f) }
         key("ctrl SPACE") { calcWindow().isVisible = true }
-        key("ESCAPE") { stage.panelOpen = false }
-        key("DELETE") { view?.deleteSelection() }
+        key("ESCAPE") {
+            val menus = javax.swing.MenuSelectionManager.defaultManager()
+            if (menus.selectedPath.isNotEmpty()) menus.clearSelectedPath() else if (stage.panelOpen) stage.panelOpen = false else setTool(PcTool.MOUSE)
+        }
+        key("DELETE") { view?.run { if (inSight != null) deleteSelection() } }
         key("PAGE_DOWN") { view?.let { it.turnPage(1) } }
         key("PAGE_UP") { view?.let { it.turnPage(-1) } }
         // Strg+Tab wechselt den Tab – auch aus dem Suchfeld heraus, wo Swing damit sonst nur den Fokus weitergibt
@@ -205,6 +233,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         setFocusTraversalKeys(java.awt.KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS, setOf(KeyStroke.getKeyStroke("shift TAB")))
 
         jMenuBar = menus()
+        minimumSize = Dimension(jMenuBar.preferredSize.width + 140, 480)   // alle Menüs, daneben Symbol und Fensterknöpfe
         buildTabs()
         transferHandler = Drop()
         addWindowListener(object : WindowAdapter() {
@@ -212,26 +241,29 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
             // zurück im Fenster: am Server könnte inzwischen das Tablet gespeichert haben
             override fun windowActivated(e: WindowEvent) { if (cur != null) panes.forEach { it.shown() } }
         })
-        Timer(250) { refreshState() }.start()
+        tick.start()
         // Doppelklick auf weitere PDFs; nicht, solange hier eine Frage offen ist (der zweite Start macht dann ein eigenes Fenster auf)
         handover?.let { h -> Timer(400) {
             if (getWindows().none { it is java.awt.Dialog && it.isModal && it.isShowing }) h.take().let { if (it.isNotEmpty()) { toTop(); it.forEach(::open) } }
         }.start() }
         // Abmelden, Herunterfahren, Beenden von außen: die letzten Sekunden noch sichern (nach normalem Schließen ist kein Dokument mehr offen)
+        val open = docs   // nur die Liste: mit dem Fenster selbst bliebe es nach dem Schließen im Speicher
         Runtime.getRuntime().addShutdownHook(Thread {
-            if (docs.isEmpty()) return@Thread
+            if (open.isEmpty()) return@Thread
             val done = java.util.concurrent.CountDownLatch(1)
-            SwingUtilities.invokeLater { try { docs.forEach { it.saveNow() } } finally { done.countDown() } }
+            SwingUtilities.invokeLater { try { open.forEach { it.saveNow() } } finally { done.countDown() } }
             done.await(4, java.util.concurrent.TimeUnit.SECONDS)
         })
         showStart()
     }
 
+    override fun dispose() { tick.stop(); super.dispose() }
+
     /** Meldung nach einer Seiten-Aktion in der Statuszeile. */
     private fun say(msg: String) { if (msg.isNotEmpty()) cur?.status = msg }
 
     /** Statuszeile von [d] hat sich geändert; zu sehen ist die des bedienten Dokuments. */
-    internal fun showStatus(d: OpenDoc) { if (cur === d) status.text = d.status }
+    internal fun showStatus(d: OpenDoc) { if (cur === d) { status.text = d.status; status.toolTipText = d.status } }
 
     /** Menüs wie das Haupt-/Seitenmenü der App; Kürzel stehen dabei. Aktionen ohne offenes Dokument tun nichts. */
     private fun menus(): javax.swing.JMenuBar {
@@ -266,13 +298,13 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
             item("Ausschneiden", "ctrl X", withView { it.copySelection(cut = true) })
             item("Kopieren", "ctrl C", withView { it.copySelection() })
             item("Einfügen", "ctrl V", { paste() })
-            item("Alles auf der Seite auswählen", "ctrl A", withView { it.selectAll(); setTool(PcTool.LASSO) })
+            item("Alles auf der Seite auswählen", "ctrl A", withView { it.selectAll() })
             item("Auswahl löschen", null, withView { it.deleteSelection() })
         }
         menu("Einfügen", doc = true) {
             item("Bild …", "ctrl I", withView { v ->
                 val fc = Features.chooser(ctx).apply { fileFilter = FileNameExtensionFilter(L.t("Bilder"), *Pics.EXT) }
-                if (fc.showOpenDialog(this@MainWindow) == JFileChooser.APPROVE_OPTION) { Features.remember(ctx, fc.selectedFile); if (v.insertImage(fc.selectedFile)) setTool(PcTool.LASSO) else say(L.t("Bild unlesbar: {0}", fc.selectedFile.name)) }
+                if (fc.showOpenDialog(this@MainWindow) == JFileChooser.APPROVE_OPTION) { Features.remember(ctx, fc.selectedFile); if (!v.insertImage(fc.selectedFile)) say(L.t("Bild unlesbar: {0}", fc.selectedFile.name)) }
             })
             item("Tabelle …", null, withView { Features.table(this@MainWindow, it) })
             item("Graph …", "ctrl G", withView { Features.graph(this@MainWindow, it) })
@@ -281,27 +313,29 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
             item("Rand rechts anbauen / einfahren", "ctrl M", withView { say(PageOps.cycleMargin(it)) })
             item("Ränder einstellen …", null, withView { marginsDialog(it) })
             addSeparator()
-            item("Neue Seite danach …", "ctrl N", withView { v -> Features.pickPaper(this@MainWindow, v.doc.paper ?: de.belm.pdfcanvas.Paper.DEFAULT)?.let { PageOps.insertBlank(v, v.currentPage(), it) } })
+            item("Neue Seite danach …", "ctrl N", withView { v -> askPage(v, { Features.pickPaper(this@MainWindow, v.doc.paper ?: de.belm.pdfcanvas.Paper.DEFAULT) }) { p, paper -> PageOps.insertBlank(v, p, paper) } })
             item("Papier dieser Seite …", null, withView { v ->
-                val p = v.currentPage(); val r = v.doc.layout[p]
-                if (!r.blank) say(L.t("Nur eingefügte Seiten haben ein eigenes Papier")) else Features.pickPaper(this@MainWindow, r.paper)?.let { PageOps.setPagePaper(v, p, it) }
+                val r = v.refs[v.currentPage()]
+                if (!r.blank) say(L.t("Nur eingefügte Seiten haben ein eigenes Papier")) else askPage(v, { Features.pickPaper(this@MainWindow, r.paper) }) { p, paper -> PageOps.setPagePaper(v, p, paper) }
             })
             item("Seite drehen", "ctrl shift R", withView { say(PageOps.rotatePage(it, it.currentPage())) })
             item("Seite nach oben", "ctrl shift UP", withView { PageOps.movePage(it, it.currentPage(), it.currentPage() - 1) })
             item("Seite nach unten", "ctrl shift DOWN", withView { PageOps.movePage(it, it.currentPage(), it.currentPage() + 1) })
             addSeparator()
-            item("Notizen dieser Seite löschen", null, withView { v ->
-                if (JOptionPane.showConfirmDialog(this@MainWindow, L.t("Alle Notizen auf Seite {0} löschen? (Rückgängig möglich)", v.currentPage() + 1), "PDF Canvas", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) PageOps.clearPage(v, v.currentPage())
-            })
+            fun yes(q: String) = (JOptionPane.showConfirmDialog(this@MainWindow, q, "PDF Canvas", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION).takeIf { it }
+            item("Notizen dieser Seite löschen", null, withView { v -> askPage(v, { yes(L.t("Alle Notizen auf Seite {0} löschen? (Rückgängig möglich)", it + 1)) }) { p, _ -> PageOps.clearPage(v, p) } })
             item("Seite entfernen", null, withView { v ->
-                if (JOptionPane.showConfirmDialog(this@MainWindow, L.t("Seite {0} aus dem Dokument nehmen? (Rückgängig möglich)", v.currentPage() + 1), "PDF Canvas", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION)
-                    if (!PageOps.deletePage(v, v.currentPage())) say(L.t("Die letzte Seite bleibt"))
+                askPage(v, { yes(L.t("Seite {0} aus dem Dokument nehmen? (Rückgängig möglich)", it + 1)) }) { p, _ -> if (!PageOps.deletePage(v, p)) say(L.t("Die letzte Seite bleibt")) }
             })
         }
         menu("Ansicht") {
             item("Suchen …", "ctrl F", { view?.let { Features.search(this@MainWindow, it) } ?: library?.focusSearch() })
-            item("Inhalt und Lesezeichen …", "ctrl B", withDoc { d -> Features.outline(this@MainWindow, d.view) { d.changed() } }, true)
             item("Gehe zu Seite …", "ctrl J", withView { Features.goTo(this@MainWindow, it) }, true)
+            item("Zurück zur vorigen Stelle", "alt LEFT", withView(::jumpBack), true)
+            addSeparator()
+            item("Seitenleiste", "F4", { toggleSide() }, true)
+            item("Inhalt und Lesezeichen", "ctrl B", { toggleSide(contents = true) }, true)
+            item("Zwei Seiten nebeneinander", null, withView { toggleTwo(it) }, true)
             addSeparator()
             item("Vergrößern", "ctrl PLUS", withView { it.zoomAt(1.25f, it.width / 2f, it.height / 2f) }, true)
             item("Verkleinern", "ctrl MINUS", withView { it.zoomAt(1 / 1.25f, it.width / 2f, it.height / 2f) }, true)
@@ -322,14 +356,14 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
             })
             add(javax.swing.JCheckBoxMenuItem(L.t("Nachtmodus")).apply {
                 accelerator = KeyStroke.getKeyStroke("ctrl D")
-                addActionListener { night = isSelected; panes.forEach { it.view.night = night }; ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).edit().putBoolean("night", night).apply() }
+                addActionListener { night = isSelected; panes.forEach { it.view.night = night }; stage.repaint(); ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).edit().putBoolean("night", night).apply() }
                 night = ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).getBoolean("night", false); isSelected = night
             })
         }
         menu("Werkzeuge") {
             // Taste steht nur dabei: als Menü-Kürzel griffe sie auch beim Tippen in Eingabefelder
-            for ((t, n, k) in listOf(Triple(PcTool.PEN, "Stift", "P"), Triple(PcTool.MARKER, "Textmarker", "M"), Triple(PcTool.HILITE, "Text markieren", "H"), Triple(PcTool.SHAPE, "Formen", "F"),
-                Triple(PcTool.ERASER, "Radierer", "E"), Triple(PcTool.LASSO, "Lasso", "L"), Triple(PcTool.TEXT, "Text", "T"), Triple(PcTool.HAND, "Verschieben", "Leertaste")))
+            for ((t, n, k) in listOf(Triple(PcTool.MOUSE, "Maus", "V"), Triple(PcTool.HAND, "Verschieben", "Leertaste"), Triple(PcTool.PEN, "Stift", "P"), Triple(PcTool.MARKER, "Textmarker", "M"), Triple(PcTool.HILITE, "Text markieren", "H"), Triple(PcTool.SHAPE, "Formen", "F"),
+                Triple(PcTool.ERASER, "Radierer", "E"), Triple(PcTool.LASSO, "Lasso", "L"), Triple(PcTool.TEXT, "Text", "T")))
                 add(javax.swing.JMenuItem(L.t(n) + "  (" + L.t(k) + ")").apply { addActionListener { setTool(t) }; docItems.add(this) })
             addSeparator()
             item("Rechner (Rechnen, Umrechnen, plot …)", "ctrl R", { calcWindow().isVisible = true })
@@ -385,9 +419,15 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         r.onSuccess { s -> store.touchRecent(s.uri, f.name, s.sha); show(s, f, f.name)?.let { it.pdfDirty = true; it.savePdf() } }.onFailure { openFailed(it) }
     }
 
+    /** Erst fragen, dann [run] mit der Seite, um die es ging – auch wenn der Abgleich inzwischen Seiten einfügt oder entfernt. */
+    internal fun <T : Any> askPage(v: PageView, ask: (Int) -> T?, run: (Int, T) -> Unit) {
+        val p = v.currentPage(); val id = v.pid(p); val a = ask(p) ?: return
+        v.refs.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { run(it, a) }
+    }
+
     /** Ränder in mm für die aktuelle Seite (oder alle). */
     internal fun marginsDialog(v: PageView) {
-        val p = v.currentPage(); val pg = v.doc.page(v.pid(p))
+        val pg = v.doc.page(v.pid(v.currentPage()))
         val mm = de.belm.pdfcanvas.MM
         val f = listOf(pg.marginL, pg.marginT, pg.marginPt, pg.marginB).map { javax.swing.JSpinner(javax.swing.SpinnerNumberModel((it / mm).toDouble().let { d -> Math.round(d * 10) / 10.0 }, 0.0, 600.0, 5.0)) }
         val all = javax.swing.JCheckBox(L.t("Für alle Seiten"))
@@ -395,9 +435,10 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
             listOf("Links", "Oben", "Rechts", "Unten").forEachIndexed { i, n -> add(JLabel(L.t(n) + " (mm)")); add(f[i]) }
             add(all)
         }
-        if (!Features.ask(this, panel, L.t("Ränder"), L.t("Übernehmen"), f[0])) return
-        val m = f.map { (it.value as Number).toFloat() * mm }
-        say(PageOps.setMargins(v, if (all.isSelected) (0 until v.pageCount).toList() else listOf(p), m[0], m[1], m[2], m[3], null))
+        askPage(v, { Features.ask(this, panel, L.t("Ränder"), L.t("Übernehmen"), f[0]).takeIf { it } }) { p, _ ->
+            val m = f.map { (it.value as Number).toFloat() * mm }
+            say(PageOps.setMargins(v, if (all.isSelected) (0 until v.pageCount).toList() else listOf(p), m[0], m[1], m[2], m[3], null))
+        }
     }
 
     /** Zur Bibliothek; die Dokumente bleiben als Tabs offen. */
@@ -409,7 +450,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
 
     /** Bibliothek wie in der App (Kacheln, Ordner, WebDAV); ohne Werkzeugleiste. */
     private fun showStart() {
-        cur?.view?.leave(); cur = null
+        cur?.view?.leave(); cur = null; status.text = " "; status.toolTipText = null
         stage.panelOpen = false
         closeDialogs()
         // der Nachtmodus gilt nur im Dokument; Vorschaubilder dürfen jetzt wieder entstehen
@@ -417,6 +458,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         Thumbs.paused = false
         library?.let { place = it.loc; contentPane.remove(it) }
         contentPane.remove(stage)
+        stage.show(emptyList(), 0)   // sonst blieben geschlossene Dokumente im Speicher
         val lib = Library(ctx, store, Library.Actions(
             openRecent = ::openRecent, openFile = ::open, openCloud = ::openCloudPath, chooseFile = ::chooseAndOpen,
             newNotebook = ::newNotebook, pickCloud = ::openCloud, login = { CloudDialogs.login(this, ctx) },
@@ -440,14 +482,15 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
     }
 
     /** Farben nach dem Design – auch nach einem Wechsel zur Laufzeit (FlatLaf färbt nur seine eigenen Teile um). */
-    private fun restyle() {
+    internal fun restyle() {
         contentPane.background = Theme.DESK
         listOf(status, pageLabel, zoomLabel).forEach { it.foreground = Theme.TEXT2 }
         // auf der Startseite hängt die Dokument-Fläche nicht im Fenster: FlatLaf erreicht sie dann nicht selbst
         if (stage.parent == null) SwingUtilities.updateComponentTreeUI(stage)
+        docs.forEach { SwingUtilities.updateComponentTreeUI(it.view) }   // Tabs im Hintergrund auch nicht
         if (library != null) showStart()
         if (view != null) showOptions()
-        bar.repaint(); stage.repaint()
+        stage.repaint()
     }
 
     /** Design wie in der App: Hell, Dunkel oder wie Windows; gilt sofort. */
@@ -487,7 +530,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         show(s, null, path.substringAfterLast('/'))
     }
 
-    private fun gap() = bar.add(javax.swing.Box.createHorizontalStrut(12))
+    private fun gap(to: JPanel) = to.add(javax.swing.Box.createHorizontalStrut(12))
 
     private fun style(b: AbstractButton, tip: String?) {
         b.isFocusable = false
@@ -497,17 +540,17 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         b.preferredSize = d; b.minimumSize = d; b.maximumSize = d
     }
 
-    private fun button(icon: javax.swing.Icon, keyStroke: String?, tip: String?, run: () -> Unit): JButton {
+    private fun button(to: JPanel, icon: javax.swing.Icon, keyStroke: String?, tip: String?, run: () -> Unit): JButton {
         val b = JButton(icon); style(b, tip)
         b.addActionListener { run() }
-        bar.add(b)
+        to.add(b)
         keyStroke?.let { key(it, run) }
         return b
     }
 
     private fun zoom(f: Float) { view?.let { it.zoomAt(f, it.width / 2f, it.height / 2f) }; refreshState() }
 
-    /** Unten rechts: blättern, Seite, Zoom. Klick auf die Seitenzahl springt zu einer Seite. */
+    /** Rechts in der Leiste: blättern, Seite, Zoom. Klick auf die Seitenzahl springt zu einer Seite. */
     private fun buildNav() {
         fun small(icon: javax.swing.Icon, tip: String, run: () -> Unit) = nav.add(JButton(icon).apply {
             style(this, tip); val d = Dimension(32, 32); preferredSize = d; minimumSize = d; maximumSize = d; addActionListener { run(); refreshState() }
@@ -526,6 +569,18 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         text(zoomLabel, L.t("An Breite anpassen") + "  (" + L.t("Strg") + "+0)") { view?.fitWidth() }
         small(LineIcon.zoomIn(), L.t("Vergrößern") + "  (" + L.t("Strg") + "++)") { zoom(1.25f) }
         small(LineIcon.fitW(), L.t("An Breite anpassen") + "  (" + L.t("Strg") + "+0)") { view?.fitWidth() }
+        nav.add(twoBtn.apply { style(this, L.t("Zwei Seiten nebeneinander")); val d = Dimension(32, 32); preferredSize = d; minimumSize = d; maximumSize = d; addActionListener { view?.let(::toggleTwo) } })
+    }
+
+    /** Ein oder zwei Seiten nebeneinander; gilt für alle Dokumente im selben Format und bleibt gemerkt. */
+    private fun toggleTwo(v: PageView) { v.toggleTwo(); tools.save(ctx); panes.forEach { it.view.resized() }; refreshState() }
+
+    /** Seitenleiste auf oder zu (gemerkt); [contents] = mit Inhalt und Lesezeichen. */
+    private fun toggleSide(contents: Boolean = false) {
+        val open = !stage.side.isVisible || contents && !stage.side.showsContents
+        if (contents) stage.side.showContents(true)
+        stage.sideOpen = open; prefs.edit().putBoolean("side", open).apply()
+        stage.validate(); refreshState()
     }
 
     /** Seitenzahl, Zoom, Rückgängig/Wiederholen (grau, wenn es nichts gibt). */
@@ -533,19 +588,23 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         refreshTabs()
         val v = view ?: return
         val p = "${v.currentPage() + 1} / ${v.pageCount}"
-        if (pageLabel.text != p) { pageLabel.text = p; pageLabel.preferredSize = Dimension(maxOf(48, pageLabel.getFontMetrics(pageLabel.font).stringWidth(p) + 12), 32) }
+        // so breit wie die letzte Seitenzahl: beim Blättern verschiebt sich nichts
+        if (pageLabel.text != p) { pageLabel.text = p; pageLabel.preferredSize = Dimension(maxOf(48, pageLabel.getFontMetrics(pageLabel.font).stringWidth("${v.pageCount} / ${v.pageCount}") + 12), 32) }
         "${v.zoomPercent} %".let { if (zoomLabel.text != it) zoomLabel.text = it }
+        stage.side.tick(); sideBtn.isSelected = stage.side.isVisible; twoBtn.isSelected = v.cols == 2; twoBtn.isEnabled = v.canTwo
         undoBtn.isEnabled = v.history.canUndo || v.edit != null; redoBtn.isEnabled = v.history.canRedo
     }
 
-    private fun toolButton(icon: javax.swing.Icon, tip: String, t: PcTool, keyStroke: String?, selected: Boolean = false) {
-        val panel = t !in setOf(PcTool.ERASER, PcTool.HAND, PcTool.LASSO)
-        val b = ToolButton(icon, panel); style(b, if (panel) tip + " – " + L.t("nochmal klicken: Einstellungen") else tip); b.isSelected = selected
-        // das gewählte Werkzeug nochmal angeklickt: Einstellungen auf/zu
-        b.addActionListener { if (curTool == t && panel) stage.panelOpen = !stage.panelOpen; setTool(t) }
-        toolGroup.add(b); bar.add(b); toolButtons[t] = b
-        keyStroke?.let { key(it) { setTool(t) } }
+    private fun toolButton(icon: javax.swing.Icon, tip: String, t: PcTool, keyStroke: String?) {
+        val b = ToolButton(icon); style(b, tip); b.isSelected = t == curTool
+        // das gewählte Werkzeug nochmal angeklickt: weglegen, zurück zur Maus
+        b.addActionListener { pickTool(if (curTool == t) PcTool.MOUSE else t) }
+        toolGroup.add(b); toolBox.add(b); toolButtons[t] = b
+        keyStroke?.let { key(it) { pickTool(t) } }
     }
+
+    /** Werkzeug aus der Leiste oder per Taste. Ist gerade Text gewählt, markiert „Text markieren“ ihn gleich. */
+    private fun pickTool(t: PcTool) = setTool(if (t == PcTool.HILITE && view?.markText() == true) curTool else t)
 
     /** Werkzeug wählen: Knopf markieren, Einstellungen dazu zeigen. */
     internal fun setTool(t: PcTool) {
@@ -553,13 +612,18 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         if (t == PcTool.TAPE) toolGroup.clearSelection()
         curTool = t
         panes.forEach { it.view.tool = t }
-        if (t == PcTool.ERASER || t == PcTool.HAND || t == PcTool.LASSO) stage.panelOpen = false
         showOptions()
     }
 
+    /** Wofür Farben und Einstellungen gerade gelten: das Werkzeug; mit der Maus das, was gewählt ist oder getippt wird (null = nichts). */
+    private fun target(v: PageView): PcTool? = when (v.tool) {
+        PcTool.MOUSE -> if (v.edit != null) PcTool.TEXT else if (v.marked != null) PcTool.HILITE else if (v.selection != null) PcTool.LASSO else null
+        PcTool.HAND, PcTool.ERASER -> null
+        else -> v.tool
+    }
 
-    /** Farbe des gewählten Werkzeugs lesen und setzen (Lasso: Auswahl umfärben). */
-    private fun currentColor(v: PageView) = when (v.tool) {
+    /** Farbe des gewählten Werkzeugs lesen und setzen (Auswahl: umfärben; gewählter Text: markieren). */
+    private fun currentColor(v: PageView) = when (target(v)) {
         PcTool.MARKER -> v.marker.color
         PcTool.HILITE -> if (v.hiliteKind == de.belm.pdfcanvas.Highlight.HL_MARK) v.hilite.color else v.underline.color
         PcTool.TEXT -> v.textColor; PcTool.SHAPE -> v.shape.color; PcTool.TAPE -> v.tape.color
@@ -568,23 +632,23 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
 
     private fun setColor(v: PageView, c: Int) {
         val argb = c or 0xFF000000.toInt()
-        when (v.tool) {
+        when (target(v)) {
             PcTool.LASSO -> { if (v.selection != null) v.recolorSelection(argb); return }
             PcTool.MARKER -> v.marker.color = argb
-            PcTool.HILITE -> (if (v.hiliteKind == de.belm.pdfcanvas.Highlight.HL_MARK) v.hilite else v.underline).color = argb
+            PcTool.HILITE -> { (if (v.hiliteKind == de.belm.pdfcanvas.Highlight.HL_MARK) v.hilite else v.underline).color = argb; v.markText() }
             PcTool.TEXT -> v.textColor = argb
             PcTool.SHAPE -> { v.shape.color = argb; if (v.shapeFill != 0) v.shapeFill = Tools.fillOf(argb) }
             PcTool.TAPE -> v.tape.color = argb
             else -> v.pen.color = argb
         }
-        tools.save(ctx); showOptions(); bar.repaint()
+        tools.save(ctx); showOptions(); toolBox.repaint()
     }
 
     private fun customColor(v: PageView) { JColorChooser.showDialog(this, L.t("Eigene Farbe"), Color(currentColor(v)))?.let { setColor(v, it.rgb) } }
 
     private fun palette(v: PageView) = when {
-        v.tool == PcTool.MARKER || (v.tool == PcTool.HILITE && v.hiliteKind == de.belm.pdfcanvas.Highlight.HL_MARK) -> de.belm.pdfcanvas.ToolConfig.MARKER_COLORS
-        v.tool == PcTool.TAPE -> de.belm.pdfcanvas.ToolConfig.TAPE_COLORS
+        target(v) == PcTool.MARKER || (target(v) == PcTool.HILITE && v.hiliteKind == de.belm.pdfcanvas.Highlight.HL_MARK) -> de.belm.pdfcanvas.ToolConfig.MARKER_COLORS
+        target(v) == PcTool.TAPE -> de.belm.pdfcanvas.ToolConfig.TAPE_COLORS
         else -> de.belm.pdfcanvas.ToolConfig.PEN_COLORS
     }
 
@@ -592,13 +656,13 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
     private fun quickColors(v: PageView): List<Int> {
         val q = if (palette(v) === de.belm.pdfcanvas.ToolConfig.PEN_COLORS) QUICK_PEN else palette(v).take(4)
         val cur = currentColor(v)
-        return if (v.tool == PcTool.LASSO || q.any { it and 0xFFFFFF == cur and 0xFFFFFF }) q else q.dropLast(1) + cur
+        return if (target(v) == PcTool.LASSO || q.any { it and 0xFFFFFF == cur and 0xFFFFFF }) q else q.dropLast(1) + cur
     }
 
     private fun mm(w: Float) = "%.2f mm".format(L.locale, w)
     private fun pt(s: Float) = (if (s % 1f == 0f) "%.0f pt" else "%.1f pt").format(L.locale, s)
 
-    private fun summary(v: PageView): String? = when (v.tool) {
+    private fun summary(v: PageView): String? = when (target(v)) {
         PcTool.PEN -> mm(v.pen.widthMm); PcTool.MARKER -> mm(v.marker.widthMm); PcTool.TAPE -> mm(v.tape.widthMm)
         PcTool.HILITE -> L.t(MARKS.first { it.first == v.hiliteKind }.second)
         PcTool.SHAPE -> L.t(v.shapeKind.label)
@@ -609,13 +673,14 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
     /** Rechter Teil der Leiste (schnelle Farben, Einstellung) und das Panel zum gewählten Werkzeug. */
     private fun showOptions() {
         options.removeAll(); panel.removeAll(); chip = null
-        val v = view
-        if (v != null && v.tool != PcTool.ERASER && v.tool != PcTool.HAND) {
+        val v = view; val t = v?.let(::target)
+        if (t == null || t == PcTool.LASSO) stage.panelOpen = false
+        if (v != null && t != null) {
             options.add(Divider())
-            val lasso = v.tool == PcTool.LASSO; val any = !lasso || v.selection != null
+            val lasso = t == PcTool.LASSO; val any = !lasso || v.selection != null
+            fun act(icon: javax.swing.Icon, tip: String, on: Boolean, run: () -> Unit) = options.add(JButton(icon).apply { style(this, tip); preferredSize = Dimension(38, 44); isEnabled = on; addActionListener { run() } })
+            if (lasso || v.marked != null) act(LineIcon.copy(), L.t("Kopieren") + "  (" + L.t("Strg") + "+C)", any) { v.copySelection() }
             if (lasso) {
-                fun act(icon: javax.swing.Icon, tip: String, on: Boolean, run: () -> Unit) = options.add(JButton(icon).apply { style(this, tip); preferredSize = Dimension(38, 44); isEnabled = on; addActionListener { run() } })
-                act(LineIcon.copy(), L.t("Kopieren") + "  (" + L.t("Strg") + "+C)", any) { v.copySelection() }
                 act(LineIcon.cut(), L.t("Ausschneiden") + "  (" + L.t("Strg") + "+X)", any) { v.copySelection(cut = true) }
                 act(LineIcon.paste(), L.t("Einfügen") + "  (" + L.t("Strg") + "+V)", true) { paste() }
                 act(LineIcon.trash(), L.t("Löschen") + "  (" + L.t("Entf") + ")", any) { v.deleteSelection() }
@@ -623,10 +688,10 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
             val cur = currentColor(v)
             quickColors(v).forEach { c -> options.add(Swatch(c, !lasso && c and 0xFFFFFF == cur and 0xFFFFFF, 20) { setColor(v, c) }.apply { isEnabled = any }) }
             if (lasso) options.add(Swatch(null, false, 20, spectrum = true) { customColor(v) }.apply { isEnabled = any })
-            summary(v)?.let { t -> options.add(javax.swing.Box.createHorizontalStrut(6)); options.add(Chip(t) { stage.panelOpen = !stage.panelOpen }.also { chip = it }) }
+            summary(v)?.let { s -> options.add(javax.swing.Box.createHorizontalStrut(6)); options.add(Chip(s) { stage.panelOpen = !stage.panelOpen }.also { chip = it }) }
             if (!lasso) buildPanel(v)
         }
-        panel.revalidate(); panel.repaint(); bar.revalidate(); bar.repaint(); stage.revalidate(); stage.repaint()
+        panel.revalidate(); options.revalidate(); stage.repaint()
     }
 
     /** Wert geändert, Aufbau gleich: nur Text und Vorschau auffrischen (das Panel bleibt stehen, während man zieht). */
@@ -642,7 +707,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
             add(javax.swing.Box.createVerticalStrut(8))
         }
         fun preview(make: () -> de.belm.pdfcanvas.Stroke) = column("Vorschau") { put(StrokePreview(make)) }
-        when (v.tool) {
+        when (target(v)) {
             PcTool.PEN -> {
                 column("Aussehen") {
                     palette()
@@ -656,7 +721,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
                 preview { StrokePreview.wave(mk, v.marker.color, v.marker.widthPt) }
             }
             PcTool.TAPE -> column("Abdeckband") { palette(); slider("Höhe", v.tape.widthMm, 2f, 20f, 0.5f, ::mm) { v.tape.widthMm = it; tuned() } }
-            PcTool.HILITE -> column("Text markieren") { pick(MARKS, v.hiliteKind) { v.hiliteKind = it }; palette() }
+            PcTool.HILITE -> column("Text markieren") { pick(MARKS, v.hiliteKind) { v.hiliteKind = it; v.markText() }; palette() }
             PcTool.SHAPE -> {
                 val (circuit, plain) = de.belm.pdfcanvas.Shape.entries.partition { it.circuit }
                 fun set(k: de.belm.pdfcanvas.Shape) { v.shapeKind = k; tools.save(ctx); showOptions() }
@@ -699,6 +764,16 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
     companion object {
         /** Startgröße: 1200 × 900, auf kleineren Bildschirmen so groß wie der Platz neben der Taskleiste. */
         internal fun startSize(room: java.awt.Rectangle) = Dimension(minOf(1200, room.width), minOf(900, room.height))
+        /** Gemerkte Lage „x y Breite Höhe füllt“; null = der ganze Bildschirm: beim ersten Start, oder wenn sie auf keinen Bildschirm mehr passt. */
+        internal fun placeOf(saved: String?, screens: List<java.awt.Rectangle>): Pair<java.awt.Rectangle?, Boolean> {
+            val s = saved?.split(' ').orEmpty(); val n = s.take(4).mapNotNull { it.toIntOrNull() }
+            if (s.size != 5 || n.size != 4) return null to true
+            val r = java.awt.Rectangle(n[0], n[1], n[2], n[3])
+            // die Titelleiste muss zu fassen sein
+            val seen = screens.any { b -> r.width <= b.width + 40 && r.height <= b.height + 40 && b.intersection(java.awt.Rectangle(r.x, r.y, r.width, 30)).let { it.width >= 100 && it.height >= 15 } }
+            return if (seen) r to s[4].toBoolean() else null to true
+        }
+        private const val JUMPED = "Alt+← geht zurück"
         private const val NEED_DOC = "Für ein Bild zuerst ein Dokument öffnen, dann hineinziehen"
         /** Arten von Textfeldern, die man am PC tippen kann (Formel: an LaTeX angelehnt wie in der App, z. B. \frac{U}{R}). */
         val KINDS = listOf(de.belm.pdfcanvas.TextKind.TEXT to "Text", de.belm.pdfcanvas.TextKind.FORMULA to "Formel", de.belm.pdfcanvas.TextKind.CODE to "Code",
@@ -766,19 +841,23 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         // auf der Seite weiterarbeiten schließt die Einstellungen (wie in der App); im Splitscreen wird sie die bediente
         v.onPress = { stage.panelOpen = false; select(d) }
         v.onSelectionChanged = { sel -> if (cur === d) {
-            // Einfügen, Bild einfügen: die Seite hat selbst auf Lasso gewechselt
-            if (sel != null && curTool != v.tool) setTool(v.tool) else if (v.tool == PcTool.LASSO) showOptions()
+            // Einfügen, Alles auswählen, Rechtsklick: die Seite hat selbst zur Maus gewechselt
+            if (curTool != v.tool) setTool(v.tool) else showOptions()
             val hint = L.t("Ausgewählt – ziehen verschiebt, Ecke skaliert, Entf löscht")
             if (sel != null) d.status = hint else if (d.status == hint) d.status = d.stateText()
         } }
         v.onGraph = { k, t -> Features.graph(this, v, k to t) }
         v.onHint = { d.status = it }
+        v.onLink = { follow(d, it) }; v.linkTitle = { linkTitle(d, it) }
+        v.onMenu = { x, y -> pageMenu(d, java.awt.Point(x, y)).show(v, x, y) }
         // getipptes Feld gewählt: Leiste zeigt seine Art und Größe
-        v.onEditChanged = { e -> if (cur === d) e?.let { ed ->
-            if (curTool != PcTool.TEXT) setTool(PcTool.TEXT)   // z. B. Tabelle aus dem Menü
-            if (KINDS.any { it.first == ed.kind }) v.textKind = ed.kind
-            v.textSize = ed.size
-            showOptions()
+        v.onEditChanged = { e -> if (cur === d) {
+            if (e != null) {
+                if (curTool != PcTool.TEXT && curTool != PcTool.MOUSE) setTool(PcTool.TEXT)   // z. B. Tabelle aus dem Menü
+                if (KINDS.any { it.first == e.kind }) v.textKind = e.kind
+                v.textSize = e.size
+            }
+            if (e != null || curTool == PcTool.MOUSE) showOptions()
         } }
         docs += d
         select(d)
@@ -786,20 +865,77 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         return d
     }
 
+    // ---------------------------------------------------------------- Links
+
+    internal var openWeb: (String) -> Unit = { browse(this, it) }
+
+    /** Seite, auf die ein Link in diesem Dokument führt; -1 = gibt es nicht mehr. */
+    private fun linkPage(d: OpenDoc, l: PageLink) = l.target.substringAfter(':').substringBefore('#').toIntOrNull()
+        ?.let { if (l.kind == "src") d.session.doc.displayOfSrc(it) else d.session.doc.indexOf(it) } ?: -1
+
+    /** Wohin ein Link führt (Kurzinfo unter der Maus). */
+    internal fun linkTitle(d: OpenDoc, l: PageLink): String = when (l.kind) {
+        "url" -> l.href.orEmpty()
+        "pdf" -> (store.recent(l.pdfSha.orEmpty())?.name?.removeSuffix(".pdf") ?: L.t("PDF (nicht mehr in der Bibliothek)")) + L.t(" · S. {0}", l.pdfPage + 1)
+        else -> linkPage(d, l).let { if (it < 0) L.t("Seite (gelöscht)") else L.t("Seite {0}", it + 1) }
+    }
+
+    /** Link angeklickt: Seite, andere PDF der Bibliothek oder Webseite. */
+    internal fun follow(d: OpenDoc, l: PageLink) {
+        fun jump(p: Int, y: Float? = null) {
+            if (p < 0) { d.status = L.t("Die verlinkte Seite gibt es nicht mehr"); return }
+            d.view.jump(p, y); d.status = L.t(JUMPED)
+        }
+        when (l.kind) {
+            "url" -> l.href.orEmpty().let { u ->
+                // eine PDF kann auch auf Programme und Dateien zeigen: nur Webseiten und Mail
+                if (!Regex("(https?://|mailto:).+", RegexOption.IGNORE_CASE).matches(u)) d.status = L.t("Nicht geöffnet: {0}", u)
+                else openWeb(u.replace(Regex("[ \"<>{}|\\\\^`]")) { "%%%02X".format(it.value[0].code) })
+            }
+            "pdf" -> {
+                val r = store.recent(l.pdfSha.orEmpty())
+                if (l.pdfSha == d.session.sha) jump(l.pdfPage)
+                else if (r == null) d.status = L.t("Diese PDF ist nicht mehr in der Bibliothek")
+                else { openRecent(r); cur?.takeIf { it.session.sha == r.sha }?.view?.startAt(l.pdfPage) }
+            }
+            else -> jump(linkPage(d, l), l.target.substringAfter('#', "").toFloatOrNull())
+        }
+    }
+    private fun jumpBack(v: PageView) {
+        if (!v.jumpBack()) say(L.t("Keine vorige Stelle")) else cur?.let { if (it.status == L.t(JUMPED)) it.status = it.stateText() }
+    }
+
     // ---------------------------------------------------------------- Einfügen und Hineinziehen
 
-    /** Strg+V: das zuletzt Kopierte – eigene Notizen, sonst Dateien, Text oder Bild aus anderen Programmen. */
-    internal fun paste() {
+    /** Rechtsklick auf die Seite: was mit dem Gewählten geht, auf leerer Fläche Einfügen genau hier ([at]). */
+    internal fun pageMenu(d: OpenDoc, at: java.awt.Point) = javax.swing.JPopupMenu().apply {
+        val v = d.view; val s = v.selection
+        fun item(t: String, run: () -> Unit) = add(javax.swing.JMenuItem(L.t(t)).apply { addActionListener { run() } })
+        when {
+            v.edit != null -> item("Einfügen") { paste() }
+            v.marked != null -> { item("Kopieren") { v.copySelection() }; addSeparator(); MARKS.forEach { (k, t) -> item(t) { v.markText(k) } } }
+            s != null -> {
+                if (s.texts.size == 1 && s.strokes.isEmpty() && s.images.isEmpty()) item("Bearbeiten") { v.editSelected() }
+                item("Kopieren") { v.copySelection() }; item("Ausschneiden") { v.copySelection(cut = true) }
+                addSeparator()
+                item("Löschen") { v.deleteSelection() }.foreground = Theme.DANGER
+            }
+            else -> { item("Einfügen") { paste(at) }; item("Alles auf der Seite auswählen") { v.selectAll() } }
+        }
+    }
+
+    /** Strg+V: das zuletzt Kopierte – eigene Notizen, sonst Dateien, Text oder Bild aus anderen Programmen; [at] = Stelle auf der Seite. */
+    internal fun paste(at: java.awt.Point? = null) {
         val d = cur ?: return; val v = d.view
         val t = Clip.get()
         val text = t?.let(Clip::text)
         if (v.edit != null && text != null) { v.typeText(text); return }
-        if (Clip.isNotes(t)) { v.paste(); return }
+        if (Clip.isNotes(t)) { v.paste(at); return }
         val files = Clip.files(t ?: return)
         when {
-            files.isNotEmpty() -> insertFiles(files, d, null)
-            text != null -> if (text.length > 20_000) say(L.t("Der Text ist zu lang für eine Seite")) else v.pasteText(text)
-            else -> Clip.image(t)?.let { v.insertImage(it) } ?: say(L.t("Nichts zum Einfügen in der Zwischenablage"))
+            files.isNotEmpty() -> insertFiles(files, d, at)
+            text != null -> if (text.length > 20_000) say(L.t("Der Text ist zu lang für eine Seite")) else v.pasteText(text, at)
+            else -> Clip.image(t)?.let { v.insertImage(it, at) } ?: say(L.t("Nichts zum Einfügen in der Zwischenablage"))
         }
     }
 
@@ -809,7 +945,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         val (pics, other) = rest.partition { it.extension.lowercase() in Pics.EXT }
         // mehrere Bilder nicht genau übereinander
         val bad = other + if (d == null) emptyList() else pics.filterIndexed { i, f ->
-            !d.view.insertImage(f, if (i == 0) at else java.awt.Point((at?.x ?: (d.view.width / 2)) + 24 * i, (at?.y ?: (d.view.height / 2)) + 24 * i)) }
+            !d.view.insertImage(f, at, 24 * i) }
         val msg = if (bad.isNotEmpty()) L.t("Nur PDFs und Bilder (PNG, JPG, GIF, BMP, TIFF) lassen sich öffnen: {0}", bad.joinToString { it.name })
             else if (d == null && pics.isNotEmpty()) L.t(NEED_DOC) else null
         // Fragen und Warte-Fenster erst danach: sie hielten sonst das Programm auf, aus dem gerade gezogen wird
@@ -819,7 +955,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         }
     }
 
-    /** Meldung: im Dokument unten links, in der Bibliothek (dort gibt es keine Statuszeile) oder mit [box] als Fenster. */
+    /** Meldung: im Dokument oben rechts neben den Tabs, in der Bibliothek (dort steht kein Status) oder mit [box] als Fenster. */
     internal fun tell(msg: String, box: Boolean = false) { if (cur != null && !box) say(msg) else JOptionPane.showMessageDialog(this, msg, "PDF Canvas", JOptionPane.INFORMATION_MESSAGE) }
 
     private inner class Drop : javax.swing.TransferHandler() {
@@ -853,6 +989,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         val end = JPanel(BorderLayout()).apply {
             isOpaque = false; border = BorderFactory.createEmptyBorder(2, 4, 2, 6)
             add(btn(JButton(LineIcon.add(18)), L.t("Weiteres Dokument öffnen") + "  (" + L.t("Strg") + "+T)") { toLibrary() }, BorderLayout.WEST)
+            add(status, BorderLayout.CENTER)
             add(btn(splitBtn, L.t("Splitscreen: zwei Dokumente nebeneinander")) { split() }, BorderLayout.EAST)
         }
         tabs.apply {
@@ -862,6 +999,10 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
             putClientProperty("JTabbedPane.tabCloseCallback", java.util.function.BiConsumer<javax.swing.JTabbedPane, Int> { _, i -> docs.getOrNull(i)?.let(::closeDoc) })
             putClientProperty("JTabbedPane.maximumTabWidth", 260)
             putClientProperty("JTabbedPane.showContentSeparator", false)
+            putClientProperty("JTabbedPane.leadingComponent", JPanel(BorderLayout()).apply {
+                isOpaque = false; border = BorderFactory.createEmptyBorder(2, 6, 2, 4)
+                add(btn(homeBtn, L.t("Bibliothek") + "  (" + L.t("Strg") + "+T)") { toLibrary(); refreshTabs() })
+            })
             putClientProperty("JTabbedPane.trailingComponent", end)
             addChangeListener { if (!tabSync) docs.getOrNull(selectedIndex)?.let(::select) }
         }
@@ -893,7 +1034,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         }
         docs.indexOf(cur).let { if (tabs.selectedIndex != it) tabs.selectedIndex = it }
         tabs.isVisible = docs.isNotEmpty()
-        splitBtn.isEnabled = cur != null; splitBtn.isSelected = cur != null && panes.size > 1
+        splitBtn.isEnabled = cur != null; splitBtn.isSelected = cur != null && panes.size > 1; homeBtn.isSelected = cur == null
         tabSync = false
     }
 
@@ -913,10 +1054,10 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         library?.let { place = it.loc; contentPane.remove(it); library = null; contentPane.add(stage, BorderLayout.CENTER); refreshBanner() }
         // keine Vorschaubilder neben dem offenen Dokument (Rechenzeit)
         Thumbs.paused = true
-        panes.forEach { it.view.night = night }
+        panes.forEach { it.view.night = night; it.view.resized() }
         stage.show(panes.map { it.view }, panes.indexOf(d))
         PdfPages.visible = panes.size
-        docs.forEach { if (it !in panes) it.pdf.trim() }
+        docs.forEach { if (it !in panes) it.view.trim() }
         closeDialogs()
         setTool(curTool); refreshState(); showStatus(d)
         docItems.forEach { it.isEnabled = true }
@@ -981,5 +1122,16 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         if (toolTimer.isRunning) { toolTimer.stop(); tools.save(ctx) }
     }
 
-    private fun quit() { if (closeAll()) { dispose(); System.exit(0) } }
+    private fun quit() {
+        if (!closeAll()) return
+        prefs.edit().putString("window", "${normal.x} ${normal.y} ${normal.width} ${normal.height} ${extendedState and MAXIMIZED_BOTH == MAXIMIZED_BOTH}").commit()
+        dispose(); System.exit(0)
+    }
+
+    /** Fenster wie beim letzten Mal, beim ersten Start über den ganzen Bildschirm. */
+    internal fun restorePlace() {
+        val (r, full) = placeOf(prefs.getString("window", null), java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map { it.defaultConfiguration.bounds })
+        r?.let { bounds = it; normal = it }
+        if (full) extendedState = MAXIMIZED_BOTH
+    }
 }

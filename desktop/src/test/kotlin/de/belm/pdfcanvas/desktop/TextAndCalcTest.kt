@@ -53,9 +53,8 @@ class TextAndCalcTest {
         // erneut anklicken: Schreibmarke ans Ende der zweiten Zeile, löschen + weitertippen
         val t = texts[0]; val sc = v.scale
         val b = t.bounds()
-        fun sx(x: Float) = ((x + 10f) * sc + (900 - (612f + 20f) * sc) / 2).toInt()
-        // Seite steht senkrecht mittig, wenn sie ganz ins Bild passt
-        fun sy(y: Float) = ((y + 10f) * sc + maxOf(0f, (1200 - 812f * sc) / 2)).toInt()
+        fun sx(x: Float) = v.sx(x, 0).toInt()
+        fun sy(y: Float) = v.sy(y, 0).toInt()
         click(sx(b.right - 1f), sy(b.bottom - t.size * 0.5f))
         key(KeyEvent.VK_END); key(KeyEvent.VK_BACK_SPACE); key(KeyEvent.VK_BACK_SPACE); type("in")
         key(KeyEvent.VK_ENTER, KeyEvent.CTRL_DOWN_MASK)

@@ -30,7 +30,7 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
     var pdfDirty = session.pdfStale
     /** Die Datei hat nicht den Stand, der hier zu sehen ist. */
     val unsaved get() = pdfDirty || session.behind
-    /** Zeile unten links; das Fenster zeigt die des aktiven Dokuments. */
+    /** Meldung rechts neben den Tabs; das Fenster zeigt die des aktiven Dokuments. */
     var status = session.openNote?.let { L.t(it) } ?: stateText()
         set(v) { field = v; win.showStatus(this) }
     private var state = stateText()

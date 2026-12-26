@@ -61,10 +61,15 @@ internal class NewVersion(
             found(r)
             if (r == null || !Releases.newer(r.version, own)) JOptionPane.showMessageDialog(win, L.t("Du hast die neueste Version") + " ($own)", "PDF Canvas", JOptionPane.INFORMATION_MESSAGE)
             else {
-                val notes = JScrollPane(hintText(r.notes, 440)).apply { preferredSize = Dimension(470, 260); verticalScrollBar.unitIncrement = 16 }
+                val notes = notes(r.notes)
                 if (Features.ask(win, JPanel(BorderLayout()).apply { add(notes) }, L.t("Update auf {0}", r.version), L.t("Herunterladen"), notes)) browse(win, r.page)
             }
         }.onFailure { JOptionPane.showMessageDialog(win, L.t("Keine Verbindung zu GitHub: {0}", it.deutsch()), "PDF Canvas", JOptionPane.WARNING_MESSAGE) }
+    }
+
+    /** Was neu ist: ohne Kasten und Rahmen, sonst klebte der Text am Rand. */
+    internal fun notes(md: String) = JScrollPane(hintText(Releases.plain(md), 440)).apply {
+        SideBar.quiet(this); isOpaque = false; viewport.isOpaque = false; preferredSize = Dimension(470, 260); verticalScrollBar.unitIncrement = 16
     }
 
     /** „Über“ wie in der App: Version, Haftungshinweis, Datenschutz; die Knöpfe öffnen die Seiten im Browser. */
@@ -78,11 +83,12 @@ internal class NewVersion(
         val i = JOptionPane.showOptionDialog(win, text, L.t("Über PDF Canvas"), JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, opts, opts.last())
         pages.getOrNull(i)?.let { browse(win, "https://github.com/${Releases.REPO}" + it.second) }
     }
+}
 
-    private fun browse(win: Component?, url: String) {
-        runCatching {
-            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) Desktop.getDesktop().browse(URI(url))
-            else ProcessBuilder("xdg-open", url).start()
-        }.onFailure { JOptionPane.showMessageDialog(win, L.t("Kein Browser gefunden") + "\n" + url, "PDF Canvas", JOptionPane.WARNING_MESSAGE) }
-    }
+/** Seite im Browser öffnen. */
+internal fun browse(win: Component?, url: String) {
+    runCatching {
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) Desktop.getDesktop().browse(URI(url))
+        else ProcessBuilder("xdg-open", url).start()
+    }.onFailure { JOptionPane.showMessageDialog(win, L.t("Kein Browser gefunden") + "\n" + url, "PDF Canvas", JOptionPane.WARNING_MESSAGE) }
 }

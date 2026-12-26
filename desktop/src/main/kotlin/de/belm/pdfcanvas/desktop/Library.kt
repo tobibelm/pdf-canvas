@@ -101,7 +101,7 @@ class Library internal constructor(private val ctx: Context, private val store: 
     private fun header(): JComponent {
         val h = JPanel(BorderLayout()).apply {
             background = Theme.DEEP
-            border = BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.LINE), BorderFactory.createEmptyBorder(12, 28, 12, 20))
+            border = BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.LINE), BorderFactory.createEmptyBorder(12, PAD, 12, PAD))
         }
         h.add(JLabel("PDF Canvas").apply { font = font.deriveFont(Font.BOLD, 19f); foreground = Theme.TEXT }, BorderLayout.WEST)
         val right = JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply { isOpaque = false }
@@ -110,7 +110,6 @@ class Library internal constructor(private val ctx: Context, private val store: 
             putClientProperty("JTextField.leadingIcon", LineIcon.search().apply { fg = { Theme.MUTED } })
             putClientProperty("JTextField.showClearButton", true)
             putClientProperty("JComponent.roundRect", true)
-            preferredSize = Dimension(260, 38)
             toolTipText = L.t("Suchen") + "  (" + L.t("Strg") + "+F)"
             document.addDocumentListener(object : javax.swing.event.DocumentListener {
                 fun ch() { query = text.trim().replace(Regex("\\s+"), " "); rebuild() }
@@ -119,12 +118,16 @@ class Library internal constructor(private val ctx: Context, private val store: 
                 override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = ch()
             })
         }
-        right.add(search)
         right.add(iconButton(LineIcon.cloud().apply { fg = { Theme.TEXT2 } }, "WebDAV – " + L.t("Datei auf dem Server öffnen")) { act.pickCloud() })
         right.add(iconButton(LineIcon.toolbox().apply { fg = { Theme.TEXT2 } }, L.t("PDF-Werkzeuge")) { act.tools(it) })
         right.add(iconButton(LineIcon.sliders().apply { fg = { Theme.TEXT2 } }, L.t("Einstellungen")) { act.settings(it) })
         right.add(PrimaryButton(L.t("Neu / Öffnen ▾"), LineIcon.file(18)) { b -> newMenu().show(b, 0, b.height + 4) })
         h.add(right, BorderLayout.EAST)
+        // das Suchfeld nimmt, was zwischen Name und Knöpfen frei ist
+        h.add(object : JPanel(null) {
+            init { isOpaque = false; add(search) }
+            override fun doLayout() { val w = min(width - 20, 260); search.setBounds(width - w, (height - 38) / 2, w, 38) }
+        }, BorderLayout.CENTER)
         return h
     }
 
@@ -200,8 +203,8 @@ class Library internal constructor(private val ctx: Context, private val store: 
     }
 
     private fun topRow() {
-        val row = JPanel(BorderLayout()).apply { isOpaque = false; alignmentX = 0f; border = BorderFactory.createEmptyBorder(0, 16, 4, 16) }
-        val crumbs = JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { isOpaque = false }
+        val row = JPanel(BorderLayout()).apply { isOpaque = false; alignmentX = 0f; border = BorderFactory.createEmptyBorder(0, 0, 4, 0) }
+        val crumbs = JPanel(FlowLayout(FlowLayout.LEFT, 0, 8)).apply { isOpaque = false }
         fun crumb(t: String, current: Boolean, go: (() -> Unit)?) {
             if (crumbs.componentCount > 0) crumbs.add(JLabel("  ›  ").apply { foreground = Theme.MUTED; font = font.deriveFont(15f) })
             crumbs.add(JLabel(t).apply {
@@ -249,17 +252,17 @@ class Library internal constructor(private val ctx: Context, private val store: 
 
     private fun section(t: String) = column.add(JLabel(t).apply {
         foreground = Theme.MUTED; font = font.deriveFont(13f); alignmentX = 0f
-        border = BorderFactory.createEmptyBorder(22, 16, 2, 16)
+        // rechts Luft: auf einem Bildschirm mit anderer Skalierung läuft dieselbe Schrift ein paar Pixel breiter als gemessen
+        border = BorderFactory.createEmptyBorder(22, 0, 2, 16)
     })
 
     private fun note(t: String) = column.add(JLabel(t).apply {
-        foreground = Theme.TEXT2; alignmentX = 0f; border = BorderFactory.createEmptyBorder(18, 16, 8, 16)
+        foreground = Theme.TEXT2; alignmentX = 0f; border = BorderFactory.createEmptyBorder(18, 0, 8, 16)
     })
 
     private fun tiles(list: List<Tile>) {
         if (list.isEmpty()) return
-        list.any { it.twoLines }.let { tall -> list.forEach { it.setTall(tall) } }
-        column.add(JPanel(WrapLayout(FlowLayout.LEFT, 16, 10)).apply { isOpaque = false; alignmentX = 0f; list.forEach { add(it) } })
+        column.add(TileGrid(list))
     }
 
     private fun modified(r: Store.Recent) = maxOf(store.inkSavedAt(r.sha), store.pdfFile(r.sha).lastModified())
@@ -502,19 +505,19 @@ class Library internal constructor(private val ctx: Context, private val store: 
         }.execute()
     }
 
-    // ---------------------------------------------------------------- Seite (mittig, höchstens 1180 px breit)
+    // ---------------------------------------------------------------- Seite (volle Breite)
 
     private inner class Page : JPanel(null), Scrollable {
         init { isOpaque = true; background = Theme.BG; add(column) }
-        private fun colW(vw: Int) = min(MAX_W, vw - 2 * PAD).coerceAtLeast(240)
-        private fun viewW() = (parent as? JViewport)?.width?.takeIf { it > 0 } ?: width
+        /** So breit wie die Kopfzeile; die Bildlaufleiste liegt im rechten Rand, ob sie da ist oder nicht. */
+        private fun colW() = ((parent?.parent ?: this).width - 2 * PAD).coerceAtLeast(140)
         override fun doLayout() {
-            val w = colW(width); column.setSize(w, column.height)
-            column.setBounds((width - w) / 2, TOP, w, column.preferredSize.height)
+            val w = colW(); column.setSize(w, column.height)
+            column.setBounds(PAD, TOP, w, column.preferredSize.height)
         }
         override fun getPreferredSize(): Dimension {
-            val vw = viewW(); column.setSize(colW(vw), column.height)
-            return Dimension(vw, column.preferredSize.height + TOP + 40)
+            column.setSize(colW(), column.height)
+            return Dimension(colW() + PAD, column.preferredSize.height + TOP + 40)
         }
         override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
         override fun getScrollableUnitIncrement(r: Rectangle, o: Int, d: Int) = 24
@@ -527,8 +530,7 @@ class Library internal constructor(private val ctx: Context, private val store: 
         /** Verknüpfte Ordner: zuletzt da oder nicht, und nach welchen gerade gefragt wird. */
         private val present = java.util.concurrent.ConcurrentHashMap<File, Boolean>()
         private val asking = java.util.concurrent.ConcurrentHashMap.newKeySet<File>()
-        private const val MAX_W = 1180
-        private const val PAD = 24
+        private const val PAD = 28
         private const val TOP = 26
     }
 }
@@ -558,7 +560,9 @@ class PrimaryButton(text: String, ic: LineIcon? = null, private val run: (JButto
 fun blend(a: Color, b: Color, t: Float) = Color((a.red * (1 - t) + b.red * t).toInt(), (a.green * (1 - t) + b.green * t).toInt(), (a.blue * (1 - t) + b.blue * t).toInt())
 
 /** Umschalter aus mehreren Teilen (wie ui.segmented der App); Pfeiltasten wechseln. */
-class Segmented(private val items: List<String>, private var sel: Int, private val pick: (Int) -> Unit) : JPanel(null) {
+class Segmented(private val items: List<String>, sel: Int, private val pick: (Int) -> Unit) : JPanel(null) {
+    var sel = sel
+        set(v) { field = v; repaint() }
     private val pad = 4
     private val widths get() = items.map { getFontMetrics(font).stringWidth(it) + 34 }
     init {
@@ -606,6 +610,21 @@ class Segmented(private val items: List<String>, private var sel: Int, private v
     }
 }
 
+/** Kacheln über die ganze Breite: so viele nebeneinander, wie bei etwa [Tile.W] Pixeln hineinpassen; alle Reihen stehen genau untereinander. */
+private class TileGrid(private val tiles: List<Tile>) : JPanel(null) {
+    init { isOpaque = false; alignmentX = 0f; tiles.forEach { add(it) } }
+    private fun place(w: Int, set: Boolean): Int {
+        val n = Math.round((w + GAP) / (Tile.W + GAP).toFloat()).coerceAtLeast(1); val tw = (w - (n - 1) * GAP) / n
+        val tall = tiles.any { it.twoLines(tw) }; val h = tiles.maxOf { it.heightFor(tw, tall) }
+        if (set) tiles.forEachIndexed { i, t -> t.setBounds(if (n > 1) i % n * (w - tw) / (n - 1) else 0, 10 + i / n * (h + 10), tw, t.heightFor(tw, tall)) }
+        return (tiles.size + n - 1) / n * (h + 10) + 10
+    }
+    override fun doLayout() { place(width, true) }
+    // immer frisch: die Breite steht schon in der Spalte darüber, wenn hier noch die alte gilt
+    override fun getPreferredSize() = parent.width.let { Dimension(it, place(it, false)) }
+    private companion object { const val GAP = 20 }
+}
+
 /**
  * Kachel der Bibliothek (wie LibraryGrid.tile): Vorschau (Seite, Ordner oder „+“), darunter Name mit „⋮“ und Datum.
  * Klick öffnet, Rechtsklick/„⋮“/Kontextmenü-Taste zeigt das Menü; Eingabe öffnet auch per Tastatur.
@@ -622,11 +641,12 @@ class Tile(val title: String, private val kind: Kind) : JPanel(null) {
     var onClick: () -> Unit = {}
     var onMenu: ((Component, Int, Int) -> Unit)? = null
     private var hover = false
-    private val previewH = if (kind == Kind.PDF) PH else (PH * 0.62f).toInt()
+    /** Das Bild wächst mit der Breite der Kachel. */
+    private fun pictureH(w: Int) = Math.round(w * PH / W * if (kind == Kind.PDF) 1f else 0.62f)
+    private val previewH get() = pictureH(width)
 
     init {
         isOpaque = false
-        preferredSize = Dimension(W, previewH + 58)
         isFocusable = true
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         getAccessibleContext().accessibleName = title
@@ -659,9 +679,9 @@ class Tile(val title: String, private val kind: Kind) : JPanel(null) {
         return listOf(title.take(cut).trimEnd(), ellipsizeMiddle(title.drop(cut), fm, w))
     }
 
-    /** Eine Reihe mit zweizeiligen Namen: alle Kacheln gleich hoch, damit die Bilder auf einer Linie stehen. */
-    val twoLines get() = titleLines(getFontMetrics(font.deriveFont(14f)), W - 4 - 2 * (if (onMenu != null && kind != Kind.ADD) 26 else 0)).size > 1
-    fun setTall(tall: Boolean) { preferredSize = Dimension(W, previewH + 58 + if (tall) LINE_H else 0) }
+    /** Höhe bei der Breite [w]; [tall] = in der Reihe gibt es zweizeilige Namen (alle gleich hoch, damit die Bilder auf einer Linie stehen). */
+    fun heightFor(w: Int, tall: Boolean) = pictureH(w) + 58 + if (tall) LINE_H else 0
+    fun twoLines(w: Int) = titleLines(getFontMetrics(font.deriveFont(14f)), w - 4 - 2 * (if (onMenu != null && kind != Kind.ADD) 26 else 0)).size > 1
 
     private fun menu(x: Int, y: Int) { onMenu?.invoke(this, x, y) }
 
@@ -764,8 +784,9 @@ class Tile(val title: String, private val kind: Kind) : JPanel(null) {
     }
 
     companion object {
+        /** Übliche Breite; das Raster macht die Kacheln etwas schmaler oder breiter, damit eine Reihe genau aufgeht. */
         const val W = 182
-        const val PH = 254
+        const val PH = 254f
         const val LINE_H = 18
 
         fun ellipsizeMiddle(s: String, fm: java.awt.FontMetrics, w: Int): String {

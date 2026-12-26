@@ -204,25 +204,22 @@ class FeaturesTest {
         assertTrue(s.store.inkSavedAt(s.sha) > stampBefore)
     }
 
-    /** Schwebende Leisten (und Blättern, durchscheinender Stift): Anfang und Ende des Dokuments bleiben neben ihnen erreichbar, ein Klick auf die Leiste zeichnet nicht. */
-    @Test fun floatingBarsLeaveContentReachable() {
+    /** Anfang und Ende des Dokuments bleiben erreichbar , Blättern, durchscheinender Stift, Zoom beim Ändern der Fenstergröße. */
+    @Test fun wholeDocumentIsReachable() {
         val s = session(3); val v = view(s)
         ui {
             v.setSize(900, 500); v.paint(BufferedImage(900, 500, BufferedImage.TYPE_INT_RGB).createGraphics())
-            v.setInsets(80f, 44f)
-            v.goToPage(0); assertTrue(v.sy(0f, 0) in 80f..100f, "Anfang unter der Leiste: ${v.sy(0f, 0)}")
+            v.goToPage(0); assertTrue(v.sy(0f, 0) in 0f..20f, "Anfang: ${v.sy(0f, 0)}")
             v.scrollBy(0f, 1e6f); val last = v.pageCount - 1
-            assertTrue(v.sy(v.sizes[last].second, last) <= 500 - 44, "Ende verdeckt")
+            assertTrue(v.sy(v.sizes[last].second, last) in 400f..500f, "Ende: ${v.sy(v.sizes[last].second, last)}")
         }
-        // frisch geöffnet auf Seite 1: Seitenanfang neben der Leiste, auch wenn sie danach höher wird; Blättern auch bei kleinen Seiten
+        // Blättern auch bei kleinen Seiten: in der Fenstermitte liegt dann schon die nächste
         ui {
             val f = PageView(s.doc, PdfPages(s.shownPdf), s.imgDir) { }
-            f.setInsets(80f, 44f); f.setSize(900, 500); f.paint(BufferedImage(900, 500, BufferedImage.TYPE_INT_RGB).createGraphics())
-            assertTrue(f.sy(0f, 0) >= 80f, "Seite 1 beginnt unter der Leiste: ${f.sy(0f, 0)}")
-            f.setInsets(120f, 44f); assertTrue(f.sy(0f, 0) >= 120f)
+            f.setSize(900, 500); f.paint(BufferedImage(900, 500, BufferedImage.TYPE_INT_RGB).createGraphics())
             f.setSize(900, 800); f.zoomAt(0.45f, 0f, 0f); f.goToPage(0)
-            f.turnPage(1); assertTrue(f.sy(0f, 1) in 120f..150f, "Seite 2 oben: ${f.sy(0f, 1)}")
-            f.turnPage(-1); assertTrue(f.sy(0f, 0) in 120f..150f, "zurück auf Seite 1: ${f.sy(0f, 0)}")
+            f.turnPage(1); assertTrue(f.sy(0f, 1) in 0f..30f, "Seite 2 oben: ${f.sy(0f, 1)}")
+            f.turnPage(-1); assertTrue(f.sy(0f, 0) in 0f..30f, "zurück auf Seite 1: ${f.sy(0f, 0)}")
         }
         // durchscheinender Stift: überall gleich dunkel (keine Fugen), auch bei wechselnder Breite
         val im = BufferedImage(200, 60, BufferedImage.TYPE_INT_RGB); val ig = im.createGraphics(); ig.color = java.awt.Color.WHITE; ig.fillRect(0, 0, 200, 60)
@@ -237,11 +234,7 @@ class FeaturesTest {
             assertTrue(f.scale < z * 0.6f); assertTrue(f.sy(0f, 1) in 0f..60f, "gleiche Stelle bleibt oben: ${f.sy(0f, 1)}")
             f.zoomAt(2f, 0f, 0f); val own = f.scale; f.setSize(900, 500); f.resized(); assertEquals(own, f.scale)
         }
-        val bar = Floating(java.awt.FlowLayout())
-        val stage = Stage(bar, Floating(java.awt.FlowLayout()), Floating(java.awt.FlowLayout()), javax.swing.JLabel(" "), Floating(java.awt.FlowLayout()))
-        bar.add(javax.swing.Box.createRigidArea(java.awt.Dimension(300, 44)))
-        ui { stage.show(listOf(v), 0); stage.setSize(900, 500); stage.doLayout() }
-        assertTrue(bar.mouseListeners.isNotEmpty(), "Klicks auf freie Stellen der Leiste dürfen nicht zur Seite durchfallen")
-        assertTrue(stage.getComponentAt(bar.x + 100, 30) === bar, "Leiste liegt über der Seite")
+        // Statuszeile und Einstellungen schweben über der Seite: ein Klick auf eine freie Stelle darin zeichnet nicht
+        assertTrue(Floating(java.awt.FlowLayout()).mouseListeners.isNotEmpty())
     }
 }

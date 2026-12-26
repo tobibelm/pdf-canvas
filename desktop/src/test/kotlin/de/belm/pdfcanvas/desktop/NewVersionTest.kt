@@ -60,6 +60,15 @@ class NewVersionTest {
         assertTrue(Releases.dueForCheck(ctx), "Uhr stand falsch: nicht monatelang still")
     }
 
+    /** Im Fenster steht der Release-Text ohne `##` und `**`, und gekürzt wird nur zwischen ganzen Zeilen oder Sätzen. */
+    @Test fun notesReadLikeText() {
+        val md = "## PDF Canvas 0.44.0\r\n\r\n**Wichtig:** Die alte Fassung löscht mehr als nötig. Bitte die neue `pdf-canvas_0.44.0_amd64.deb` nehmen.\n\n\n**Installer**\n- Auswahl: *Nur für mich* oder *Für alle*\n* 2 * 3 * 4 = 24\n\nMehr im [CHANGELOG](https://example.org/a_b)."
+        assertEquals("PDF Canvas 0.44.0\n\nWichtig: Die alte Fassung löscht mehr als nötig. Bitte die neue pdf-canvas_0.44.0_amd64.deb nehmen.\n\nInstaller\n• Auswahl: Nur für mich oder Für alle\n• 2 * 3 * 4 = 24\n\nMehr im CHANGELOG.", Releases.plain(md))
+        assertEquals("PDF Canvas 0.44.0\n\nWichtig: Die alte Fassung löscht mehr als nötig. …", Releases.plain(md, 90))
+        assertEquals("PDF Canvas 0.44.0\n\nWichtig: Die alte Fassung löscht mehr als nötig. Bitte die neue pdf-canvas_0.44.0_amd64.deb nehmen.\n\nInstaller\n• Auswahl: Nur für mich oder Für alle …", Releases.plain(md, 170))
+        assertEquals("Ein Satz ohne Ende und …", Releases.plain("Ein Satz ohne Ende und Punkt", 25)); assertEquals("", Releases.plain(""))
+    }
+
     @Test fun picksTheNewestReleaseForThisDevice() {
         fun r(tag: String, vararg files: String, more: String = "") = """{"tag_name":"$tag","html_url":"https://github.com/${Releases.REPO}/releases/tag/$tag","body":null,"draft":false,"prerelease":false$more,"assets":[${files.joinToString { """{"name":"$it","size":5,"browser_download_url":"https://x/$it"}""" }}]}"""
         val json = "[" + listOf(

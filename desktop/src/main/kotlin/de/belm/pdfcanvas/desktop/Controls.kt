@@ -30,6 +30,9 @@ import javax.swing.JPanel
 import javax.swing.JSlider
 import javax.swing.JToggleButton
 
+/** Ursprung auf ganze Bildpunkte: dazwischen (bei 125 % Anzeige fast immer) verwischte ein Seitenbild. */
+fun Graphics2D.snap() = apply { val t = transform; transform = java.awt.geom.AffineTransform(t.scaleX, t.shearY, t.shearX, t.scaleY, Math.round(t.translateX).toDouble(), Math.round(t.translateY).toDouble()) }
+
 /** Kantenglättung und die Schriftglättung des Systems (ClearType) – fest auf Graustufen wirkte Schrift unter Windows fett. */
 fun Graphics2D.smooth() = apply {
     (java.awt.Toolkit.getDefaultToolkit().getDesktopProperty("awt.font.desktophints") as? Map<*, *>)?.let { addRenderingHints(it) }
@@ -38,7 +41,7 @@ fun Graphics2D.smooth() = apply {
     setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
 }
 
-/** Schwebende, runde Fläche mit weichem Schatten (Leiste, Panel, Seitenanzeige – wie die Leisten der App). */
+/** Schwebende, runde Fläche mit weichem Schatten (Einstellungen – wie die Panels der App). */
 open class Floating(lm: LayoutManager, private val arc: Float = 22f, padV: Int = 2, padH: Int = 8) : JPanel(lm) {
     init {
         isOpaque = false
@@ -58,18 +61,14 @@ open class Floating(lm: LayoutManager, private val arc: Float = 22f, padV: Int =
     companion object { /** Platz für den Schatten rundum. */ const val S = 6 }
 }
 
-/** Werkzeug-Knopf: gewählt = helle Fläche mit feinem Rand; kleine Ecke unten rechts, wenn erneutes Klicken Einstellungen zeigt. */
-class ToolButton(icon: javax.swing.Icon, private val hasPanel: Boolean) : JToggleButton(icon) {
+/** Werkzeug-Knopf: gewählt = helle Fläche mit feinem Rand. */
+class ToolButton(icon: javax.swing.Icon) : JToggleButton(icon) {
     init { isContentAreaFilled = false; isBorderPainted = false; isFocusPainted = false; isRolloverEnabled = true }
     override fun paintComponent(g0: Graphics) {
         val g = (g0.create() as Graphics2D).smooth()
         val r = RoundRectangle2D.Float(1.5f, 1.5f, width - 3f, height - 3f, 14f, 14f)
         if (isSelected) { g.color = Theme.RAISED; g.fill(r); g.color = Theme.LINE_STRONG; g.draw(r) }
         else if (model.isRollover) { g.color = Theme.TILE; g.fill(r) }
-        if (isSelected && hasPanel) {
-            val x = width - 7f; val y = height - 7f
-            g.color = Theme.TEXT2; g.fill(java.awt.geom.Path2D.Float().apply { moveTo(x, y - 5f); lineTo(x, y); lineTo(x - 5f, y); closePath() })
-        }
         g.dispose()
         super.paintComponent(g0)
     }
@@ -134,25 +133,54 @@ class Divider(h: Int = 26) : JPanel(null) {
     override fun paintComponent(g: Graphics) { if ((parent?.x ?: 1) + x < 30) return /* Zeilenanfang nach Umbruch: nichts zu trennen */; g.color = Theme.LINE; g.fillRect(width / 2, 0, 1, height) }
 }
 
-/** Kleines Feld in der Leiste („0,50 mm ▾“): zeigt die Einstellung und öffnet das Panel. */
+/** Kleines Feld in der Leiste („0,50 mm“): zeigt die Einstellung und öffnet das Panel. */
 class Chip(text: String, run: () -> Unit) : javax.swing.JButton(text) {
+    private val sliders = LineIcon.sliders(16).apply { fg = { Theme.TEXT2 } }
     init {
         isContentAreaFilled = false; isBorderPainted = false; isFocusPainted = false; isFocusable = false
         cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         addActionListener { run() }
     }
-    override fun getPreferredSize() = Dimension(getFontMetrics(font).stringWidth(text) + 38, 32)
+    override fun getPreferredSize() = Dimension((getFontMetrics(font).stringWidth(text) + 44).coerceAtMost(MAX_W), 32)
     override fun paintComponent(g0: Graphics) {
         val g = (g0.create() as Graphics2D).smooth()
         g.color = if (model.isRollover) Theme.RAISED else Theme.TILE
         g.fill(RoundRectangle2D.Float(0f, 0f, width.toFloat(), height.toFloat(), 14f, 14f))
         g.font = font; val fm = g.fontMetrics
-        g.color = Theme.TEXT; g.drawString(text, 12, (height + fm.ascent - fm.descent) / 2)
-        val x = width - 17f; val y = height / 2f
-        g.color = Theme.TEXT2; g.stroke = BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
-        g.draw(java.awt.geom.Path2D.Float().apply { moveTo(x - 3.5f, y - 1.5f); lineTo(x, y + 2f); lineTo(x + 3.5f, y - 1.5f) })
+        g.color = Theme.TEXT; g.drawString(Tile.ellipsizeMiddle(text, fm, width - 42), 32, (height + fm.ascent - fm.descent) / 2)
+        sliders.paintIcon(this, g, 10, (height - 16) / 2)
         g.dispose()
     }
+    private companion object { /** Mit Trennlinie und vier Farben höchstens so breit wie [DockBar.OPT_W]. */ const val MAX_W = 178 }
+}
+
+/**
+ * Leiste fest oben über die ganze Breite (Vorbild Acrobat): links Datei und Suche, in der Mitte die Werkzeuge mit ihren Einstellungen,
+ * rechts Seite und Zoom. Wird es schmaler, stehen die Werkzeuge in einer zweiten Zeile, zuletzt ihre Einstellungen in einer dritten.
+ * Freigehalten ist immer der Platz für die breitesten Einstellungen ([OPT_W]) – sonst sprängen die Werkzeuge unter der Maus weg.
+ */
+class DockBar(private val left: JComponent, private val tools: JComponent, internal val options: JComponent, private val right: JComponent) : JPanel(null) {
+    init { listOf(left, tools, options, right).forEach { it.isOpaque = false; add(it) } }
+    /** Anordnung für die Breite [w]; gibt die Höhe zurück. */
+    private fun place(w: Int, set: Boolean): Int {
+        val (l, t, r) = listOf(left, tools, right).map { it.preferredSize.width }
+        val one = l + t + OPT_W + r + 2 * PAD <= w
+        val third = t + OPT_W + 2 * PAD > w
+        val tx = if (one) minOf((w - t) / 2, w - PAD - r - OPT_W - t) else PAD
+        val ty = if (one) PAD else PAD + ROW
+        val oy = if (third) ty + ROW else ty
+        if (set) {
+            fun put(c: JComponent, x: Int, y: Int) { val d = c.preferredSize; c.setBounds(x, y + (ROW - d.height) / 2, d.width, d.height) }
+            put(left, PAD, PAD); put(right, w - PAD - r, PAD); put(tools, tx, ty); put(options, if (third) PAD else tx + t, oy)
+        }
+        return oy + ROW + PAD + 1
+    }
+    override fun getPreferredSize() = (parent?.width ?: width).let { Dimension(it, place(it, false)) }
+    override fun doLayout() { place(width, true) }
+    override fun paintComponent(g: Graphics) {
+        g.color = Theme.PANEL; g.fillRect(0, 0, width, height); g.color = Theme.LINE; g.fillRect(0, height - 1, width, 1)
+    }
+    companion object { private const val PAD = 4; private const val ROW = 44; const val OPT_W = 322 }
 }
 
 /** Auswahl der Form mit derselben Geometrie wie auf der Seite. */
@@ -345,14 +373,18 @@ class Banner(text: String, action: String, run: () -> Unit, close: (() -> Unit)?
 }
 
 /**
- * Editor-Fläche: das Dokument füllt alles, Leiste, Panel, Status und Seitenanzeige schweben darüber (wie am Tablet).
- * Im Splitscreen stehen zwei Dokumente nebeneinander; Status und Seitenanzeige gehören zum aktiven (blauer Rahmen).
- * Die Leiste behält ihren linken Rand, auch wenn sich rechts die Einstellungen ändern – sonst sprängen die Werkzeuge unter der Maus weg.
+ * Editor-Fläche: oben die Leiste, darunter links die Seitenleiste und das Dokument; die Einstellungen klappen darüber auf.
+ * Im Splitscreen stehen zwei Dokumente nebeneinander; Leiste und Status gehören zum aktiven (blauer Rahmen).
  */
-class Stage(private val bar: Floating, private val panel: Floating, private val note: Floating, private val noteText: JLabel, private val nav: Floating) : JLayeredPane() {
+class Stage(internal val bar: DockBar, private val panel: Floating) : JLayeredPane() {
     /** Sichtbare Seiten, links nach rechts. */
     var views = emptyList<PageView>(); private set
     private var active = 0
+    internal val side = SideBar()
+    /** Seitenleiste auf oder zu; null = von selbst: offen, wenn Platz ist und nur ein Dokument im Bild. */
+    var sideOpen: Boolean? = null
+        set(v) { field = v; revalidate(); repaint() }
+    private val left get() = if (side.isVisible) SideBar.W else 0
     /** Anteil der linken Seite. */
     private var ratio = 0.5f
     /** Griff zwischen den Seiten: ziehen verschiebt die Grenze, Doppelklick stellt sie in die Mitte. */
@@ -360,7 +392,7 @@ class Stage(private val bar: Floating, private val panel: Floating, private val 
         init {
             isOpaque = false; isVisible = false; cursor = Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR)
             val m = object : MouseAdapter() {
-                override fun mouseDragged(e: MouseEvent) { set((x + e.x).toFloat() / this@Stage.width.coerceAtLeast(1)) }
+                override fun mouseDragged(e: MouseEvent) { set((x + e.x - left).toFloat() / (this@Stage.width - left).coerceAtLeast(1)) }
                 override fun mouseClicked(e: MouseEvent) { if (e.clickCount == 2 && e.button == MouseEvent.BUTTON1) set(0.5f) }
                 private fun set(r: Float) { ratio = r.coerceIn(0.15f, 0.85f); this@Stage.revalidate(); this@Stage.repaint() }
             }
@@ -377,7 +409,7 @@ class Stage(private val bar: Floating, private val panel: Floating, private val 
         set(v) { if (field != v) { field = v; revalidate(); repaint() } }
     init {
         isOpaque = false
-        add(bar, PALETTE_LAYER as Any); add(panel, MODAL_LAYER as Any); add(note, PALETTE_LAYER as Any); add(nav, PALETTE_LAYER as Any); add(divider, DEFAULT_LAYER as Any)
+        add(bar, PALETTE_LAYER as Any); add(panel, MODAL_LAYER as Any); add(divider, DEFAULT_LAYER as Any); add(side, DEFAULT_LAYER as Any)
     }
     /** [v] zeigen, das [act]-te bedienen. Was schon da ist, bleibt im Fenster hängen: mitten im Mausdruck ausgetauscht, käme der Strich nicht an. */
     fun show(v: List<PageView>, act: Int) {
@@ -385,39 +417,32 @@ class Stage(private val bar: Floating, private val panel: Floating, private val 
         v.filter { it !in views }.forEach { add(it, DEFAULT_LAYER as Any) }
         views = v; active = act
         divider.isVisible = v.size > 1
+        side.show(v.getOrNull(act))
         revalidate(); repaint()
     }
     override fun doLayout() {
-        val b = bar.preferredSize
-        val x = ((width - maxOf(b.width, BAR_W)) / 2).coerceAtLeast((width - b.width).coerceAtMost(2 * EDGE) / 2).coerceAtLeast(0)
-        bar.setBounds(x, 4, minOf(b.width, width), b.height)
-        val p = panel.preferredSize
-        if (panelOpen) panel.setBounds(x.coerceAtMost((width - p.width).coerceAtLeast(0)), bar.y + bar.height - 2 * Floating.S + 6, minOf(p.width, width), minOf(p.height, height)) else panel.setBounds(0, 0, 0, 0)
-        val cut = (width * ratio).toInt()
-        divider.setBounds(cut - GRIP / 2, 0, GRIP, height)
-        views.forEachIndexed { i, v ->
-            val r = pane(i)
-            v.setInsets(bar.y + bar.height - 2f - r.y, 44f); v.setBounds(r)
-        }
-        val a = if (views.size > 1) pane(active) else java.awt.Rectangle(0, 0, width, height)
-        val n = nav.preferredSize
-        nav.setBounds(a.x + a.width - n.width - EDGE, height - n.height - EDGE, n.width, n.height)
-        val s = note.preferredSize
-        if (noteText.text.isNullOrBlank()) note.setBounds(0, 0, 0, 0) else note.setBounds(a.x + EDGE, height - s.height - EDGE, minOf(s.width, nav.x - a.x - 2 * EDGE).coerceAtLeast(0), s.height)
+        bar.setBounds(0, 0, width, bar.preferredSize.height); bar.doLayout()
+        (sideOpen ?: (width >= SIDE_FROM && views.size < 2)).let { if (side.isVisible != it) side.isVisible = it }
+        side.setBounds(0, bar.height, SideBar.W, height - bar.height)
+        // die Einstellungen klappen unter ihrem Knopf auf
+        val p = panel.preferredSize; val y = bar.height - Floating.S + 2
+        if (panelOpen) panel.setBounds((bar.options.x - Floating.S).coerceAtMost(width - p.width).coerceAtLeast(0), y, minOf(p.width, width), minOf(p.height, height - y)) else panel.setBounds(0, 0, 0, 0)
+        divider.setBounds(left + ((width - left) * ratio).toInt() - GRIP / 2, bar.height, GRIP, height - bar.height)
+        views.forEachIndexed { i, v -> v.bounds = pane(i) }
     }
     /** Platz der [i]-ten Seite; im Splitscreen mit Rahmen. */
     private fun pane(i: Int): java.awt.Rectangle {
-        if (views.size < 2) return java.awt.Rectangle(0, 0, width, height)
-        val cut = (width * ratio).toInt(); val x0 = if (i == 0) 0 else cut + GRIP / 2; val x1 = if (i == 0) cut - GRIP / 2 else width
-        return java.awt.Rectangle(x0 + FRAME, FRAME, (x1 - x0 - 2 * FRAME).coerceAtLeast(0), (height - 2 * FRAME).coerceAtLeast(0))
+        val top = bar.height; val h = height - top
+        if (views.size < 2) return java.awt.Rectangle(left, top, (width - left).coerceAtLeast(0), h.coerceAtLeast(0))
+        val cut = left + ((width - left) * ratio).toInt(); val x0 = if (i == 0) left else cut + GRIP / 2; val x1 = if (i == 0) cut - GRIP / 2 else width
+        return java.awt.Rectangle(x0 + FRAME, top + FRAME, (x1 - x0 - 2 * FRAME).coerceAtLeast(0), (h - 2 * FRAME).coerceAtLeast(0))
     }
     override fun paintComponent(g: Graphics) {
         if (views.size > 1) views.indices.forEach { i -> val r = pane(i).apply { grow(FRAME, FRAME) }; g.color = if (i == active) Theme.ACCENT else Theme.LINE; g.fillRect(r.x, r.y, r.width, r.height) }
     }
     companion object {
-        const val EDGE = 8
-        /** Leiste mit den breitesten Einstellungen (Lasso) – danach richtet sich ihr linker Rand. */
-        const val BAR_W = 976
+        /** Ab dieser Breite steht die Seitenleiste von selbst neben dem Dokument. */
+        private const val SIDE_FROM = 1400
         private const val GRIP = 10
         private const val FRAME = 2
     }

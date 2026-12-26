@@ -1,8 +1,19 @@
 package de.belm.pdfcanvas.desktop
 
 import de.belm.pdfcanvas.CharBox
+import de.belm.pdfcanvas.PageLink
+import de.belm.pdfcanvas.PdfExporter
 import de.belm.pdfcanvas.pageText
 import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.pdmodel.PDPage
+import org.apache.pdfbox.pdmodel.interactive.action.PDActionGoTo
+import org.apache.pdfbox.pdmodel.interactive.action.PDActionURI
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDDestination
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDNamedDestination
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageFitWidthDestination
+import org.apache.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageXYZDestination
 import org.apache.pdfbox.rendering.ImageType
 import org.apache.pdfbox.rendering.PDFRenderer
 import java.awt.image.BufferedImage
@@ -12,6 +23,7 @@ import java.util.concurrent.PriorityBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -37,8 +49,9 @@ class PdfPages(file: File) : AutoCloseable {
         override fun compareTo(other: Job) = prio.compareTo(other.prio)
     }
     // neueste Anfrage zuerst (beim Scrollen zählt, was gerade im Bild ist)
-    private val exec = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, PriorityBlockingQueue<Runnable>())
-    private var seq = Long.MAX_VALUE
+    private val exec = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, PriorityBlockingQueue<Runnable>(), ThreadPoolExecutor.DiscardPolicy())   // schon geschlossen: nichts mehr rechnen
+    private var seq = 0L
+    private var late = Long.MAX_VALUE
     private val cache = object : LinkedHashMap<String, BufferedImage>(32, 0.75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, BufferedImage>?): Boolean {
             shrink(CACHE_PX / visible, 24)
@@ -75,6 +88,23 @@ class PdfPages(file: File) : AutoCloseable {
         return null
     }
 
+    /** Kleine Bilder der Seitenleiste: für sich gemerkt (sonst drängten sie die großen hinaus). */
+    private val small = object : LinkedHashMap<Int, BufferedImage>(64, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<Int, BufferedImage>?) = size > 150
+    }
+
+    /** Kleines Bild der Seite [src]: kommt erst dran, wenn keine große Seite wartet, und nur, wenn es dann noch [wanted] ist. null = noch nicht da. */
+    fun thumb(src: Int, pxPerPt: Float, wanted: () -> Boolean, done: () -> Unit): BufferedImage? {
+        synchronized(cache) { small[src]?.let { return it }; if (!pending.add("$src")) return null }
+        exec.execute(Job(late--, Runnable {
+            val img = if (!wanted()) null else runCatching { renderer.renderImage(src, pxPerPt, ImageType.RGB) }.getOrNull()
+                ?: BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB).apply { setRGB(0, 0, 0xFFFFFF) }
+            synchronized(cache) { pending.remove("$src"); if (img != null) small[src] = img }
+            SwingUtilities.invokeLater(done)
+        }))
+        return null
+    }
+
     /** Irgendein schon fertiges Bild der Seite (beim Zoomen gestreckt zeigen, bis das scharfe da ist). */
     fun anyImage(src: Int): BufferedImage? = synchronized(cache) { cache.entries.lastOrNull { it.key.startsWith("$src@") }?.value }
 
@@ -84,6 +114,43 @@ class PdfPages(file: File) : AutoCloseable {
             val out = runCatching { pageText(doc, src) }.getOrDefault(emptyList())
             SwingUtilities.invokeLater { done(out) }
         }))
+    }
+
+    /**
+     * Links der Originalseite [src], Lage wie angezeigt. Ziel: „url:<Adresse>“ oder „src:<Originalseite>#<Höhe darauf>“.
+     * Aus der App exportierte fehlen: deren Stand steht in den Notizen.
+     */
+    fun links(src: Int, done: (List<PageLink>) -> Unit) {
+        exec.execute(Job(seq--, Runnable {
+            val out = runCatching {
+                val p = doc.getPage(src)
+                p.annotations.filterIsInstance<PDAnnotationLink>().mapNotNull { a -> runCatching { link(p, a) }.getOrNull() }
+            }.getOrDefault(emptyList())
+            SwingUtilities.invokeLater { done(out) }
+        }))
+    }
+    private fun link(p: PDPage, a: PDAnnotationLink): PageLink? {
+        if (a.annotationName?.startsWith(PdfExporter.LINK_PREFIX) == true) return null
+        val act = a.action; val r = a.rectangle ?: return null
+        val to = if (act is PDActionURI) "url:" + (act.uri ?: return null) else target((act as? PDActionGoTo)?.destination ?: a.destination) ?: return null
+        val (x0, y0) = shown(p, r.lowerLeftX, r.lowerLeftY); val (x1, y1) = shown(p, r.upperRightX, r.upperRightY)
+        return PageLink(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1), to)
+    }
+    private fun target(d: PDDestination?): String? {
+        val t = (if (d is PDNamedDestination) doc.documentCatalog.findNamedDestinationPage(d) else d) as? PDPageDestination ?: return null
+        val n = t.retrievePageNumber(); if (n !in 0 until count) return null
+        val top = when (t) { is PDPageXYZDestination -> t.top; is PDPageFitWidthDestination -> t.top; else -> -1 }
+        return "src:$n" + if (top < 0) "" else "#" + shown(doc.getPage(n), max(0, (t as? PDPageXYZDestination)?.left ?: 0).toFloat(), top.toFloat()).second
+    }
+    /** Punkt der PDF-Seite, wie er angezeigt wird (umgekehrt wie beim Export). */
+    private fun shown(p: PDPage, x: Float, y: Float): Pair<Float, Float> {
+        val b = p.cropBox
+        return when (((p.rotation % 360) + 360) % 360) {
+            90 -> y - b.lowerLeftY to x - b.lowerLeftX
+            180 -> b.upperRightX - x to y - b.lowerLeftY
+            270 -> b.upperRightY - y to b.upperRightX - x
+            else -> x - b.lowerLeftX to b.upperRightY - y
+        }
     }
 
     /** Inhaltsverzeichnis der PDF: (Titel, Originalseite 0-basiert, Tiefe). Einmal gelesen, im Render-Thread. */
@@ -120,5 +187,5 @@ class PdfPages(file: File) : AutoCloseable {
         @Volatile var visible = 1
     }
 
-    override fun close() { exec.shutdownNow(); runCatching { exec.awaitTermination(2, TimeUnit.SECONDS) }; doc.close() }
+    override fun close() { exec.shutdownNow(); runCatching { exec.awaitTermination(2, TimeUnit.SECONDS) }; doc.close(); synchronized(cache) { cache.clear(); small.clear() } }
 }

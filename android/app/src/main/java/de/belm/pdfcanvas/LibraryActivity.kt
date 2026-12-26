@@ -461,7 +461,7 @@ class LibraryActivity : Activity() {
 
     private fun offerUpdate(rel: Releases.Release) {
         ui.dialog(L.t("Update auf {0}", rel.version), sub = L.t("installiert: {0}", Updater.installed(this))) { c, close ->
-            if (rel.notes.isNotBlank()) ui.hint(c, rel.notes.take(1200))
+            if (rel.notes.isNotBlank()) ui.hint(c, Releases.plain(rel.notes, 600))   // so kurz, dass „Installieren“ zu sehen bleibt
             fun install() {
                 if (!Updater.canInstall(this)) {
                     toast(L.t("Einmal erlauben: PDF Canvas darf Apps installieren – dann nochmal „Installieren“"))

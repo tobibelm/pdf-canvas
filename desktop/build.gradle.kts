@@ -6,7 +6,7 @@ plugins {
     application
 }
 
-val appVersion = "0.44.0"
+val appVersion = "0.45.0"
 version = appVersion
 
 kotlin { jvmToolchain(25) }
