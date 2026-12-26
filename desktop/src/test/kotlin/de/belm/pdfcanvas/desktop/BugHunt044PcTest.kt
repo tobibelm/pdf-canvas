@@ -227,11 +227,11 @@ class BugHunt044PcTest {
         assertEquals(1, d.page().highlights.size)
     }
 
-    /** Fenster „Inhalt und Lesezeichen“ nach dem Verschieben einer Seite: Seitenzahl stimmt, „Entfernen“ trifft das gewählte. */
+    /** „Inhalt und Lesezeichen“ nach dem Verschieben einer Seite: Seitenzahl stimmt, „Entfernen“ trifft das gewählte. */
     @Test fun contentsFollowThePages() {
         val d = open(4); val v = d.view; val doc = d.session.doc
-        ui { doc.bookmarks[v.pid(2)] = "Drei"; doc.bookmarks[v.pid(3)] = "Vier"; Features.outline(w, v) {} }
-        val dlg = w.ownedWindows.filterIsInstance<JDialog>().last { it.isDisplayable }
+        ui { doc.bookmarks[v.pid(2)] = "Drei"; doc.bookmarks[v.pid(3)] = "Vier"; w.stage.side.apply { show(null); show(v); showContents(true) } }
+        val dlg = w.stage.side
         @Suppress("UNCHECKED_CAST") val list = all(dlg, JList::class.java).single() as JList<Pair<String, Int>>
         fun rows() = ui { (0 until list.model.size).map { list.model.getElementAt(it) } }
         assertEquals(listOf("★ Drei" to 2, "★ Vier" to 3), rows())

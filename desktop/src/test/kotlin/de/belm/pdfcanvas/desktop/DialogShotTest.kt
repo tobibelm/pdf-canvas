@@ -48,7 +48,7 @@ class DialogShotTest {
                 }
                 check(done.await(10, java.util.concurrent.TimeUnit.SECONDS)) { "kein Dialog" }
             }
-            shot { Features.goTo(w, v) }; shot { Features.search(w, v) }; shot { Features.outline(w, v) {} }
+            shot { Features.goTo(w, v) }; shot { Features.search(w, v) }
             shot { Features.graph(w, v) }; shot { Features.table(w, v) }; shot { Features.pickPaper(w) }
             shot { Features.export(w, ctx, s, "Beispiel") {} }; shot { Features.versions(w, s) {} }
             shot { CloudDialogs.login(w, ctx) }; shot { TrashDialog.show(w, Store(ctx)) {} }

@@ -60,6 +60,18 @@ object Releases {
         return best
     }
 
+    /** Release-Text ohne Markdown-Zeichen; länger als [max], endet er nach einem ganzen Satz oder einer ganzen Zeile. */
+    fun plain(md: String, max: Int = Int.MAX_VALUE): String {
+        val t = md.replace("\r", "").replace(Regex("(?m)^#+ +"), "").replace(Regex("(?m)^[-*] +"), "• ")
+            .replace(Regex("\\[([^\\]\n]*)\\]\\([^)\n]*\\)"), "$1").replace(Regex("\\*\\*|`"), "")
+            .replace(Regex("(?<![\\w*])\\*(\\S|\\S[^*\n]*\\S)\\*(?![\\w*])"), "$1").replace(Regex("\n{3,}"), "\n\n").trim()
+        if (t.length <= max) return t
+        val s = t.take(max)
+        // („z. B.“ ist kein Satzende)
+        val end = maxOf(s.lastIndexOf('\n'), Regex("[^\\s.]{2}[.!?] ").findAll(s).lastOrNull()?.range?.last ?: 0)
+        return (if (end > max / 3) s.take(end) else s.substringBeforeLast(' ')).trimEnd() + " …"
+    }
+
     /** Automatisch höchstens einmal am Tag nachsehen (Einstellung „updAuto“, Standard an). */
     fun dueForCheck(ctx: Context): Boolean {
         val p = ctx.getSharedPreferences("library", Context.MODE_PRIVATE)

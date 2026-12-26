@@ -6,6 +6,7 @@ import de.belm.pdfcanvas.GraphRender
 import de.belm.pdfcanvas.Highlight
 import de.belm.pdfcanvas.ImageItem
 import de.belm.pdfcanvas.PageInk
+import de.belm.pdfcanvas.PageLink
 import de.belm.pdfcanvas.Paper
 import de.belm.pdfcanvas.Pattern
 import de.belm.pdfcanvas.Stroke
@@ -19,6 +20,7 @@ import java.awt.AlphaComposite
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Graphics2D
+import java.awt.Rectangle
 import java.awt.geom.AffineTransform
 import java.awt.geom.Ellipse2D
 import java.awt.geom.Line2D
@@ -26,7 +28,10 @@ import java.awt.geom.Path2D
 import java.awt.geom.Rectangle2D
 import java.awt.image.BufferedImage
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.hypot
 
 /**
@@ -83,17 +88,36 @@ object Ink2D {
     }
 
     /** [skipText]: dieses Textfeld samt seinen Markierungen auslassen (wird gerade getippt); [hide]: Auswahl, die gerade gezogen wird (eigens gezeichnet). */
-    fun drawPage(g: Graphics2D, pg: PageInk, skipText: Int = -1, imgDir: File? = null, hide: Selection? = null) {
+    fun drawPage(g: Graphics2D, pg: PageInk, skipText: Int = -1, imgDir: File? = null, hide: Selection? = null, layers: InkLayers? = null) {
+        // was außerhalb des neu zu malenden Ausschnitts liegt, kostet sonst beim Schreiben jede Mausbewegung mit
+        val c = g.clipBounds
+        fun seen(s: Stroke) = c == null || s.maxX >= c.x && s.minX <= c.x + c.width && s.maxY >= c.y && s.minY <= c.y + c.height
         fun shownS(s: Stroke) = hide == null || hide.strokes.none { it === s }
         val own = highlightsIn(pg, listOfNotNull(pg.texts.getOrNull(skipText)))
         pg.highlights.forEach { h -> if (h !in own && (hide == null || hide.highlights.none { it === h })) drawHighlight(g, h) }
         pg.images.forEach { im -> if (hide == null || hide.images.none { it === im }) drawImage(g, im, imgDir) }
-        pg.strokes.forEach { if (it.tool == Tool.MARKER && shownS(it)) drawStroke(g, it) }
-        pg.strokes.forEach { if (it.tool != Tool.MARKER && it.tool != Tool.TAPE && shownS(it)) drawStroke(g, it) }
+        val ink = pg.strokes.filter { it.tool != Tool.TAPE && shownS(it) }
+        if (layers?.draw(g, pg, ink) != true) drawInk(g, ink.filter(::seen))
         pg.texts.forEachIndexed { k, t -> if (k != skipText && (hide == null || hide.texts.none { it === t })) drawText(g, t) }
         // Lernen: verdeckte Markierungen und Abdeckband liegen über allem (sie sollen ja verdecken)
         pg.highlights.forEach { h -> if (Learn.hides(h) && h !in Learn.open && h !in own) drawHider(g, h) }
-        pg.strokes.forEach { if (it.tool == Tool.TAPE && shownS(it)) drawTape(g, it) }
+        pg.strokes.forEach { if (it.tool == Tool.TAPE && shownS(it) && seen(it)) drawTape(g, it) }
+    }
+
+    /** Am Tablet angelegter Link, wie dort: zart blaue Fläche, gestrichelter Rahmen, oben rechts ein kleines ↗. */
+    fun drawLink(g: Graphics2D, l: PageLink) {
+        val r = java.awt.geom.RoundRectangle2D.Float(l.x0, l.y0, l.x1 - l.x0, l.y1 - l.y0, 6f, 6f); val x = l.x1; val y = l.y0
+        g.color = Color(0x142F7BE6, true); g.fill(r)
+        g.color = Color(0x992F7BE6.toInt(), true); g.stroke = BasicStroke(0.8f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(3f, 2f), 0f); g.draw(r)
+        g.color = Color(0x2F7BE6); g.fill(Ellipse2D.Float(x - 4.2f, y - 4.2f, 8.4f, 8.4f))
+        g.color = Color.WHITE; g.stroke = BasicStroke(0.9f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+        g.draw(Line2D.Float(x - 1.6f, y + 1.6f, x + 1.6f, y - 1.6f)); g.draw(Line2D.Float(x - 0.4f, y - 1.6f, x + 1.6f, y - 1.6f)); g.draw(Line2D.Float(x + 1.6f, y - 1.6f, x + 1.6f, y + 0.4f))
+    }
+
+    /** Handschrift: Textmarker unter dem Stift. */
+    fun drawInk(g: Graphics2D, l: List<Stroke>) {
+        l.forEach { if (it.tool == Tool.MARKER) drawStroke(g, it) }
+        l.forEach { if (it.tool != Tool.MARKER) drawStroke(g, it) }
     }
 
     /** Verdeckt die markierte Stelle samt Text darunter: dunkle Variante der Markierfarbe, abgerundet (wie Learn.drawHider der App). */
@@ -226,19 +250,25 @@ object Ink2D {
             else -> {
                 // durchscheinend: alle Stücke als eine Fläche füllen, sonst würden die Fugen dunkler
                 val whole = if (a < 1f) Path2D.Float(Path2D.WIND_NON_ZERO) else null
-                // Segment für Segment mit der Breite an der Stelle (Druck steckt in der Breite); runde Enden verbinden sie
-                var bw = -1f
+                // Der Druck steckt in der Breite. Stücke, deren Breite sich um weniger als ein drittel Bildpunkt unterscheidet, sind ein Zug
+                // (jedes einzeln dauerte bei vollen Seiten zu lange); runde Enden verbinden die Züge.
+                val tol = 0.3f / kotlin.math.sqrt(abs(g.transform.determinant)).toFloat()
+                var run: Path2D.Float? = null; var bw = 0f
+                fun end() { run?.let { whole?.append(g.stroke.createStrokedShape(it), false) ?: g.draw(it) }; run = null }
                 for (i in 0 until s.n - 1) {
                     if (!s.seg(i)) {
+                        end()
                         if (s.w(i) > 0f && (i == 0 || !s.seg(i - 1))) Ellipse2D.Float(s.x(i) - s.w(i) / 2, s.y(i) - s.w(i) / 2, s.w(i), s.w(i)).let { whole?.append(it, false) ?: g.fill(it) }
                         continue
                     }
-                    val w = Math.round((s.w(i) + s.w(i + 1)) * 20f) / 40f
-                    if (w != bw) { g.stroke = BasicStroke(w, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND); bw = w }
-                    val l = Line2D.Float(s.x(i), s.y(i), s.x(i + 1), s.y(i + 1))
-                    whole?.append(g.stroke.createStrokedShape(l), false) ?: g.draw(l)
+                    val w = (s.w(i) + s.w(i + 1)) / 2
+                    if (run == null || abs(w - bw) > tol) {
+                        end(); bw = w; g.stroke = BasicStroke(w, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                        run = Path2D.Float().apply { moveTo(s.x(i), s.y(i)) }
+                    }
+                    run!!.lineTo(s.x(i + 1), s.y(i + 1))
                 }
-                whole?.let { g.fill(it) }
+                end(); whole?.let { g.fill(it) }
             }
         }
         g.composite = old
@@ -301,5 +331,52 @@ object Ink2D {
         }
         g.color = color(t.color)
         for (r in l.rules) g.fill(Rectangle2D.Float(t.x + r.x0, t.y + r.y - r.t / 2, r.x1 - r.x0, r.t))
+    }
+}
+
+/**
+ * Handschrift der zuletzt gezeigten Seiten als fertige Bilder: sie bei jedem Rollen neu zu zeichnen, ruckelt bei vollgeschriebenen Seiten.
+ * Verglichen wird bei jedem Zeichnen (dieselben Striche, Größe, Nachtmodus) – veralten kann ein Bild also nicht.
+ */
+class InkLayers {
+    private class Layer(var ink: List<Stroke>, val k: Double, val area: Rectangle, val night: Boolean, val img: BufferedImage) { val px get() = img.width.toLong() * img.height }
+    private val map = LinkedHashMap<PageInk, Layer>(16, 0.75f, true)
+    fun clear() = map.clear()
+
+    /** Zeichnet [ink] der Seite [pg], die in [g] auf ganzen Bildpunkten liegen muss. false = nicht gezeichnet: lohnt nicht, zu groß, krumme Lage. */
+    fun draw(g: Graphics2D, pg: PageInk, ink: List<Stroke>): Boolean {
+        val t = g.transform; val k = t.scaleX
+        if (ink.sumOf { it.n } < 3000 || k != t.scaleY || t.shearX != 0.0 || t.shearY != 0.0 || t.translateX != Math.rint(t.translateX) || t.translateY != Math.rint(t.translateY)) return false
+        // Bildpunkte ab der Seitenecke; was über die Seite hinausragt, gehört dazu (Ränder)
+        val x = floor(ink.minOf { it.minX } * k).toInt() - 1; val y = floor(ink.minOf { it.minY } * k).toInt() - 1
+        val area = Rectangle(x, y, ceil(ink.maxOf { it.maxX } * k).toInt() + 1 - x, ceil(ink.maxOf { it.maxY } * k).toInt() + 1 - y)
+        val old = map[pg]?.takeIf { it.k == k && it.night == Ink2D.night && it.area.contains(area) && it.ink.size <= ink.size && it.ink.indices.all { i -> it.ink[i] === ink[i] } }
+        // meistens kam nur ein Strich dazu: den obendrauf (Textmarker liegen unter dem Stift, dann alles neu)
+        val more = old?.let { ink.subList(it.ink.size, ink.size) }?.takeIf { m -> m.none { it.tool == Tool.MARKER } }
+        val l = if (old != null && more != null) old else {
+            // etwas größer: wer weiterschreibt, soll nicht mit jedem Strich ein neues Bild brauchen
+            area.grow(area.width / 8, area.height / 8)
+            // stark gezoomt ist nur ein Teil der Seite zu sehen: den direkt zu zeichnen, ist billiger als ein so großes Bild
+            if (area.width.toLong() * area.height > MAX_PX / 4) return false
+            val img = try { BufferedImage(area.width, area.height, BufferedImage.TYPE_INT_ARGB_PRE) } catch (_: OutOfMemoryError) { clear(); return false }
+            Layer(ink, k, area, Ink2D.night, img).also { n ->
+                map[pg] = n
+                val it = map.values.iterator(); var sum = map.values.sumOf { l -> l.px }
+                while (sum > MAX_PX && it.hasNext()) { val l = it.next(); if (l !== n) { sum -= l.px; it.remove() } }
+            }
+        }
+        val add = more ?: ink
+        if (add.isNotEmpty()) {
+            val q = l.img.createGraphics(); q.setRenderingHints(g.renderingHints)
+            q.translate(-l.area.x, -l.area.y); q.scale(k, k); Ink2D.drawInk(q, add); q.dispose(); l.ink = ink
+        }
+        g.transform = AffineTransform.getTranslateInstance(t.translateX, t.translateY)
+        g.drawImage(l.img, l.area.x, l.area.y, null); g.transform = t
+        return true
+    }
+
+    private companion object {
+        /** Zusammen höchstens so viele Bildpunkte (je 4 Byte): 160 MB, auf kleinen Rechnern ein Zehntel des Speichers. */
+        val MAX_PX = minOf(40_000_000L, Runtime.getRuntime().maxMemory() / 40)
     }
 }

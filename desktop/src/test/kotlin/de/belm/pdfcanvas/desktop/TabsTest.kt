@@ -29,7 +29,7 @@ class TabsTest {
     private val ctx = Context(File(tmp, "app")).also { L.init(it); Fonts.init(it) }
     private val prefs = ctx.getSharedPreferences("editor", Context.MODE_PRIVATE)
     private fun <T> ui(g: () -> T): T { var r: Result<T>? = null; SwingUtilities.invokeAndWait { r = runCatching(g) }; return r!!.getOrThrow() }
-    private val w = ui { setupLook(false); MainWindow(ctx, Store(ctx)).apply { setSize(1200, 900); pack(); setSize(1200, 900); validate() } }
+    private val w = ui { setupLook(false); MainWindow(ctx, Store(ctx)).apply { setSize(1200, 900); pack(); setSize(1200, 900); validate(); setTool(PcTool.PEN) } }
 
     @AfterTest fun end() = ui { w.docs.forEach { it.close() }; w.docs.clear(); w.dispose() }
 

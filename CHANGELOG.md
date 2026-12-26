@@ -4,7 +4,7 @@
 **und daneben/daneben-fließend Aufgaben rechnen** — Ergebnis bleibt ein PDF, das
 auf dem PC in jedem Viewer aufgeht.
 
-Status: **Android-App und PC-Version 0.44.0 (2026-12-24)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
+Status: **Android-App und PC-Version 0.45.0 (2026-12-26)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
 offene Punkte und Bauen/Testen: **[docs/08-STAND-UEBERGABE.md](docs/08-STAND-UEBERGABE.md)** (Einstieg für
 Menschen und andere KIs). Änderungen je Version: Abschnitte „Neu in …“ unten.
 
@@ -120,6 +120,43 @@ dahinter** (Xournal++-Stil). Danach Android-MVP gegen `~/toolchains/apkbuild`.
 R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über die vorhandene App). `gradlew assembleRelease`
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
+
+### Neu in 0.45.0
+
+**PC – neues Fenster:**
+- Die Werkzeuge sitzen fest oben über die ganze Breite, statt als Band über der Seite zu schweben. Daneben stehen die Farben des Werkzeugs, hinter dem
+  Knopf daneben alle seine Einstellungen; Seite und Zoom sind in derselben Leiste. Ob alles gespeichert ist, steht fest oben rechts neben den Tabs.
+- Der Platz wird genutzt: In breiten Fenstern stehen zwei Seiten nebeneinander (Knopf ganz rechts, die Wahl bleibt gemerkt), links gibt es kleine
+  Seitenbilder samt Notizen oder Inhalt und Lesezeichen (F4, Strg+B), und die Bibliothek geht über die ganze Breite. „An Breite anpassen“ bleibt, wenn
+  sich das Fenster ändert.
+- Bildlaufleisten zum Ziehen. Das Fenster kommt wieder da und so groß, wie es zuletzt war.
+
+**PC – mit der Maus arbeiten:**
+- Neues Werkzeug „Maus“ (V oder Esc), am Anfang gewählt. Ein zweiter Klick auf ein Werkzeug legt es weg und führt zur Maus zurück.
+- Text der PDF mit der Maus markieren, dann kopieren oder in der Leiste als Markierung übernehmen; Doppelklick nimmt das Wort, Dreifachklick die Zeile.
+- Notizen anklicken und verschieben, mit einem Rahmen mehrere wählen, Doppelklick öffnet zum Bearbeiten.
+- Rechtsklick zeigt, was damit geht; Einfügen landet unter dem Mauszeiger. Mit gedrückter rechter Taste schiebt man weiter die Seite.
+- Links anklicken: Inhaltsverzeichnis und Verweise der PDF springen genau an die Stelle, Webadressen öffnen im Browser, Alt+← geht zurück. Eine PDF
+  kann darüber keine Programme oder Dateien starten.
+- Am Tablet angelegte Links sind jetzt auch am PC zu sehen und gehen mit ihren Notizen mit. Bisher blieb beim Verschieben oder Löschen am PC eine
+  leere antippbare Fläche zurück.
+
+**PC – Bild und Tempo:**
+- Text der PDF ist jetzt scharf. Bisher war er bei den meisten Vergrößerungen leicht verwaschen, vor allem mit Windows-Anzeige auf 125 %.
+- Volle Seiten mit viel Handschrift rollen und beschreiben sich flüssig: Fertige Schrift wird nicht mehr bei jeder Bewegung neu gezeichnet.
+- Nachtmodus: Beim Blättern blitzt es nicht mehr weiß auf.
+- Geschlossene Dokumente geben ihren Speicher sofort frei.
+
+**PC – Fehler behoben:**
+- Entf und die Pfeiltasten wirken nur noch auf Gewähltes, das auch zu sehen ist. Bisher ließ sich nach dem Weiterrollen unbemerkt etwas auf einer
+  anderen Seite löschen oder verschieben.
+- Kommt beim Abgleich mit dem Tablet weiter vorn eine Seite dazu, bleibt am PC deine Seite im Bild. Fragen wie „Seite entfernen?“ gelten immer der
+  Seite, um die es beim Fragen ging. Nach „Rückgängig“ steht eine gelöschte Seite gleich wieder vor dir.
+- Esc oder ein Klick daneben schließt ein offenes Menü und tut sonst nichts. Bisher zeichnete der Klick mit dem Stift einen Punkt auf die Seite.
+
+**App und PC:**
+- Das Fenster „Update auf …“ zeigt lesbaren Text statt der Formatzeichen von GitHub (`##`, `**`). In der App ist er so kurz, dass „Installieren“ auch
+  am Handy ohne Rollen zu sehen ist; gekürzt wird nur zwischen ganzen Sätzen oder Zeilen.
 
 ### Neu in 0.44.0
 

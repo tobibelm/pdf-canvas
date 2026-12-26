@@ -30,6 +30,7 @@ object Theme {
     var PRIMARY_TEXT = Color(0); private set
     val ACCENT = Color(0x7096F2)
     val WARN = Color(0xE5A04D)
+    val DANGER get() = Color(if (dark) 0xF07178 else 0xC62828)
 
     init { apply(false) }
 
@@ -112,6 +113,8 @@ class LineIcon(private val size: Int = 22, var tint: (() -> Color?)? = null, pri
         }
         fun eraser() = LineIcon { draw(p(8f, 20f, 3f, 15f, 13f, 5f, 20f, 12f, 12f, 20f, 8f, 20f)); line(8.5f, 9.5f, 15.5f, 16.5f); line(12f, 20f, 21f, 20f) }
         fun text() = LineIcon { line(5f, 5f, 19f, 5f); line(12f, 5f, 12f, 20f); line(9f, 20f, 15f, 20f) }
+        /** Mauszeiger (Maus-Modus). */
+        fun mouse() = LineIcon { draw(p(4f, 4f, 10.5f, 20f, 13f, 13f, 20f, 10.5f, 4f, 4f)); line(13.8f, 13.8f, 19.5f, 19.5f) }
         fun hand() = LineIcon {
             draw(GeneralPath().apply {
                 moveTo(7f, 13f); lineTo(7f, 6f); curveTo(7f, 4.5f, 9.5f, 4.5f, 9.5f, 6f); lineTo(9.5f, 11f); lineTo(9.5f, 4.5f); curveTo(9.5f, 3f, 12f, 3f, 12f, 4.5f)
@@ -128,18 +131,22 @@ class LineIcon(private val size: Int = 22, var tint: (() -> Color?)? = null, pri
         fun fit() = LineIcon { draw(p(3f, 9f, 3f, 3f, 9f, 3f)); draw(p(15f, 3f, 21f, 3f, 21f, 9f)); draw(p(21f, 15f, 21f, 21f, 15f, 21f)); draw(p(9f, 21f, 3f, 21f, 3f, 15f)) }
         fun search(size: Int = 18) = LineIcon(size) { draw(Ellipse2D.Float(4f, 4f, 13f, 13f)); line(15f, 15f, 20f, 20f) }
         /** Regler wie ic_tune der App: durchbrochene Linien mit Querstrichen. */
-        fun sliders() = LineIcon {
+        fun sliders(size: Int = 22) = LineIcon(size) {
             line(3f, 5f, 11f, 5f); line(15f, 5f, 21f, 5f); line(15f, 3f, 15f, 7f)
             line(3f, 12f, 7f, 12f); line(11f, 12f, 21f, 12f); line(7f, 10f, 7f, 14f)
             line(3f, 19f, 13f, 19f); line(17f, 19f, 21f, 19f); line(17f, 17f, 17f, 21f)
         }
         fun more() = LineIcon(18) { for (y in listOf(5f, 12f, 19f)) fill(Ellipse2D.Float(10.6f, y - 1.4f, 2.8f, 2.8f)) }
         fun file(size: Int = 22) = LineIcon(size) { draw(p(6f, 3f, 14f, 3f, 19f, 8f, 19f, 21f, 6f, 21f, 6f, 3f)); draw(p(14f, 3f, 14f, 8f, 19f, 8f)) }
-        fun library() = LineIcon { for ((x, y) in listOf(4f to 4f, 13f to 4f, 4f to 13f, 13f to 13f)) draw(RoundRectangle2D.Float(x, y, 7f, 7f, 2.5f, 2.5f)) }
+        fun library(size: Int = 22) = LineIcon(size) { for ((x, y) in listOf(4f to 4f, 13f to 4f, 4f to 13f, 13f to 13f)) draw(RoundRectangle2D.Float(x, y, 7f, 7f, 2.5f, 2.5f)) }
         /** Stecknadel (angeheftet): Kopf, Teller, Nadel. */
         fun pin(size: Int = 22) = LineIcon(size) { draw(p(9f, 3f, 15f, 3f, 14f, 9f, 17.5f, 13f, 6.5f, 13f, 10f, 9f, 9f, 3f)); line(12f, 13f, 12f, 21f) }
         fun add(size: Int = 22) = LineIcon(size) { line(12f, 5f, 12f, 19f); line(5f, 12f, 19f, 12f) }
-        /** Splitscreen: zwei Seiten nebeneinander. */
+        /** Seitenleiste: Fenster mit schmaler Spalte links. */
+        fun side() = LineIcon { draw(RoundRectangle2D.Float(3f, 4f, 18f, 16f, 4f, 4f)); line(9.5f, 4f, 9.5f, 20f); line(5.7f, 8.5f, 6.8f, 8.5f); line(5.7f, 12f, 6.8f, 12f) }
+        /** Zwei Blätter nebeneinander. */
+        fun two() = LineIcon(18) { for (x in listOf(2.5f, 13f)) draw(RoundRectangle2D.Float(x, 4.5f, 8.5f, 15f, 2f, 2f)) }
+        /** Splitscreen: zwei Dokumente nebeneinander. */
         fun split() = LineIcon(20) { draw(RoundRectangle2D.Float(3f, 4f, 18f, 16f, 4f, 4f)); line(12f, 4f, 12f, 20f) }
         fun close() = LineIcon(16) { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
         /** Punkt am Tab: PDF noch nicht gespeichert. */

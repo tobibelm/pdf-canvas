@@ -161,7 +161,7 @@ class DesktopRoundTripTest {
         SwingUtilities.invokeAndWait {
             v = PageView(doc, pdf) { changes++ }
             v.setSize(900, 1200)
-            v.fitWidth()
+            v.fitWidth(); v.tool = PcTool.PEN
             fun ev(id: Int, x: Int, y: Int) = v.dispatchEvent(MouseEvent(v, id, System.currentTimeMillis(), 0, x, y, 1, false, MouseEvent.BUTTON1))
             ev(MouseEvent.MOUSE_PRESSED, 200, 300)
             for (k in 1..20) ev(MouseEvent.MOUSE_DRAGGED, 200 + k * 10, 300 + (k % 4) * 8)

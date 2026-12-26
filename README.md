@@ -83,6 +83,12 @@ WebDAV-Abgleich **derselben Programmdateien** wie die App – was das Tablet sch
 - **Neue Version:** die Startseite sagt Bescheid, wenn eine da ist (*Hilfe* → „Automatisch nachsehen“, höchstens einmal am Tag);
   *Herunterladen* öffnet ihre Seite im Browser. Von selbst installiert wird nichts.
 
+**Das Fenster:** Die Werkzeuge sitzen fest oben. Am Anfang ist die *Maus* gewählt, wie in anderen Programmen: Text und Notizen
+anklicken oder mit gedrückter Taste markieren, dann kopieren, verschieben, löschen; Doppelklick nimmt das Wort, Dreifachklick die Zeile,
+Rechtsklick zeigt, was geht. Ein Klick auf einen Link springt an die Stelle oder öffnet die Webseite, Alt+← geht zurück. Ein zweiter Klick auf
+ein Werkzeug legt es wieder weg. Neben den Werkzeugen stehen die Farben, hinter dem Knopf daneben alle Einstellungen. Links sind kleine Seitenbilder oder Inhalt und Lesezeichen (F4), auf breiten Bildschirmen stehen zwei Seiten
+nebeneinander (Knopf ganz rechts), und oben rechts steht, ob alles gespeichert ist.
+
 **Was geht – wie in der App:** PDF öffnen (Datei oder Nextcloud/WebDAV), leeres Heft, Stift und Textmarker (Breite einstellbar),
 Text markieren/unterstreichen/durchstreichen/Wellenlinie, Formen und Schaltzeichen (gefüllt, gestrichelt), Radierer, Lasso
 (verschieben, Ecke = skalieren, kopieren/ausschneiden/einfügen, umfärben, löschen), Textfelder, Formeln, Code, Tabellen, Notizen,
@@ -105,12 +111,12 @@ Speichern wie in der App: Notizen kommen in die PDF (Original bleibt drin), glei
 werden zusammengeführt, eine inzwischen anders geänderte Datei wird nie ungefragt überschrieben.
 
 **Nur in der App:** Handschrift erkennen und Offline-Übersetzer (Google ML Kit gibt es nur für Android), Stift-Druck und
--Kalibrierung, E-Ink-Modus, Blättern wie Folien, unendliche Leinwand, Teilen, Vorlesen.
+-Kalibrierung, E-Ink-Modus, Blättern wie Folien, unendliche Leinwand, eigene Links anlegen, Teilen, Vorlesen.
 
 **Tasten:** Strg+O öffnen · Strg+Umschalt+O Nextcloud · Strg+S speichern · Strg+E exportieren · Strg+P drucken ·
 Strg+Z/Y rückgängig/wiederholen · Strg+X/C/V Auswahl · Strg+A alles auf der Seite · Entf löschen ·
-P Stift · M Textmarker · H Text markieren · F Formen · E Radierer · L Lasso · T Text · Leertaste schieben ·
-Strg+M Rand · Strg+N neue Seite · Strg+F suchen · Strg+B Inhalt/Lesezeichen · Strg+J gehe zu Seite · Strg+D Nachtmodus ·
+V Maus (auch Esc) · P Stift · M Textmarker · H Text markieren · F Formen · E Radierer · L Lasso · T Text · Leertaste schieben ·
+Strg+M Rand · Strg+N neue Seite · Strg+F suchen · F4 Seitenleiste · Strg+B Inhalt/Lesezeichen · Strg+J gehe zu Seite · Alt+← zurück nach einem Link · Strg+D Nachtmodus ·
 Strg+R Rechner · Strg+G Graph · Strg+Tab nächster Tab · Strg+W schließen · Strg+Mausrad zoomen · Bild auf/ab blättern. Beim Tippen: Enter neue Zeile, Esc oder Strg+Enter fertig.
 
 Notizen und Einstellungen liegen unter `%APPDATA%\PDF Canvas` (Windows) bzw. `~/.local/share/pdf-canvas` (Linux).

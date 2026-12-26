@@ -60,14 +60,15 @@ class WindowShotTest {
             repeat(2) { SwingUtilities.invokeAndWait { w.rootPane.paint(img.createGraphics()) }; Thread.sleep(900) }
             SwingUtilities.invokeAndWait { w.rootPane.paint(img.createGraphics()) }
             ImageIO.write(img, "png", File("build/window-shot$sfx.png"))
-            // Bedienung: Stift nochmal anklicken öffnet die Einstellungen, Farbe wählen wirkt, auf der Seite weiterarbeiten schließt sie
+            // Bedienung: der Knopf neben den Farben öffnet die Einstellungen, Farbe wählen wirkt, auf der Seite weiterarbeiten schließt sie
             SwingUtilities.invokeAndWait {
                 val stage = w.stage; val v = w.view!!
                 fun press(c: java.awt.Component, id: Int = java.awt.event.MouseEvent.MOUSE_PRESSED) = c.dispatchEvent(java.awt.event.MouseEvent(c, id, 0L, 0, c.width / 2, c.height / 2, 1, false, 1))
+                fun all(c: java.awt.Container): List<java.awt.Component> = c.components.flatMap { listOf(it) + if (it is java.awt.Container) all(it) else emptyList() }
                 w.toolButtons[PcTool.PEN]!!.doClick(0)
+                all(stage.bar.options).filterIsInstance<Chip>().single().doClick(0)
                 check(stage.panelOpen) { "Panel offen" }
                 w.validate()
-                fun all(c: java.awt.Container): List<java.awt.Component> = c.components.flatMap { listOf(it) + if (it is java.awt.Container) all(it) else emptyList() }
                 val before = v.pen.color
                 press(all(w.panel).filterIsInstance<Swatch>().first()); check(v.pen.color == 0xFF1A1A1A.toInt()) { "Farbe gewählt" }
                 check(stage.panelOpen) { "Panel bleibt beim Farbwählen offen" }

@@ -157,19 +157,6 @@ internal fun DocumentView.setSel(s: Selection?) {
     s?.let { if (it.page in refs.indices) markInkDirty(pid(it.page), it.bounds) }
 }
 
-/** Punkt im gefüllten Rechteck bzw. in der gefüllten Ellipse (Antippen der Fläche wählt die Form aus, nicht nur der Rand); [hollowToo]: auch ohne Füllung (Tippen im Formen-Werkzeug). */
-internal fun insideFilled(st: Stroke, x: Float, y: Float, hollowToo: Boolean = false): Boolean {
-    if (st.fill == 0 && !hollowToo) return false
-    return when (st.shape) {
-        Shape.RECT -> x >= st.minX && x <= st.maxX && y >= st.minY && y <= st.maxY
-        Shape.ELLIPSE -> {
-            val rx = (st.maxX - st.minX) / 2f; val ry = (st.maxY - st.minY) / 2f
-            rx > 0f && ry > 0f && ((x - st.minX - rx) / rx).let { it * it } + ((y - st.minY - ry) / ry).let { it * it } <= 1f
-        }
-        else -> false
-    }
-}
-
 internal fun DocumentView.strokeNear(st: Stroke, x: Float, y: Float, tol: Float): Boolean {
     if (x < st.minX - tol || x > st.maxX + tol || y < st.minY - tol || y > st.maxY + tol) return false
     if (st.n == 1) return hypot(x - st.x(0), y - st.y(0)) < tol + st.w(0) / 2

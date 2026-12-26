@@ -7,7 +7,10 @@ import de.belm.pdfcanvas.L
 import de.belm.pdfcanvas.Paper
 import de.belm.pdfcanvas.Shape
 import de.belm.pdfcanvas.Store
+import de.belm.pdfcanvas.Stroke
+import de.belm.pdfcanvas.TextBox
 import de.belm.pdfcanvas.TextKind
+import de.belm.pdfcanvas.Tool
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.apache.pdfbox.pdmodel.PDPageContentStream
@@ -90,6 +93,102 @@ class StressTest {
                 val t = DocSession.open(ctx, Store(ctx), f)
                 assertEquals(end, norm(t.doc), "nach dem Öffnen anders"); t.close()
             } catch (e: Throwable) { throw AssertionError("Lauf $seed: ${e.message?.take(300)}\n${log.takeLast(12)}", e) }
+        }
+    }
+
+    /**
+     * Mit der Maus durcheinander: zweite Taste mitten im Ziehen, Mehrfachklicks, eine oder zwei Seiten nebeneinander, Werkzeugwechsel, Tasten.
+     * Klicken und Ziehen verliert und erfindet nichts, und bewegt wird nur, was beim Drücken gefasst wurde.
+     */
+    @Test fun randomMouse() {
+        for (seed in 1..10) {
+            val f = pdf("m$seed.pdf", 5); val s = DocSession.open(ctx, Store(ctx), f)
+            for (p in s.doc.layout) s.doc.page(p.id).apply {
+                repeat(4) { k -> strokes.add(Stroke(Tool.PEN, -0x1000000).also { it.add(80f + 90 * k, 120f + 60 * k, 2f); it.add(140f + 90 * k, 160f + 60 * k, 2f) }) }
+                repeat(2) { k -> texts.add(TextBox(100f + 180 * k, 420f + 40 * k, 14f, -0x1000000, "Text $k")) }
+                // ein Link vom Tablet liegt über dem ersten Strich
+                links.add(de.belm.pdfcanvas.PageLink(77f, 117f, 143f, 163f, "page:0"))
+            }
+            val v = view(s) { s.edits++ }; val r = Random(seed); val log = ArrayList<String>(); val start = norm(s.doc)
+            v.onLink = { log.add("Link"); v.jump(r.nextInt(v.pageCount), if (r.nextBoolean()) r.nextInt(800).toFloat() else null) }
+            fun links() = s.doc.layout.sumOf { p -> s.doc.peek(p.id)?.links?.size ?: 0 }
+            val img = BufferedImage(1800, 800, BufferedImage.TYPE_INT_RGB)
+            fun paint() = v.paint(img.createGraphics())
+            var down = 0
+            fun ev(id: Int, x: Int, y: Int, b: Int = MouseEvent.BUTTON1, n: Int = 1) {
+                val m = if (b == MouseEvent.BUTTON1) MouseEvent.BUTTON1_DOWN_MASK else MouseEvent.BUTTON3_DOWN_MASK
+                if (id == MouseEvent.MOUSE_PRESSED) down = down or m else if (id == MouseEvent.MOUSE_RELEASED) down = down and m.inv()
+                v.dispatchEvent(MouseEvent(v, id, 0, down, x, y, n, false, if (id == MouseEvent.MOUSE_DRAGGED) MouseEvent.NOBUTTON else b))
+            }
+            fun key(c: Int) = KeyEvent(v, KeyEvent.KEY_PRESSED, 0, 0, c, KeyEvent.CHAR_UNDEFINED).let { e -> v.keyListeners.forEach { it.keyPressed(e) } }
+            fun notes() = s.doc.layout.flatMap { p -> s.doc.peek(p.id)?.let { it.strokes + it.texts }.orEmpty() }
+            fun aim(): Pair<Int, Int> {
+                val p = v.refs.indices.random(r); val b = s.doc.peek(v.pid(p))?.let { pg -> pg.strokes.map { floatArrayOf(it.minX, it.minY, it.maxX, it.maxY) } + pg.texts.map { t -> t.bounds().let { floatArrayOf(it.left, it.top, it.right, it.bottom) } } }?.randomOrNull(r)
+                val x = b?.let { v.sx((it[0] + it[2]) / 2, p).toInt() } ?: -1; val y = b?.let { v.sy((it[1] + it[3]) / 2, p).toInt() } ?: -1
+                return if (r.nextInt(3) > 0 && x in 0 until v.width && y in 0 until v.height) x to y else r.nextInt(v.width) to r.nextInt(v.height)
+            }
+            try {
+                repeat(200) {
+                    ui {
+                        val (x, y) = aim()
+                        when (r.nextInt(25)) {
+                            in 0..8 -> {
+                                v.tool = PcTool.MOUSE; val before = notes(); val links = links(); val typing = v.edit != null; val clicks = if (r.nextInt(5) == 0) 2 + r.nextInt(2) else 1; var plain = clicks == 1 && !typing
+                                for (n in 1..clicks) { ev(MouseEvent.MOUSE_PRESSED, x, y, n = n); if (n < clicks) ev(MouseEvent.MOUSE_RELEASED, x, y, n = n) }
+                                val held = v.selection?.let { it.strokes + it.texts }.orEmpty(); var right = false; var a = x; var b = y
+                                repeat(r.nextInt(7)) {
+                                    a += r.nextInt(-60, 60); b += r.nextInt(-60, 60); ev(MouseEvent.MOUSE_DRAGGED, a, b)
+                                    when (r.nextInt(16)) {
+                                        0 -> if (!right) { right = true; log.add("rechts dazu"); ev(MouseEvent.MOUSE_PRESSED, a, b, MouseEvent.BUTTON3) }
+                                        1 -> if (right) { right = false; ev(MouseEvent.MOUSE_RELEASED, a, b, MouseEvent.BUTTON3) }
+                                        2 -> { log.add("speichern beim Ziehen"); s.pending = v::putPending; s.saveNotes(); s.pending = null }
+                                        3 -> { log.add("Fenster beim Ziehen"); v.setSize(r.nextInt(500, 1800), r.nextInt(300, 800)); v.resized() }
+                                        4 -> { log.add("Werkzeug beim Ziehen"); v.tool = PcTool.entries.random(r) }
+                                        5 -> { log.add("undo beim Ziehen"); v.undo(); plain = false }
+                                        6 -> { log.add("Rad beim Ziehen"); v.scrollBy(0f, 80f) }
+                                    }
+                                }
+                                val order = if (right && r.nextBoolean()) listOf(MouseEvent.BUTTON1, MouseEvent.BUTTON3) else listOfNotNull(MouseEvent.BUTTON3.takeIf { right }, MouseEvent.BUTTON1)
+                                for (k in order) ev(MouseEvent.MOUSE_RELEASED, a, b, k, clicks)
+                                log.add("Maus $clicks× $x,$y → $a,$b")
+                                if (plain && v.edit == null) {
+                                    val after = notes(); assertEquals(before.size, after.size, "Anzahl der Notizen"); assertEquals(links, links(), "Anzahl der Links")
+                                    assertTrue(before.all { o -> after.any { it === o } || held.any { it === o } }, "bewegt, obwohl nicht gefasst")
+                                }
+                                if (v.edit != null) v.typeText("abc".take(r.nextInt(4)))
+                            }
+                            9 -> { log.add("rechts"); ev(MouseEvent.MOUSE_PRESSED, x, y, MouseEvent.BUTTON3); if (r.nextBoolean()) ev(MouseEvent.MOUSE_DRAGGED, x + 30, y - 40); ev(MouseEvent.MOUSE_RELEASED, x + 30, y - 40, MouseEvent.BUTTON3) }
+                            10 -> { log.add("Tasten"); key(listOf(KeyEvent.VK_LEFT, KeyEvent.VK_DOWN, KeyEvent.VK_ESCAPE, KeyEvent.VK_RIGHT, KeyEvent.VK_DELETE).random(r)) }
+                            11 -> { log.add("undo"); v.undo() }
+                            12 -> { log.add("redo"); v.redo() }
+                            13 -> { log.add("zwei Seiten"); v.toggleTwo() }
+                            14 -> { log.add("Fenster"); v.setSize(r.nextInt(500, 1800), r.nextInt(300, 800)); v.resized() }
+                            15 -> { log.add("zoom"); if (r.nextInt(4) == 0) v.fitWidth() else v.zoomAt(if (r.nextBoolean()) 1.3f else 0.7f, x.toFloat(), y.toFloat()) }
+                            16 -> { log.add("rollen"); if (r.nextInt(4) == 0) v.jumpBack(); v.scrollBy(r.nextInt(-300, 300).toFloat(), r.nextInt(-900, 900).toFloat()) }
+                            17 -> { log.add("alles/kopieren/einfügen"); v.selectAll(); v.copySelection(); if (v.edit == null) v.paste(java.awt.Point(x, y)) }
+                            18 -> { log.add("Seite"); when (r.nextInt(4)) { 0 -> PageOps.rotatePage(v, v.currentPage()); 1 -> PageOps.insertBlank(v, v.currentPage(), Paper.DEFAULT); 2 -> PageOps.deletePage(v, v.currentPage()); else -> PageOps.movePage(v, v.currentPage(), r.nextInt(5)) } }
+                            19 -> { log.add("Rand"); PageOps.cycleMargin(v) }
+                            20 -> { log.add("markieren"); v.selectAll(); v.markText() }
+                            21 -> { log.add("speichern"); s.pending = v::putPending; s.saveNotes(); s.pending = null }
+                            22 -> { log.add("Breite"); v.fitWidth() }
+                            else -> { log.add("gehe zu"); v.goToPage(r.nextInt(v.pageCount)) }
+                        }
+                        paint()
+                        // Rand, Drehen, Entfernen wirken auf die aktuelle Seite: die muss zu sehen sein
+                        val c = v.currentPage(); val g = PageView.GAP * v.scale + 1
+                        assertTrue(v.sy(-v.mT(c), c) <= v.height + g && v.sy(v.sizes[c].second + v.mB(c), c) >= -g && v.sx(-v.mL(c), c) <= v.width + g && v.sx(v.pageW(c), c) >= -g, "aktuelle Seite ${c + 1} nicht zu sehen")
+                    }
+                }
+                ui {
+                    v.settle(); while (v.history.redo(s.doc) != null) Unit; val end = norm(s.doc)
+                    var n = 0; while (v.history.undo(s.doc) != null) n++
+                    if (n < 50) assertEquals(start, norm(s.doc), "alles rückgängig ergibt nicht den Anfang")
+                    while (v.history.redo(s.doc) != null) Unit
+                    assertEquals(end, norm(s.doc), "alles wiederholt ergibt nicht das Ende"); s.saveNotes()
+                }
+                val end = norm(s.doc); s.close()
+                val t = DocSession.open(ctx, Store(ctx), f); assertEquals(end, norm(t.doc), "nach dem Öffnen anders"); t.close()
+            } catch (e: Throwable) { throw AssertionError("Lauf $seed: ${e.message?.take(300)}\n${log.takeLast(14)}", e) }
         }
     }
 

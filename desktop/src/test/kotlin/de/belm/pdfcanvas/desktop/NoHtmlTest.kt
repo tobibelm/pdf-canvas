@@ -86,7 +86,10 @@ class NoHtmlTest {
         try {
             val s = DocSession.open(ctx, store, f)
             val d = ui { w.show(s, f, bad("name") + ".pdf")!!.also { paint(w) } }
-            dialog { Features.outline(w, w.view!!) {} }
+            ui { w.stage.sideOpen = true; w.stage.side.showContents(true) }
+            val list = ui { all(w.stage.side).filterIsInstance<javax.swing.JList<*>>().single() }
+            val until = System.nanoTime() + 20_000_000_000; while (System.nanoTime() < until && ui { list.model.size } == 0) Thread.sleep(50)
+            assertEquals(1, ui { list.model.size }); ui { paint(w); list.getToolTipText(java.awt.event.MouseEvent(list, 503, 0L, 0, 20, 10, 0, false))!!.let { t -> list.createToolTip().apply { tipText = t }.preferredSize } }
             dialog { w.pdfTools.start(PdfToolsPc.Tool.FORMS) }
             dialog { ask.invoke(d, bad("question"), arrayOf("OK"), 0, JOptionPane.QUESTION_MESSAGE) }
             ui { d.pdfDirty = true }; dialog { d.mayClose() } // PDF nicht gespeichert: der Name steht im Fenstertitel

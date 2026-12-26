@@ -36,6 +36,9 @@ object Clip {
         told = retry { board?.setContents(t, null) } != null
     }
 
+    /** Markierter Text der PDF. */
+    fun putText(text: String) { if (retry { board?.setContents(java.awt.datatransfer.StringSelection(text), null) } != null) mark = "" }
+
     fun get(): Transferable? = retry { board?.getContents(null) }
 
     /** Sind die zuletzt kopierten Notizen das Neueste? (Ließen sie sich nicht anmelden, gelten sie als das Neueste.) */
