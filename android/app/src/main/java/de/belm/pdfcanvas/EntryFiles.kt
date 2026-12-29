@@ -15,7 +15,7 @@ object EntryFiles {
         isCanvas(ctx, r) -> null
         r.uri.startsWith("local:") -> r.exportUri?.let(Uri::parse)?.takeIf { Folders.writable(ctx, it) }
         else -> Uri.parse(r.uri).takeIf { Folders.covers(ctx, it) }
-    }
+    }?.takeUnless { Store(ctx).shared(r, it.toString()) }
 
     /** „Verschieben“ anbieten? Auch für eigene, noch nirgends gespeicherte Hefte (Leinwände bleiben in der App). */
     fun canMove(ctx: Context, r: Store.Recent) = file(ctx, r) != null || r.uri.startsWith("local:") && !isCanvas(ctx, r)
@@ -35,10 +35,8 @@ object EntryFiles {
             return null
         }
         val tmp = File.createTempFile("kopie", ".pdf", ctx.cacheDir)
-        val missing: Int
-        val dst = try { missing = withNotes(ctx, store, r, tmp); Folders.copyFileInto(ctx, tmp, tree, docId, name) } finally { tmp.delete() }
-        val warn = if (missing == 0) null else L.t("Achtung: {0} in der PDF (Datei nicht lesbar oder zu wenig Speicher). Die Notizen in der App sind vollständig.",
-            if (missing == 1) L.t("1 Bild fehlt") else L.t("{0} Bilder fehlen", missing))
+        val warn: String?
+        val dst = try { warn = missing(withNotes(ctx, store, r, tmp)); Folders.copyFileInto(ctx, tmp, tree, docId, name) } finally { tmp.delete() }
         when {
             move -> store.touchRecent(dst.toString(), name, r.sha, dst.toString())
             // noch nirgends gespeichert: ab jetzt dort
@@ -63,11 +61,26 @@ object EntryFiles {
         if (json == null) { pdf.copyTo(out, overwrite = true); return 0 }
         Fonts.init(ctx)
         val doc = store.loadInk(sha, PdfTools.pageCount(ctx, pdf))
-        val paper = doc.paper?.copy(template = null) ?: Paper.fromJson(p.getString("paper", null)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }) ?: Paper.DEFAULT
-        val opt = PdfExporter.Options(p.getBoolean("gridInPdf2", true), paper, File(ctx.filesDir, "img"), embed = !doc.canvas, flatten = doc.canvas,
+        val opt = PdfExporter.Options(p.getBoolean("gridInPdf2", true), paper(ctx, doc), File(ctx.filesDir, "img"), embed = !doc.canvas, flatten = doc.canvas,
             templateDir = Templates.dir(ctx), annots = !doc.canvas && p.getBoolean("pdfAnnots", true), saved = store.inkSavedAt(sha),
             textAnnots = p.getBoolean("textAnnots", false), notesJson = json, canvas = doc.canvas)
         PdfExporter.export(ctx, pdf, doc, out, opt)
         return opt.failedImages.get()
     }
+
+    /** Notizen, die einer gewählten PDF fehlen, fest auf ihre Seiten gezeichnet (wie ein Werkzeug auf dem offenen Dokument); liefert, wie viele Bilder fehlen. */
+    fun burn(ctx: Context, store: Store, n: PdfTools.Notes, out: File): Int {
+        Fonts.init(ctx)
+        val opt = PdfExporter.Options(prefs(ctx).getBoolean("gridInPdf2", true), paper(ctx, n.doc), File(ctx.filesDir, "img"), embed = false, flatten = true,
+            templateDir = Templates.dir(ctx), canvas = n.doc.canvas)
+        PdfExporter.export(ctx, store.pdfFile(n.sha), n.doc, out, opt)
+        return opt.failedImages.get()
+    }
+
+    private fun paper(ctx: Context, doc: DocState) = doc.paper?.copy(template = null)
+        ?: Paper.fromJson(prefs(ctx).getString("paper", null)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }) ?: Paper.DEFAULT
+
+    /** Warnung, wenn [n] Bilder nicht in die PDF kamen. */
+    fun missing(n: Int) = if (n == 0) null else L.t("Achtung: {0} in der PDF (Datei nicht lesbar oder zu wenig Speicher). Die Notizen in der App sind vollständig.",
+        if (n == 1) L.t("1 Bild fehlt") else L.t("{0} Bilder fehlen", n))
 }

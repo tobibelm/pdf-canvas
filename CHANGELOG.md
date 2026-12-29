@@ -4,9 +4,7 @@
 **und daneben/daneben-fließend Aufgaben rechnen** — Ergebnis bleibt ein PDF, das
 auf dem PC in jedem Viewer aufgeht.
 
-Status: **Android-App und PC-Version 0.45.0 (2026-12-26)** — aktueller Stand, Entscheidungen, Vorgaben des Nutzers,
-offene Punkte und Bauen/Testen: **[docs/08-STAND-UEBERGABE.md](docs/08-STAND-UEBERGABE.md)** (Einstieg für
-Menschen und andere KIs). Änderungen je Version: Abschnitte „Neu in …“ unten.
+Status: **Android-App und PC-Version 0.46.1** (veröffentlicht am 2026-12-29). Änderungen je Version: Abschnitte „Neu in …“ unten.
 
 Zielbild (2026-11-05 erweitert): eine App für **Android (APK), Linux und Windows**,
 die (a) PDF-Skripte annotiert und pro Seite verbreitert und (b) ein **unendliches
@@ -92,6 +90,7 @@ Nutzens (Platz für Aufgaben) bei 5 % des Aufwands und bleibt PDF-konform.
 | `docs/04-ROADMAP.md` | P0–P4 mit Schätzungen, Abnahmekriterien, Risiken, Abbruchkriterien, offene Entscheidungen |
 | `docs/05-STIFT-LATENZ.md` | Latenz-Budget für das MatePad Pro 2019 (60 Hz), Techniken, Messverfahren, P0.5-Spike |
 | `docs/07-SYNC-NEXTCLOUD.md` | Nextcloud-Anbindung: WebDAV-Design, ETag-Regeln, Konfliktfälle, Aufwand; warum nicht Syncthing |
+| `docs/08-STAND-UEBERGABE.md` | **Einstieg:** aktueller Stand, Entscheidungen, Vorgaben, offene Punkte, Bauen und Testen |
 | `docs/06-WERKZEUGE.md` | Werkzeugliste (Stift, Radierer, Lasso, Formen, Textmarker, Kommentar, Rand), was NICHT rein kommt, 3 Geschmacksfragen |
 | `poc/seitenrand.py` | POC: Seite verbreitern + Vektorstriche in den Rand, pypdf + reportlab |
 | `poc/schaubild.py` | Schaubild "vorher/nachher + Ablauf" (`out/schaubild.png`) |
@@ -120,6 +119,75 @@ dahinter** (Xournal++-Stil). Danach Android-MVP.
 R8-verkleinert, ~11 MB, fester Schlüssel – installiert sich als Update über die vorhandene App). `gradlew assembleRelease`
 legt sie dort ab und entfernt ältere; der Ordner wird mit eingecheckt.
 Ab Android 10 (MatePad Pro 2019). Bedienung an Xodo angelehnt (`Bilder/` = Referenz-Screenshots).
+
+### Neu in 0.46.1
+
+**Behoben: „In einem anderen Programm geändert“, obwohl das nicht stimmte (App und PC):**
+- Hatte ein zweites Gerät ein Skript mit Links gespeichert (Inhaltsverzeichnis, Verweise), hielt PDF Canvas die Links aus dem Skript für fremde Kommentare. Der
+  Hinweis kam bei jedem Öffnen wieder, eine Frage dazu kam nie, und die PDF wurde nicht mehr aktualisiert. Die Notizen blieben in der App. Jetzt zählt nur, was
+  wirklich neu ist. Was sich ältere Versionen falsch gemerkt haben, heilt beim nächsten Öffnen oder Speichern von selbst.
+- Dasselbe galt für Skripte, die schon einmal mit PDF Canvas gespeichert waren oder in denen dieselbe Seite zweimal vorkommt.
+
+**Wirklich woanders geändert:**
+- Hat ein anderes Programm in deiner PDF Seiten eingefügt, gelöscht oder gedreht, kommt die Frage jetzt gleich beim Öffnen, und zwar einmal: dessen Fassung
+  öffnen oder deine behalten. Bisher stand da nur ein kurzer Hinweis, am PC gar nichts.
+- „Fassung aus dem anderen Programm öffnen“ macht daraus ein eigenes Dokument. Deine Fassung mit den Notizen bleibt in der Bibliothek und schreibt nicht mehr hinein.
+  Hießen beide gleich, heißt deine dort jetzt „… (meine Fassung)“.
+- Eine so geänderte Kopie in einem anderen Ordner öffnet sich als das, was sie ist. Bisher erschien stattdessen das eigene Skript ohne die Änderungen.
+- Anderswo ausgefüllte Formularfelder werden bemerkt und nicht ungefragt überschrieben.
+
+**Löschen und Überschreiben (App):**
+- Lag unter dem Namen eines Skripts inzwischen eine neue Fassung, bot auch der alte Eintrag in der Bibliothek „Datei löschen“ an und hätte die neue Datei erwischt. Das
+  bietet er nicht mehr an, und „In Ordner verschieben“ legt dann nur eine Kopie an.
+- „Original überschreiben“ vergleicht vorher den Inhalt. Hatte die App vom Server nur die annotierte Kopie geöffnet, ersetzte sie im Original bisher auch eine ganz
+  andere PDF ohne Frage. Umgekehrt fragt sie nicht mehr, wenn sich nur das Datum der Datei geändert hat.
+- Eine PDF, deren Anmerkungen alle schon in der Datei standen, heißt nicht mehr „nur in der App“.
+
+**Speichern:**
+- Teilen sich in einem Skript zwei Seiten intern dieselbe Liste, erschien Geschriebenes in der gespeicherten PDF auf beiden.
+- PDFs mit ungültigen Einträgen unter den Anmerkungen ließen sich nicht speichern.
+- App: Hatte Android die Bibliothek im Hintergrund beendet, wurde die PDF beim Zurückgehen nicht aktualisiert, sondern erst beim nächsten Mal.
+
+### Neu in 0.46.0 (nicht einzeln erschienen, steckt in 0.46.1)
+
+**Nichts wird ungefragt überschrieben (App und PC):**
+- Hat ein anderes Gerät oder ein anderes Programm die gespeicherte PDF geändert, fragt PDF Canvas, bevor es sie ersetzt; der erste Vorschlag ist „Übernehmen und
+  speichern“. Das gilt jetzt auch für Dateien auf dem WebDAV-Server, für umbenannte Dateien und am PC, wenn „… annotiert.pdf“ schon daneben liegt.
+- Liegt dort inzwischen eine ganz andere PDF (z. B. eine neue Fassung des Skripts), lässt sich nichts übernehmen. Das steht jetzt in der Frage, und der
+  Vorschlag ist, deine Fassung daneben zu speichern. Überschrieben wird nur, wenn du genau das wählst, und nur genau diese PDF.
+- App: Beim Verlassen erschien die Frage manchmal erst, wenn der Editor schon zuging, und verschwand mit ihm. Jetzt kommt sie vorher oder von selbst beim
+  nächsten Öffnen. Bis dahin steht am Dokument „PDF wartet auf dich“.
+- Die annotierte Kopie von jemand anderem geöffnet: Du wirst gefragt, ob seine Notizen zu deinen dazukommen. Seine Datei bleibt, wie sie ist.
+- Was du bewusst ersetzt, bleibt 30 Tage unter „Frühere Fassungen“, auch die Notizen vom Server oder vom anderen Gerät.
+- Keine Frage mehr, wo es nichts zu entscheiden gibt: Steckt eine Fassung schon in der anderen, wird sie einfach übernommen. Hat nur ein anderes Programm
+  etwas dazugeschrieben, fragt die App beim Verlassen nicht mehr, ob du Änderungen behalten willst.
+- App: In der Bibliothek stand „gespeichert“ auch an Skripten vom Server, deren Notizen noch in keiner PDF sind. Jetzt steht da „nur in der App“.
+- Aus dem Papierkorb zurückholen geht auch, wenn du das Dokument inzwischen neu begonnen hast: Die alten Notizen kommen auf Wunsch dazu.
+- Aus der Liste entfernt und dieselbe Datei wieder geöffnet: Die Notizen darin sind da. Am PC erschien sie leer, und das nächste Speichern leerte sie wirklich.
+
+**Zusammenführen:**
+- Notizen im verbreiterten Rand fehlten danach, wenn nur ein Gerät den Rand aufgezogen hatte.
+- Auf gedrehten Seiten kam Gelöschtes zurück, und Verschobenes stand doppelt da.
+- Eine neu eingefügte Seite konnte Lesezeichen und Notizen einer vorher gelöschten erben.
+- Kommt währenddessen noch etwas dazu (Foto aus der Kamera, „Rückgängig“, Tab gewechselt, Editor geschlossen), bleibt es erhalten.
+
+**PC:**
+- „PDF-Werkzeuge“ zeigt alle Werkzeuge auf einen Blick, mit farbigen Symbolen in Gruppen wie auf dem Tablet. Zeigt man auf eines, steht da, was es tut.
+- Die Werkzeuge sagen, wenn in der gewählten Datei Notizen fehlen, die nur in PDF Canvas liegen, und nehmen sie auf Wunsch mit (auch in der App).
+- Schnell markiert, bevor der Text der Seite gelesen war: Die Markierung fehlte. Jetzt kommt sie nach.
+- „Frühere Fassungen“: Hießen zwei Einträge gleich (selbe Minute, gleich viele Elemente), wurde die falsche geladen.
+- Sind die Notizen eines Dokuments beschädigt, lässt sich gleich eine frühere Fassung laden.
+- Datei während der Arbeit umbenannt, verschoben oder Stick abgezogen: Es wird gefragt, statt am alten Ort still eine neue anzulegen.
+
+**PDF-Werkzeuge (App und PC):**
+- Lesezeichen und Links führen nach dem Zusammenfügen, Aufteilen und Einfügen auf die richtige Seite, auch bei PDFs, die statt der Seite nur deren Nummer nennen.
+- Formulare: Nur was du änderst, ändert sich, auch bei Mehrfachauswahl und mehreren Kästchen unter einem Namen. Ausgefülltes geht nicht mehr durch
+  Danebentippen oder „Abbrechen“ verloren, erst wird gefragt.
+- Bilder zu PDF am PC: Durchsichtiges wird mit „Dokument“ weiß statt schwarz, und mehrseitige TIFF-Scans kommen ganz hinein.
+- Beschädigte PDFs, deren Inhaltsverzeichnis, Formularfelder oder Sprungziele im Kreis auf sich selbst zeigen, bringen PDF Canvas nicht mehr zum Hängen.
+- Aufteilen in sehr viele Teile fragt vorher nach. Bricht es mittendrin ab, steht da, wie weit es kam.
+- Eine kaputte oder gesperrte Datei unter mehreren wird genannt, der Rest der Auswahl bleibt.
+- Exportierte Auszüge und Kopien ohne Notizen sind eigene Dokumente. Bisher öffnete sich stattdessen das ganze Skript.
 
 ### Neu in 0.45.0
 

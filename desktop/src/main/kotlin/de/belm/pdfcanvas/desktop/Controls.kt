@@ -359,6 +359,11 @@ object PlainUI {
     }
 }
 
+/** Menü unter seinem Knopf öffnen. */
+internal fun javax.swing.JPopupMenu.under(c: java.awt.Component) = show(c, menuX(c, preferredSize.width), c.height + 4)
+/** Wo es beginnt: am Knopf, sonst so weit links davon, dass es [w] breit nicht über den Fensterrand ragt. */
+internal fun menuX(c: java.awt.Component, w: Int): Int { val r = javax.swing.SwingUtilities.getRootPane(c); return minOf(0, r.width - 24 - w - javax.swing.SwingUtilities.convertPoint(c, 0, 0, r).x) }
+
 /** Fremder Text für alles, was nicht unter [PlainUI] fällt: Tabs, Häkchen. */
 internal fun plain(t: String) = if (javax.swing.plaf.basic.BasicHTML.isHTMLString(t)) " $t" else t
 

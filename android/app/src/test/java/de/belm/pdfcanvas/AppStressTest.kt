@@ -27,7 +27,8 @@ class AppStressTest {
         val e = MotionEvent.obtain(SystemClock.uptimeMillis(), SystemClock.uptimeMillis() + t, action, 1, p, c, 0, 0, 1f, 1f, 1, 0, InputDevice.SOURCE_STYLUS, 0)
         v.onTouchEvent(e); e.recycle()
     }
-    private fun norm(d: DocState) = d.snapshot().apply { seen.clear() }.toJsonText(1L)
+    /** (vergebene Seitennummern bleiben auch nach „Rückgängig“ vergeben) */
+    private fun norm(d: DocState) = d.snapshot().apply { seen.clear() }.toJsonText(1L).replace(Regex("\"lastId\":\\d+,"), "")
 
     @Test fun zufaelligeBedienung() {
         val ctx = RuntimeEnvironment.getApplication()

@@ -1173,7 +1173,7 @@ class LibraryGrid(
         val nc = Nextcloud.link(act, r.sha)
         val canMove = when (target) {
             is DropTarget.SafTarget -> EntryFiles.canMove(act, r)
-            is DropTarget.CloudTarget -> nc != null && nc.acc == target.acc
+            is DropTarget.CloudTarget -> nc != null && nc.acc == target.acc && !Nextcloud.shared(act, r.sha, nc)
         }
         fun exec(move: Boolean) {
             val pd = ui.busy(if (move) L.t("Verschiebe …") else L.t("Kopiere …"))

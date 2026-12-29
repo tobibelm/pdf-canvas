@@ -46,6 +46,7 @@ fun main(args: Array<String>) {
     L.init(ctx)
     javax.swing.JComponent.setDefaultLocale(L.locale) // „Abbrechen“, „Ja“ und die Dateiauswahl in der Sprache des Programms
     Fonts.init(ctx)
+    Thread { runCatching { Store(ctx).cleanTemp() } }.apply { isDaemon = true }.start()
     SwingUtilities.invokeLater { MainWindow(ctx, Store(ctx), handover).apply { restorePlace(); isVisible = true; files.forEach(::open) } }
 }
 
@@ -101,7 +102,7 @@ fun setupLook(dark: Boolean = false) {
  * Das Fenster: alle offenen Dokumente als Tabs (wie in der App), eins oder zwei davon im Bild (Splitscreen), sonst die Bibliothek.
  * Sichern, Speichern und WebDAV macht jedes Dokument für sich ([OpenDoc]).
  */
-class MainWindow internal constructor(private val ctx: Context, private val store: Store, handover: Handover? = null, private val updates: NewVersion = NewVersion(ctx)) : JFrame("PDF Canvas") {
+class MainWindow internal constructor(private val ctx: Context, internal val store: Store, handover: Handover? = null, private val updates: NewVersion = NewVersion(ctx)) : JFrame("PDF Canvas") {
     /** Offene Dokumente in der Reihenfolge der Tabs. */
     internal val docs = ArrayList<OpenDoc>()
     /** Hält Tabs, Seitenzahl und Zoom aktuell. */
@@ -274,6 +275,12 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         fun javax.swing.JMenu.item(t: String, ks: String?, run: () -> Unit, doc: Boolean = false) = add(javax.swing.JMenuItem(L.t(t)).apply {
             ks?.let { accelerator = KeyStroke.getKeyStroke(it) }; addActionListener { run() }; if (doc) docItems.add(this)
         })
+        /** Bei jedem Öffnen neu füllen. */
+        fun javax.swing.JMenu.fresh(fill: () -> Unit) = addMenuListener(object : javax.swing.event.MenuListener {
+            override fun menuSelected(e: javax.swing.event.MenuEvent?) = fill()
+            override fun menuDeselected(e: javax.swing.event.MenuEvent?) {}
+            override fun menuCanceled(e: javax.swing.event.MenuEvent?) {}
+        })
         fun withView(run: (PageView) -> Unit) = { view?.let(run); Unit }
         fun withDoc(run: (OpenDoc) -> Unit) = { cur?.let(run); Unit }
         menu("Datei") {
@@ -345,15 +352,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
             item("Seiten tauschen", null, withDoc { d -> if (panes.size > 1) { panes = panes.reversed(); arrange(d) } }, true)
             item("Nächster Tab", "ctrl TAB", { step(1) }, true)
             addSeparator()
-            add(javax.swing.JMenu(L.t("Design")).apply {
-                addMenuListener(object : javax.swing.event.MenuListener {
-                    override fun menuSelected(e: javax.swing.event.MenuEvent?) {
-                        removeAll(); designMenu().components.filterIsInstance<javax.swing.JMenuItem>().forEach { add(it) }
-                    }
-                    override fun menuDeselected(e: javax.swing.event.MenuEvent?) {}
-                    override fun menuCanceled(e: javax.swing.event.MenuEvent?) {}
-                })
-            })
+            add(javax.swing.JMenu(L.t("Design")).apply { fresh { removeAll(); designMenu().components.filterIsInstance<javax.swing.JMenuItem>().forEach { add(it) } } })
             add(javax.swing.JCheckBoxMenuItem(L.t("Nachtmodus")).apply {
                 accelerator = KeyStroke.getKeyStroke("ctrl D")
                 addActionListener { night = isSelected; panes.forEach { it.view.night = night }; stage.repaint(); ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).edit().putBoolean("night", night).apply() }
@@ -368,7 +367,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
             addSeparator()
             item("Rechner (Rechnen, Umrechnen, plot …)", "ctrl R", { calcWindow().isVisible = true })
         }
-        menu("PDF-Werkzeuge") { pdfTools.items().forEach { if (it == null) addSeparator() else add(it) } }
+        menu("PDF-Werkzeuge") { fresh { pdfTools.fill(popupMenu) } }
         menu("Lernen", doc = true) {
             item("Abdeckband", "ctrl shift T", { setTool(PcTool.TAPE) })
             add(javax.swing.JCheckBoxMenuItem(L.t("Textmarkierungen verdecken")).apply {
@@ -398,7 +397,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         val sp = javax.swing.JSpinner(javax.swing.SpinnerNumberModel(10, 1, 500, 1))
         val paper = Features.pickPaper(this, title = L.t("Leeres Heft"), pages = sp) ?: return
         val n = sp.value as Int
-        val fc = Features.chooser(ctx).apply { selectedFile = File(L.t("Heft") + ".pdf"); fileFilter = FileNameExtensionFilter("PDF", "pdf") }
+        val fc = Features.chooser(ctx).apply { selectedFile = Features.free(currentDirectory, L.t("Heft"), "pdf"); fileFilter = FileNameExtensionFilter("PDF", "pdf") }
         var f: File
         while (true) {
             if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return
@@ -462,8 +461,8 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         val lib = Library(ctx, store, Library.Actions(
             openRecent = ::openRecent, openFile = ::open, openCloud = ::openCloudPath, chooseFile = ::chooseAndOpen,
             newNotebook = ::newNotebook, pickCloud = ::openCloud, login = { CloudDialogs.login(this, ctx) },
-            tools = { c -> javax.swing.JPopupMenu().apply { pdfTools.items().forEach { if (it == null) addSeparator() else add(it) } }.show(c, 0, c.height + 4) },
-            settings = { c -> designMenu().apply { addSeparator(); add(javax.swing.JMenuItem(L.t("Papierkorb …")).apply { addActionListener { trash() } }) }.show(c, 0, c.height + 4) }), place)
+            tools = { c -> javax.swing.JPopupMenu().apply { pdfTools.fill(this) }.under(c) },
+            settings = { c -> designMenu().apply { addSeparator(); add(javax.swing.JMenuItem(L.t("Papierkorb …")).apply { addActionListener { trash() } }) }.under(c) }), place)
         library = lib
         docItems.forEach { it.isEnabled = false }
         contentPane.add(lib, BorderLayout.CENTER)
@@ -503,7 +502,7 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         })
     }
 
-    private fun trash() = TrashDialog.show(this, store) { library?.rebuild() }
+    private fun trash() = TrashDialog.show(this, ctx, store) { library?.rebuild() }
 
     private fun setDesign(mode: String) {
         ctx.getSharedPreferences("pctools", Context.MODE_PRIVATE).edit().putString("design", mode).apply()
@@ -511,23 +510,63 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         restyle()
     }
 
-    private fun openRecent(r: Store.Recent) {
-        if (r.uri.startsWith("file:")) {
-            open(File(r.uri.removePrefix("file:"))); return
-        }
-        // nextcloud:<pfad> oder nextcloud:<konto>:<pfad>
-        val rest = r.uri.removePrefix("nextcloud:")
-        val (acc, path) = if (rest.startsWith("/")) "" to rest else rest.substringBefore(':') to rest.substringAfter(':')
-        openCloudPath(acc, path)
+    internal fun openRecent(r: Store.Recent) = openPlace(r.uri, r)
+
+    /** Die PDF von [d], wie ein anderes Programm sie umgebaut hat, als eigenes Dokument öffnen. [d] schreibt nicht mehr hinein; seine Notizen bleiben in der Bibliothek. */
+    internal fun openTheirs(d: OpenDoc) {
+        d.pdfDirty = false; if (!closeDoc(d)) return
+        // sonst stünden in der Bibliothek zwei gleiche
+        store.recent(d.session.sha)?.let { store.renameRecent(it.sha, L.t("{0} (meine Fassung)", it.name.removeSuffix(".pdf")) + ".pdf") }
+        openPlace(d.session.uri, null, asIs = true)
     }
 
-    /** Datei vom WebDAV-Server öffnen (meldet bei Bedarf erst an). */
-    private fun openCloudPath(acc: String, path: String) {
-        docs.firstOrNull { it.session.uri == Nextcloud.recentUri(acc, path) }?.let { select(it); it.shown(); return }
-        if (Nextcloud.config(ctx, acc) == null && CloudDialogs.login(this, ctx, acc) == null) return
-        val s = load(L.t("Lade vom Server …")) { CloudSync.open(ctx, store, acc, path) } ?: return
-        store.touchRecent(s.uri, path.substringAfterLast('/'), s.sha)
-        show(s, null, path.substringAfterLast('/'))
+    private fun openPlace(uri: String, r: Store.Recent?, asIs: Boolean = false) {
+        if (uri.startsWith("file:")) {
+            open(File(uri.removePrefix("file:")), r, asIs); return
+        }
+        // nextcloud:<pfad> oder nextcloud:<konto>:<pfad>
+        val rest = uri.removePrefix("nextcloud:")
+        val (acc, path) = if (rest.startsWith("/")) "" to rest else rest.substringBefore(':') to rest.substringAfter(':')
+        openCloudPath(acc, path, r, asIs)
+    }
+
+    /** Datei vom WebDAV-Server öffnen (meldet bei Bedarf erst an). [from]: über diesen Eintrag der Bibliothek. */
+    private fun openCloudPath(acc: String, path: String, from: Store.Recent? = null, asIs: Boolean = false) {
+        docs.firstOrNull { it.session.uri == Nextcloud.recentUri(acc, path) }?.let { select(it); it.shown(); tellReplaced(it, null, from); return }
+        if (Nextcloud.config(ctx, acc) == null && CloudDialogs.login(this, ctx, acc) == null) { from?.let { rescue(it, L.t("WebDAV ist nicht angemeldet")) }; return }
+        val s = load(L.t("Lade vom Server …"), from = from) { CloudSync.open(ctx, store, acc, path, asIs) } ?: return
+        val own = store.recent(s.sha)?.takeIf { s.otherNotes != null }
+        val before = replaced(s); val name = path.substringAfterLast('/')
+        store.touchRecent(own?.uri ?: s.uri, own?.name ?: tileName(s.sha, name), s.sha)
+        show(s, null, name)?.let { tellReplaced(it, before, from) }
+    }
+
+    /** Name der Kachel: der Dateiname – außer man hat sie in der Bibliothek umbenannt. */
+    private fun tileName(sha: String, file: String) =
+        store.recent(sha)?.takeIf { it.name.removeSuffix(".pdf") != it.uri.split('/', '\\').last().removeSuffix(".pdf") }?.name ?: file
+
+    /** Erstmals geöffnet, aber unter derselben Adresse lag schon eine andere PDF mit Notizen (neue Fassung eines Skripts)? Dann deren Eintrag. */
+    private fun replaced(s: DocSession) = if (store.recent(s.sha) != null) null else store.recents().firstOrNull { it.uri == s.uri && store.hasInk(it.sha) }
+
+    private fun tellReplaced(d: OpenDoc, before: Store.Recent?, from: Store.Recent?) {
+        if (from != null && from.sha != d.session.sha && store.hasInk(from.sha)) rescue(from, L.t("„{0}“ ist jetzt eine andere PDF als bisher.", d.name))
+        else if (before != null) d.status = L.t("Andere PDF als bisher – die mit deinen Notizen liegt noch in der Bibliothek")
+    }
+
+    /**
+     * Die Datei eines Eintrags ist weg, kaputt oder durch eine andere ersetzt ([why]). PDF und Notizen liegen noch in PDF Canvas: anbieten,
+     * wieder eine Datei daraus zu machen – neben der jetzigen, ersetzt wird nichts.
+     */
+    private fun rescue(r: Store.Recent, why: String) {
+        val opts = arrayOf(L.t("Kopie speichern …"), L.t("Abbrechen"))
+        if (JOptionPane.showOptionDialog(this, why + "\n\n" + L.t("In PDF Canvas liegt noch eine Kopie mit deinen Notizen."), "PDF Canvas",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, opts, opts[0]) != 0) return
+        val dir = r.uri.takeIf { it.startsWith("file:") }?.let { File(it.removePrefix("file:")).parentFile }
+        val there = CloudDialogs.busy(this, L.t("Öffne …")) { dir?.isDirectory == true }.getOrDefault(false)
+        val out = Features.target(this, ctx, store, r.name.removeSuffix(".pdf"), "pdf", dir?.takeIf { there }) ?: return
+        if (CloudDialogs.busy(this, L.t("Speichere …")) { Features.place(store.pdfFile(r.sha), out) }.onFailure { openFailed(it) }.isFailure) return
+        ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().putString("pcTarget_" + r.sha, out.path).commit()
+        open(out); docs.firstOrNull { it.session.sha == r.sha }?.savePdf()   // die Notizen gleich mit hinein
     }
 
     private fun gap(to: JPanel) = to.add(javax.swing.Box.createHorizontalStrut(12))
@@ -792,27 +831,35 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
     }
 
     /** Datei als Tab öffnen; ist sie schon offen, den Tab zeigen. */
-    fun open(f: File) {
+    fun open(f: File, from: Store.Recent? = null, asIs: Boolean = false) {
         val uri = "file:" + f.absolutePath
         // auf der Platte unverändert (oder gerade nicht da): nichts neu einlesen
-        docs.firstOrNull { it.session.holds(f) || (it.session.uri == uri && !f.exists()) }?.let { select(it); return }
+        docs.firstOrNull { it.session.holds(f) || (it.session.uri == uri && !f.exists()) }?.let { select(it); tellReplaced(it, null, from); return }
         // inzwischen woanders geändert: sichern, schließen, neu einlesen – dabei werden die Notizen zusammengeführt
         docs.firstOrNull { it.session.uri == uri }?.let { if (!closeDoc(it)) return }
         // ob es die Datei noch gibt, fragt erst der Hintergrund: ein abgeschaltetes Netzlaufwerk antwortet viele Sekunden nicht
-        val s = load(L.t("Öffne …"), f) { if (!f.exists()) throw java.nio.file.NoSuchFileException(f.path); DocSession.open(ctx, store, f) } ?: return
+        var g = f
+        val s = load(L.t("Öffne …"), f, from) {
+            // das Original ist weg, die Datei mit den Notizen („… annotiert.pdf“) ist da: dann die
+            if (!f.exists()) g = from?.let { ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).getString("pcTarget_" + it.sha, null) }?.let { File(it) }?.takeIf { it.exists() }
+                ?: throw java.nio.file.NoSuchFileException(f.path)
+            DocSession.open(ctx, store, g, asIs = asIs)
+        } ?: return
         // Kopie mit fremden Notizen: der Eintrag der Bibliothek zeigt weiter auf die eigene Datei
         val own = store.recent(s.sha)?.takeIf { s.otherNotes != null }
-        store.touchRecent(own?.uri ?: uri, own?.name ?: f.name, s.sha)
-        show(s, f, f.name)
+        val before = replaced(s)
+        store.touchRecent(own?.uri ?: s.uri, own?.name ?: tileName(s.sha, g.name), s.sha)
+        show(s, g, g.name)?.let { d -> tellReplaced(d, before, from); if (g != f) d.status = L.t("{0} ist nicht mehr da – geöffnet ist {1}", f.name, g.name) }
     }
 
     /** Dokument laden. Liegt es unter anderem Namen schon in einem Tab (Original und annotierte Kopie), wird der erst gesichert und geschlossen. */
-    private fun load(text: String, f: File? = null, job: () -> DocSession): DocSession? {
+    private fun load(text: String, f: File? = null, from: Store.Recent? = null, job: () -> DocSession): DocSession? {
         val r = CloudDialogs.busy(this, text, job)
         val e = r.exceptionOrNull() ?: return r.getOrThrow()
+        if (e is InkUnreadable && Features.repair(this, store, e)) return load(text, f, from, job)
         val tab = (e as? AlreadyOpenPc)?.let { a -> docs.firstOrNull { it.session.sha == a.sha } }
-        if (tab == null) { if (f != null && e is org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException) pdfTools.unlock(f) else openFailed(e); return null }
-        return if (closeDoc(tab)) load(text, f, job) else null
+        if (tab == null) { if (f != null && e is org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException) pdfTools.unlock(f) else openFailed(e, from); return null }
+        return if (closeDoc(tab)) load(text, f, from, job) else null
     }
 
     private fun openCloud() {
@@ -821,16 +868,18 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         openCloudPath(a, path)
     }
 
-    private fun openFailed(e: Throwable) {
+    /** [from]: der Eintrag der Bibliothek, der sich nicht öffnen ließ. */
+    private fun openFailed(e: Throwable, from: Store.Recent? = null) {
         val msg = if (e is InkUnreadable || e is AlreadyOpenPc) e.message
             else if (e is java.nio.file.NoSuchFileException) L.t("Datei nicht gefunden") + ":\n" + e.file
             else if (e is org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException) L.t("Die PDF ist mit einem Passwort geschützt. Lade sie auf den PC und öffne sie dort: PDF Canvas legt dann eine Kopie ohne Passwort an.")
             else L.t("Datei nicht lesbar") + ": " + e.deutsch()
-        JOptionPane.showMessageDialog(this, msg, "PDF Canvas", JOptionPane.ERROR_MESSAGE)
+        if (from != null && e !is InkUnreadable && e !is AlreadyOpenPc && store.pdfFile(from.sha).exists()) rescue(from, msg!!)
+        else JOptionPane.showMessageDialog(this, msg, "PDF Canvas", JOptionPane.ERROR_MESSAGE)
     }
 
-    /** Gehört [f] zu einem offenen Dokument (geöffnete Datei oder die, in die es gespeichert wird)? */
-    internal fun uses(f: File) = docs.any { d -> d.file?.absoluteFile == f.absoluteFile || !d.session.cloud && DocSession.samePath(d.session.target, f) }
+    /** Offenes Dokument, zu dem [f] gehört (geöffnete Datei oder die, in die es gespeichert wird). */
+    internal fun docOf(f: File) = docs.firstOrNull { d -> d.file?.absoluteFile == f.absoluteFile || !d.session.cloud && DocSession.samePath(d.session.target, f) }
 
     /** Geladenes Dokument als neuen Tab zeigen. */
     internal fun show(sess: DocSession, f: File?, name: String): OpenDoc? {
@@ -861,7 +910,8 @@ class MainWindow internal constructor(private val ctx: Context, private val stor
         } }
         docs += d
         select(d)
-        if (sess.otherNotes != null) SwingUtilities.invokeLater { d.askOther() }
+        if (sess.otherNotes != null && !sess.otherTaken) SwingUtilities.invokeLater { d.askOther() }
+        else if (sess.rebuilt != null) SwingUtilities.invokeLater { d.askRebuilt() }
         return d
     }
 

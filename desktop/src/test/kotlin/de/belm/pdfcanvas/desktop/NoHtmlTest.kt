@@ -97,7 +97,7 @@ class NoHtmlTest {
             store.touchRecent("file:" + f.path, bad("name") + ".pdf", s.sha)
             ui { w.toLibrary(); paint(w); all(w).forEach { c -> c.toolTipText?.let { t -> c.createToolTip().apply { tipText = t }.preferredSize } } }
             ui { w.closeDoc(d) }; store.forget(s.sha); assertEquals(1, store.trashed().size)
-            dialog { TrashDialog.show(w, store) {} }
+            dialog { TrashDialog.show(w, ctx, store) {} }
         } finally { ui { w.docs.toList().forEach { it.close() }; w.docs.clear(); w.dispose() } }
         assertEquals("[]", hits.toString(), "Netzzugriff durch Text aus der PDF")
     }

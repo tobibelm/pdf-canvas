@@ -3,6 +3,7 @@ package de.belm.pdfcanvas
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.util.Base64
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import org.json.JSONObject
@@ -14,7 +15,7 @@ import java.io.File
  *  - die neue PDF wird geprüft und als fertige Kopie in der App abgelegt, bevor das Ziel angefasst wird,
  *  - ein Merker nennt das Ziel und dessen Stand vor dem Schreiben; erst nach dem Nachlesen verschwindet er,
  *  - findet die App beim Start noch einen Merker, schreibt sie die fertige Kopie noch einmal hin – aber nur, wenn das Ziel
- *    noch den alten Stand hat oder kaputt ist. Hat es inzwischen jemand anders gespeichert (PC), bleibt es unangetastet.
+ *    noch den alten Stand hat, halb geschrieben oder kaputt ist. Hat es inzwischen jemand anders gespeichert (PC), bleibt es unangetastet.
  */
 object PendingWrites {
 
@@ -59,7 +60,8 @@ object PendingWrites {
         // Merker erst ganz schreiben, dann umbenennen: ein abgebrochenes Schreiben darf keinen halben Merker hinterlassen
         val m = marker(ctx, sha); val mp = File(m.path + ".part")
         // [saved]/[pages]: Stand der Notizen in dieser PDF – nach einem Wiederholen beim Start gilt die Datei sonst als fremd
-        mp.writeText(JSONObject().put("uri", target.toString()).put("before", before ?: "").put("saved", saved).put("pages", pages).toString())
+        val tail = read(ctx.contentResolver, target, ::tail)?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+        mp.writeText(JSONObject().put("uri", target.toString()).put("before", before ?: "").put("tail", tail ?: "").put("saved", saved).put("pages", pages).toString())
         if (!mp.renameTo(m)) { m.delete(); if (!mp.renameTo(m)) throw IllegalStateException(L.t("Merker lässt sich nicht ablegen")) }
         active.add(sha)
     }
@@ -70,7 +72,7 @@ object PendingWrites {
     fun failed(sha: String) { active.remove(sha) }
 
     /**
-     * Ist der jetzige Zustand des Ziels unser eigener, abgebrochener Schreibversuch (alter Stand, schon die neue PDF oder
+     * Ist der jetzige Zustand des Ziels unser eigener, abgebrochener Schreibversuch (alter Stand, ganz oder halb die neue PDF oder
      * kaputt)? Dann darf es überschrieben werden. Eine andere, gültige PDF hat jemand anders gespeichert.
      */
     fun ownLeftover(ctx: Context, sha: String, target: Uri): Boolean {
@@ -78,9 +80,28 @@ object PendingWrites {
         if (m.optString("uri") != target.toString()) return false
         val now = stamp(ctx.contentResolver, target) ?: return false
         val f = pdf(ctx, sha)
-        if (now == m.optString("before") || f.exists() && now == tailStamp(f)) return true
+        if (now == m.optString("before") || f.exists() && (now == tailStamp(f) || halfWritten(ctx, target, f, m))) return true
         return !targetValid(ctx, target)
     }
+
+    /**
+     * Mitten im Schreiben abgebrochen? Dann steht im Ziel vorn die neue PDF [f] und dahinter, was von der alten noch nicht überschrieben war
+     * (ihr Ende steht im Merker). Byte für Byte verglichen: so eine Mischung lässt sich oft noch öffnen und gälte sonst als fremd.
+     */
+    private fun halfWritten(ctx: Context, target: Uri, f: File, m: JSONObject): Boolean = runCatching {
+        val size = m.optString("before").substringBefore(':').toLongOrNull() ?: 0L
+        val old = Base64.decode(m.optString("tail"), Base64.DEFAULT)
+        var at = 0L; var rest = false
+        ctx.contentResolver.openInputStream(target)!!.buffered().use { t -> f.inputStream().buffered().use { n ->
+            while (true) {
+                val b = t.read(); if (b < 0) break
+                if (!rest && b != n.read()) rest = true
+                if (rest && old.getOrNull((at - size + old.size).toInt()) != b.toByte()) return@runCatching false
+                at++
+            }
+        } }
+        !rest || at == size
+    }.getOrDefault(false)
 
     /** Ziel als PDF lesbar? (dazu eine Kopie in die App holen) */
     private fun targetValid(ctx: Context, target: Uri): Boolean {
@@ -179,22 +200,25 @@ object PendingWrites {
     }
 
     /** Stempel der Zieldatei (null: Anbieter liefert keine echte Datei – dann lässt sich nicht nachlesen). */
-    fun stamp(cr: ContentResolver, u: Uri): String? = runCatching {
+    fun stamp(cr: ContentResolver, u: Uri): String? = read(cr, u, ::tailStamp)
+
+    private fun <T> read(cr: ContentResolver, u: Uri, get: (java.nio.channels.FileChannel, Long) -> T): T? = runCatching {
         cr.openFileDescriptor(u, "r")?.use { pfd ->
             val size = pfd.statSize
-            if (size < 0) null else java.io.FileInputStream(pfd.fileDescriptor).use { tailStamp(it.channel, size) }
+            if (size < 0) null else java.io.FileInputStream(pfd.fileDescriptor).use { get(it.channel, size) }
         }
     }.getOrNull()
 
-    /** Größe + Prüfsumme der letzten 64 KB: ändert sich bei jedem Speichern der PDF (auch angehängte Änderungen), ist billig zu lesen. */
-    fun tailStamp(ch: java.nio.channels.FileChannel, size: Long): String {
-        val n = minOf(size, 65536L).toInt()
-        val buf = java.nio.ByteBuffer.allocate(n)
-        ch.position(size - n)
+    /** Die letzten 64 KB. */
+    private fun tail(ch: java.nio.channels.FileChannel, size: Long): ByteArray {
+        val buf = java.nio.ByteBuffer.allocate(minOf(size, 65536L).toInt())
+        ch.position(size - buf.capacity())
         while (buf.hasRemaining() && ch.read(buf) >= 0) Unit
-        val crc = java.util.zip.CRC32().apply { update(buf.array(), 0, buf.position()) }
-        return "$size:${crc.value}"
+        return buf.array().copyOf(buf.position())
     }
+
+    /** Größe + Prüfsumme der letzten 64 KB: ändert sich bei jedem Speichern der PDF (auch angehängte Änderungen), ist billig zu lesen. */
+    private fun tailStamp(ch: java.nio.channels.FileChannel, size: Long) = "$size:${java.util.zip.CRC32().apply { update(tail(ch, size)) }.value}"
 
     fun tailStamp(f: File): String = java.io.FileInputStream(f).use { tailStamp(it.channel, f.length()) }
 }

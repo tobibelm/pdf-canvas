@@ -54,6 +54,13 @@ class WindowShotTest {
             repeat(3) { SwingUtilities.invokeAndWait { w.validate(); w.rootPane.paint(st.createGraphics()) }; Thread.sleep(700) }
             SwingUtilities.invokeAndWait { w.validate(); w.rootPane.paint(st.createGraphics()); w.setSize(1280, 860); w.validate() }
             ImageIO.write(st, "png", File("build/start-shot$sfx.png"))
+            // Menü der PDF-Werkzeuge, deutsch und englisch
+            for (lang in listOf("en", "de")) SwingUtilities.invokeAndWait {
+                L.setMode(ctx, lang)
+                val p = javax.swing.JPopupMenu().also { w.pdfTools.fill(it); it.size = it.preferredSize; it.doLayout() }
+                val m = BufferedImage(p.width * 5 / 4, p.height * 5 / 4, BufferedImage.TYPE_INT_RGB); p.paint(m.createGraphics().apply { scale(1.25, 1.25) })
+                ImageIO.write(m, "png", File("build/menu-shot$sfx${if (lang == "en") "-en" else ""}.png"))
+            }
             val s = DocSession.open(ctx, Store(ctx), f)
             SwingUtilities.invokeAndWait { w.show(s, f, f.name); w.validate() }
             val img = BufferedImage(1280, 860, BufferedImage.TYPE_INT_RGB)

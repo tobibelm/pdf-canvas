@@ -70,8 +70,11 @@ class BugHunt044PcTest {
     private fun key(v: PageView, code: Int, mods: Int = 0) = ui { KeyEvent(v, KeyEvent.KEY_PRESSED, 0, mods, code, KeyEvent.CHAR_UNDEFINED).also { e -> v.keyListeners.forEach { it.keyPressed(e) } } }
     private fun type(v: PageView, t: String) = ui { for (c in t) v.keyListeners.forEach { it.keyTyped(KeyEvent(v, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, c)) } }
     private fun line(y: Float) = Stroke(Tool.PEN, 0xFF0D33BF.toInt()).apply { add(100f, y, 1.4f); add(300f, y, 1.4f) }
-    /** Bis der Lese-Thread die Zeichen der Seite geliefert hat (neueste Aufträge zuerst, darum zweimal). */
-    private fun charsLoaded(v: PageView) = repeat(2) { val l = CountDownLatch(1); v.pdf.chars(0) { l.countDown() }; assertTrue(l.await(10, TimeUnit.SECONDS)); ui { } }
+    /** Bis der Lese-Thread die Zeichen der Seite geliefert hat (neueste Aufträge zuerst: der von hier überholt den der Seite, darum so lange, bis dort nichts mehr fehlt). */
+    private fun charsLoaded(v: PageView) {
+        fun get(f: String) = PageView::class.java.getDeclaredField(f).apply { isAccessible = true }.get(v)
+        do { val l = CountDownLatch(1); v.pdf.chars(0) { l.countDown() }; assertTrue(l.await(10, TimeUnit.SECONDS)) } while (ui { get("charsPage") != null && get("chars") == null })
+    }
     private fun <T> all(c: Container, k: Class<T>): List<T> = c.components.flatMap { x -> (if (k.isInstance(x)) listOf(k.cast(x)) else emptyList()) + if (x is Container) all(x, k) else emptyList() }
 
     /** Strg+A beim Tippen wählte alle Notizen der Seite; die nächste Rücktaste löschte sie. */
@@ -178,6 +181,21 @@ class BugHunt044PcTest {
         ui { w.setTool(PcTool.HILITE); ev(v, MouseEvent.MOUSE_PRESSED, 74f, 88f); ev(v, MouseEvent.MOUSE_DRAGGED, 120f, 88f) }; charsLoaded(v)
         ui { ev(v, MouseEvent.MOUSE_DRAGGED, 170f, 88f); ev(v, MouseEvent.MOUSE_RELEASED, 170f, 88f) }
         assertTrue(d.page().highlights.single().text.startsWith("Ohmsches"), d.page().highlights.single().text)
+    }
+
+    /** Schnell gezogen und losgelassen, bevor der Text der Seite gelesen war: die Markierung fehlte ohne ein Wort. */
+    @Test fun aQuickMarkFollowsWhenTheTextIsThere() {
+        val d = open(); val v = d.view; ui { w.setTool(PcTool.HILITE) }
+        ui { ev(v, MouseEvent.MOUSE_PRESSED, 74f, 88f); ev(v, MouseEvent.MOUSE_DRAGGED, 120f, 88f); ev(v, MouseEvent.MOUSE_DRAGGED, 400f, 88f); ev(v, MouseEvent.MOUSE_RELEASED, 400f, 88f) }
+        charsLoaded(v); assertEquals("Ohmsches Gesetz", d.page().highlights.single().text)
+        // ein Schritt für „Rückgängig“, und danach läuft das Werkzeug normal weiter
+        ui { v.undo() }; assertEquals(0, d.page().highlights.size); drag(v, 74f, 88f, 120f, 88f); assertEquals("Ohmsch", d.page().highlights.single().text)
+        // nur geklickt, oder inzwischen ein anderes Werkzeug: nichts nachholen
+        ui { PageOps.rotatePage(v, 0) }; paint(); val n = d.page().highlights.size
+        ui { ev(v, MouseEvent.MOUSE_PRESSED, 704f, 74f); ev(v, MouseEvent.MOUSE_RELEASED, 704f, 74f) }; charsLoaded(v); assertEquals(n, d.page().highlights.size)
+        ui { PageOps.rotatePage(v, 0) }; paint()
+        ui { ev(v, MouseEvent.MOUSE_PRESSED, 540f, 704f); ev(v, MouseEvent.MOUSE_DRAGGED, 400f, 704f); ev(v, MouseEvent.MOUSE_RELEASED, 400f, 704f); w.setTool(PcTool.PEN) }; charsLoaded(v)
+        assertEquals(n, d.page().highlights.size)
     }
 
     /** „Text markieren“ ging am PC nur auf dem Text der PDF, nicht wie in der App auch auf getipptem. */

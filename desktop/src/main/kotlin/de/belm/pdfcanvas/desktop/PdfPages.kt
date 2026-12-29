@@ -161,17 +161,11 @@ class PdfPages(file: File) : AutoCloseable {
             val fut = java.util.concurrent.CompletableFuture<List<Triple<String, Int, Int>>>()
             exec.execute(Job(seq--, Runnable { try {
                 val out = ArrayList<Triple<String, Int, Int>>()
-                fun walk(node: org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode, depth: Int) {
-                    var it = node.firstChild
-                    var guard = 0
-                    while (it != null && guard++ < 5000) {
-                        val page = runCatching { it.findDestinationPage(doc)?.let { pg -> doc.pages.indexOf(pg) } }.getOrNull() ?: -1
-                        if (page >= 0) out.add(Triple(it.title ?: "", page, depth))
-                        if (depth < 6) walk(it, depth + 1)
-                        it = it.nextSibling
-                    }
+                for ((t, depth) in de.belm.pdfcanvas.PdfExporter.titles(doc)) {
+                    val item = org.apache.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem(t)
+                    val page = runCatching { item.findDestinationPage(doc)?.let { doc.pages.indexOf(it) } }.getOrNull() ?: -1
+                    if (page >= 0) out.add(Triple(item.title ?: "", page, depth))
                 }
-                doc.documentCatalog.documentOutline?.let { walk(it, 0) }
                 fut.complete(out)
             } catch (e: Throwable) { fut.completeExceptionally(e) } }))
             fut.get(20, TimeUnit.SECONDS).also { outlineCache = it }

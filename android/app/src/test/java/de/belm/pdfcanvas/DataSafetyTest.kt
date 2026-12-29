@@ -37,6 +37,11 @@ class DataSafetyTest {
         val keptBig = big.map { it.first }.filter { it !in Store.backupsToDrop(big, now, utc) }
         assertEquals(listOf(now, now - day), keptBig.take(2))
         assertEquals(3, keptBig.size)
+        // bewusst ersetzte Fassungen: 30 Tage, und bei Platzmangel gehen die automatischen zuerst
+        val asked = setOf(now - 9 * h / 2, now - 20 * day, now - 100 * day)
+        assertEquals(setOf(now - 9 * h / 2, now - 20 * day), asked - Store.backupsToDrop(list, now, utc, asked))
+        val own = big.last().first
+        assertEquals(listOf(now, now - day, now - 2 * day, own).sorted(), big.map { it.first }.filter { it !in Store.backupsToDrop(big.map { (t, b) -> t to b * 2 / 3 }, now, utc, setOf(own)) }.sorted())
     }
 
     private fun docWithInk(): DocState {

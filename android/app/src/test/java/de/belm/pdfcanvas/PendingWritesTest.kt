@@ -44,6 +44,34 @@ class PendingWritesTest {
         assertFalse(PendingWrites.pdf(ctx, sha).exists())
     }
 
+    /** Skript mit [kb] KB Inhalt; gleiche [seed] = gleiche Bytes am Anfang (so gleichen sich zwei Speicherstände derselben PDF). */
+    private fun big(name: String, kb: Int, seed: Int, pages: Int = 2): File {
+        PDFBoxResourceLoader.init(ctx)
+        return File(ctx.cacheDir, name).also { f -> PDDocument().use { d ->
+            repeat(pages) { p ->
+                val noise = StringBuilder(); val r = java.util.Random(seed + p.toLong())
+                while (noise.length < kb * 1024 / pages) noise.append(r.nextInt(600)).append(' ').append(r.nextInt(800)).append(" l\n")
+                val s = com.tom_roush.pdfbox.pdmodel.common.PDStream(d); s.createOutputStream().use { it.write(noise.toString().toByteArray()) }
+                d.addPage(PDPage().apply { setContents(s) })
+            }
+            d.save(f)
+        } }
+    }
+
+    /** Kurz vor dem Ende abgebrochen: die Datei lässt sich vielleicht noch öffnen, ist aber halb alt, halb neu – sie wird fertig geschrieben. */
+    @Test fun almostFinishedWriteIsCompletedToo() {
+        val short = big("alt-kurz.pdf", 90, 1).readBytes(); val long = big("alt-lang.pdf", 260, 1).readBytes(); val neu = big("neu4.pdf", 200, 5); val n = neu.readBytes()
+        fun half(old: ByteArray, k: Int) = n.copyOf(k) + (if (k < old.size) old.copyOfRange(k, old.size) else ByteArray(0))
+        val wrong = ArrayList<String>()
+        for ((what, old) in listOf("wächst" to short, "schrumpft" to long)) for (k in listOf(20_000, old.size - 60_000, old.size - 30_000, old.size - 400, n.size - 40_000, n.size - 700, n.size - 20, n.size)) {
+            if (k !in 1..n.size) continue
+            val target = File(ctx.cacheDir, "Ziel4.pdf").apply { writeBytes(old) }
+            interrupted(target, neu, half(old, k)); PendingWrites.recover(ctx)
+            if (!n.contentEquals(target.readBytes())) wrong += "$what bei $k von ${n.size} (alt ${old.size})"
+        }
+        assertTrue(wrong.joinToString("; "), wrong.isEmpty())
+    }
+
     @Test fun targetSavedElsewhereMeanwhileIsLeftAlone() {
         val target = pdf("Ziel2.pdf", 1)
         val neu = pdf("neu2.pdf", 3)

@@ -121,7 +121,7 @@ class Library internal constructor(private val ctx: Context, private val store: 
         right.add(iconButton(LineIcon.cloud().apply { fg = { Theme.TEXT2 } }, "WebDAV – " + L.t("Datei auf dem Server öffnen")) { act.pickCloud() })
         right.add(iconButton(LineIcon.toolbox().apply { fg = { Theme.TEXT2 } }, L.t("PDF-Werkzeuge")) { act.tools(it) })
         right.add(iconButton(LineIcon.sliders().apply { fg = { Theme.TEXT2 } }, L.t("Einstellungen")) { act.settings(it) })
-        right.add(PrimaryButton(L.t("Neu / Öffnen ▾"), LineIcon.file(18)) { b -> newMenu().show(b, 0, b.height + 4) })
+        right.add(PrimaryButton(L.t("Neu / Öffnen ▾"), LineIcon.file(18)) { b -> newMenu().under(b) })
         h.add(right, BorderLayout.EAST)
         // das Suchfeld nimmt, was zwischen Name und Knöpfen frei ist
         h.add(object : JPanel(null) {

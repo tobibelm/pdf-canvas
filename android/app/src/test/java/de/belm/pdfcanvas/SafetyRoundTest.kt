@@ -90,7 +90,7 @@ class SafetyRoundTest {
             val (sha, f) = conflict(store, ours, theirs)
             val s = EditorActivity.Session(sha, "x", blank(PageRenderer::class.java), store.loadInk(sha, 2), blank(DocIndex::class.java), null)
             a.panes.add(a.Pane().also { it.s = s })
-            assertEquals("unser Stand $ours, deren $theirs", Merge.NEWER_NOTES, a.applyExternal(s, PdfExporter.readEmbedded(ctx, f, ctx.cacheDir, null) { false }))
+            assertEquals("unser Stand $ours, deren $theirs", Merge.NEWER_NOTES, a.applyExternal(s, PdfExporter.readEmbedded(ctx, f, ctx.cacheDir, null) { false }, ""))
         }
     }
 
@@ -105,7 +105,7 @@ class SafetyRoundTest {
         val imp = store.importFile(rot)
         assertEquals(sha, a.originalOf(imp, null, guess = sha))
         assertFalse(a.takenOver(sha, imp))
-        assertTrue(prefs.getBoolean("foreignPages_$sha", false))
+        assertEquals("danach wird gefragt", tailStamp(rot), a.rebuilt)
     }
 
     /** Erstes Ziel halb geschrieben, dann woanders gespeichert: das erste wird beim nächsten Start trotzdem repariert. */

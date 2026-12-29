@@ -38,6 +38,15 @@ object Pics {
         }
     }
 
+    /** Wie [add]; ein mehrseitiges TIFF (Scanner, Fax) mit allen Seiten, jede als eigenes Bild. */
+    fun all(src: File, dir: File): List<Pic> {
+        if (src.extension.lowercase().startsWith("tif")) ImageIO.createImageInputStream(src).use { s ->
+            val r = ImageIO.getImageReaders(s).asSequence().firstOrNull() ?: return emptyList()
+            try { r.input = s; val n = r.getNumImages(true); if (n > 1) return (0 until n).map { add(r.read(it), dir) } } finally { r.dispose() }
+        }
+        return listOfNotNull(add(src, dir))
+    }
+
     /** Bild aus der Zwischenablage oder einem anderen Programm (Bildschirmfoto): PNG, solange es klein bleibt. */
     fun add(img: BufferedImage, dir: File): Pic {
         val png = ByteArrayOutputStream().also { ImageIO.write(img, "png", it) }.toByteArray()

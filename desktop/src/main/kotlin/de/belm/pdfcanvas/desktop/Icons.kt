@@ -6,6 +6,7 @@ import java.awt.Component
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.RenderingHints
+import java.awt.geom.Arc2D
 import java.awt.geom.Ellipse2D
 import java.awt.geom.GeneralPath
 import java.awt.geom.Line2D
@@ -62,6 +63,59 @@ object Theme {
             val out = p.inputStream.bufferedReader().readText(); p.waitFor()
             Regex("AppsUseLightTheme\\s+REG_DWORD\\s+0x0+\\b").containsMatchIn(out)
         }.getOrDefault(false)
+    }
+}
+
+/** Farbiges Symbol der App (res/drawable/ic_c_[name].xml), mit Java2D gezeichnet – so gibt es jedes nur einmal. */
+class AppIcon(name: String, private val size: Int = 32) : Icon {
+    private class Part(val path: Path2D, val fill: Color?, val line: Color?, val width: Float)
+    private val parts = Regex("<path[^>]*>").findAll(AppIcon::class.java.getResource("/ic_c_$name.xml")!!.readText()).map { m ->
+        fun a(k: String) = Regex("android:$k=\"([^\"]*)\"").find(m.value)?.groupValues?.get(1)
+        fun c(k: String) = a(k)?.let { Color(it.drop(1).toLong(16).toInt(), true) }?.takeIf { it.alpha > 0 }
+        Part(path(a("pathData")!!), c("fillColor"), c("strokeColor"), a("strokeWidth")?.toFloat() ?: 0f)
+    }.toList()
+    override fun getIconWidth() = size
+    override fun getIconHeight() = size
+    override fun paintIcon(c: Component?, g0: Graphics, x: Int, y: Int) {
+        val g = (g0.create() as Graphics2D).smooth()
+        g.translate(x, y); g.scale(size / 40.0, size / 40.0)
+        for (p in parts) {
+            p.fill?.let { g.color = it; g.fill(p.path) }
+            p.line?.let { g.color = it; g.stroke = BasicStroke(p.width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND); g.draw(p.path) }
+        }
+        g.dispose()
+    }
+
+    private companion object {
+        /** Pfad einer Android-Vektorgrafik; shortcut: nur die Befehle, die in den Symbolen vorkommen (M L H V C A Z, Bögen nur als Kreis). */
+        fun path(d: String) = Path2D.Float().apply {
+            val t = Regex("[a-zA-Z]|-?\\d*\\.?\\d+").findAll(d).map { it.value }.toList(); var i = 0; var cmd = 'M'
+            fun n() = t[i++].toFloat()
+            while (i < t.size) {
+                if (t[i][0].isLetter()) cmd = t[i++][0]
+                val px = currentPoint?.x?.toFloat() ?: 0f; val py = currentPoint?.y?.toFloat() ?: 0f
+                val rel = cmd.isLowerCase(); val x = if (rel) px else 0f; val y = if (rel) py else 0f
+                when (cmd.uppercaseChar()) {
+                    'M' -> { moveTo(x + n(), y + n()); cmd = if (rel) 'l' else 'L' }
+                    'L' -> lineTo(x + n(), y + n())
+                    'H' -> lineTo(x + n(), py)
+                    'V' -> lineTo(px, y + n())
+                    'C' -> curveTo(x + n(), y + n(), x + n(), y + n(), x + n(), y + n())
+                    'A' -> { val r = n(); n(); n(); val large = n() == 1f; val sweep = n() == 1f; arc(r.toDouble(), large, sweep, px.toDouble(), py.toDouble(), (x + n()).toDouble(), (y + n()).toDouble()) }
+                    'Z' -> closePath()
+                    else -> error("$cmd in $d")
+                }
+            }
+        }
+        /** Kreisbogen vom Punkt 0 zum Punkt 1 (Bedeutung von [large] und [sweep] wie in SVG). */
+        fun Path2D.arc(r0: Double, large: Boolean, sweep: Boolean, x0: Double, y0: Double, x1: Double, y1: Double) {
+            val c = Math.hypot(x1 - x0, y1 - y0); val r = maxOf(r0, c / 2)
+            val h = Math.sqrt(r * r - c * c / 4) / c * (if (large == sweep) 1 else -1)
+            val mx = (x0 + x1) / 2 + h * (y1 - y0); val my = (y0 + y1) / 2 - h * (x1 - x0)
+            val a = Math.toDegrees(Math.atan2(y0 - my, x0 - mx)); var e = Math.toDegrees(Math.atan2(y1 - my, x1 - mx)) - a
+            if (sweep && e < 0) e += 360; if (!sweep && e > 0) e -= 360
+            append(Arc2D.Double(mx - r, my - r, 2 * r, 2 * r, -a, -e, Arc2D.OPEN), true)
+        }
     }
 }
 

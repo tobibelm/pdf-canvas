@@ -1,6 +1,7 @@
 package de.belm.pdfcanvas.desktop
 
 import android.content.Context
+import de.belm.pdfcanvas.Dav
 import de.belm.pdfcanvas.DocState
 import de.belm.pdfcanvas.Fonts
 import de.belm.pdfcanvas.NcSecrets
@@ -18,17 +19,18 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 /**
- * Zwei Geräte gegen einen echten WebDAV-Server (lokal, z. B. wsgidav): -PdavUrl=http://127.0.0.1:8098 -PdavRoot=<Ordner auf der Platte>.
+ * Zwei Geräte gegen einen WebDAV-Server: den eingebauten ([Dav]) oder einen echten (z. B. wsgidav): -PdavUrl=http://127.0.0.1:8098 -PdavRoot=<Ordner auf der Platte>.
  * Beide benutzen dieselben Sync-Funktionen wie die Android-App (Nextcloud.kt).
  */
 class CloudSyncTest {
-    private val url = System.getProperty("davUrl")
-    private val root = System.getProperty("davRoot")?.let { File(it) }
     private val tmp: File = Files.createTempDirectory("pdfc-nc").toFile()
+    private val dav by lazy { Dav(File(tmp, "server").apply { mkdirs() }) }
+    private val url: String = System.getProperty("davUrl") ?: dav.url
+    private val root = System.getProperty("davRoot")?.let { File(it) } ?: dav.root
 
     private fun device(name: String): Pair<Context, Store> {
         val c = Context(File(tmp, name)).also { Fonts.init(it) }
-        Nextcloud.save(c, Nextcloud.Config(url!!, "test", "test-pw", "/Uni"))
+        Nextcloud.save(c, Nextcloud.Config(url, "test", "test-pw", "/Uni"))
         return c to Store(c)
     }
     private fun line(x: Float) = Stroke(Tool.PEN, 0xFF0D33BF.toInt()).apply { add(x, 100f, 1.4f); add(x + 40f, 120f, 1.4f) }
@@ -37,8 +39,20 @@ class CloudSyncTest {
     private fun open(c: Context, st: Store, path: String) = CloudSync.open(c, st, "", path).also { CloudSync.syncNotes(it, false) }
     private fun edit(s: DocSession, f: DocState.() -> Unit) { s.doc.f(); s.edits++; s.saveNotes() }
 
+    /** „Diese hier behalten“ für die PDF auf dem Server: Notizen darin, die hier fehlen, bleiben als frühere Fassung. */
+    @Test fun replacedServerPdfIsKeptAsAnEarlierVersion() {
+        NcSecrets.keyFile = File(tmp, "key.bin"); val name = "r-${System.nanoTime()}.pdf"; File(root, "Uni").mkdirs(); val f = File(root, "Uni/$name")
+        PDDocument().use { d -> d.addPage(PDPage()); d.save(f) }
+        val (ca, sa) = device("a"); val a = open(ca, sa, "/Uni/$name"); Nextcloud.chooseMode(ca, a.sha, Nextcloud.Mode.ORIGINAL)
+        edit(a) { page(0).strokes.add(line(10f)) }; CloudSync.pushPdf(a)
+        // ein drittes Gerät schreibt über einen abgeglichenen Ordner direkt in die Datei
+        val (cb, sb) = device("b"); DocSession.open(cb, sb, f).apply { doc.page(0).strokes.add(line(200f)); savePdf(); close() }
+        edit(a) { page(0).strokes.add(line(20f)) }
+        assertEquals(true, assertFailsWith<Nextcloud.Clash> { CloudSync.pushPdf(a) }.pdfOnly); CloudSync.pushPdf(a, true)
+        assertEquals(1, sa.versions(a.sha).count { (_, v) -> 200f in xs(DocState.fromJson(org.json.JSONObject(v.readText()), 1)) }); a.close()
+    }
+
     @Test fun twoDevicesNeverLoseNotes() {
-        if (url == null || root == null) return
         NcSecrets.keyFile = File(tmp, "key.bin")
         val name = "t-${System.nanoTime()}.pdf"
         File(root, "Uni").mkdirs()
@@ -100,7 +114,6 @@ class CloudSyncTest {
 
     /** Fremde Kopie, alter Stand nach Neuerem, „meine behalten“ und unveränderte Notizen: nichts verschwindet still. */
     @Test fun serverCopiesAreNotLostOrReplacedByOlderNotes() {
-        if (url == null || root == null) return
         NcSecrets.keyFile = File(tmp, "key.bin")
         val n = System.nanoTime()
         File(root, "Uni").mkdirs()
@@ -124,8 +137,11 @@ class CloudSyncTest {
             val b = open(cb, sb, "/Uni/u-$n.pdf")
             edit(b) { page(0).strokes.add(line(777f)) }; CloudSync.pushNotes(b)
             edit(a) { page(0).strokes.add(line(30f)) }
-            CloudSync.pushPdf(a, force = true)
+            // (auch „die PDF hier behalten“ ersetzt keine Notizen, die hier niemand kennt)
+            assertEquals(false, assertFailsWith<Nextcloud.Clash> { CloudSync.pushPdf(a, force = true) }.pdfOnly)
+            CloudSync.keepMine(a); CloudSync.pushPdf(a)
             assertEquals(true, sa.versions(a.sha).any { it.second.readText().contains("777") })
+            assertEquals(CloudSync.Sync.ADOPTED, CloudSync.syncNotes(b, false)); assertEquals(setOf(10f, 20f, 30f), xs(b.doc))
             a.close()
 
             // Kopie von jemand anderem im selben Konto: Verknüpfung und Notizen bleiben, deren Datei auch

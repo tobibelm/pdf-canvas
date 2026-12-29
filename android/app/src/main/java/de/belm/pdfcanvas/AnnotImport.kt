@@ -437,7 +437,10 @@ object AnnotImport {
                     if (keep.isNotEmpty()) runCatching { keepFile(ctx, sha).writeText(keep.joinToString("\n")) }
                     else runCatching { keepFile(ctx, sha).delete() }   // sonst blieben alte Einträge stehen (Notiz + Anmerkung doppelt in der PDF)
                     store.backupInk(sha)
-                    store.saveInk(state.toJsonText(store.stampAfter(sha)), sha)
+                    val stamp = store.stampAfter(sha)
+                    store.saveInk(state.toJsonText(stamp), sha)
+                    // vorher keine Notizen: dieser Stand ist nur, was ohnehin in der Datei steht ([PdfTools.missingNotes])
+                    if (ink == null) ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).edit().putLong("annotsIn_$sha", stamp).apply()
                     wrote = true
                 }
                 if (seen == null) {

@@ -35,6 +35,9 @@ object NoteMerge {
 
     fun hasBase(ctx: Context, sha: String) = file(ctx, sha).exists()
 
+    /** Dokument aus der Bibliothek entfernt: wer es neu beginnt, hat mit den alten Ständen nichts gemeinsam – sonst gälte alles von früher als „hier gelöscht“ und verschwände beim nächsten Abgleich überall. */
+    fun dropBases(ctx: Context, sha: String) { file(ctx, sha).delete(); file(ctx, fileKey(sha)).delete() }
+
     /** Schlüssel für den Ausgangsstand der zuletzt gespeicherten PDF (getrennt vom Nextcloud-Stand). */
     fun fileKey(sha: String) = "file-$sha"
 
@@ -42,6 +45,7 @@ object NoteMerge {
 
     private val SEEN = Regex("\"seen\"\\s*:\\s*\\[([^\\]]*)\\],?")
     private val SAVED = Regex("\"saved\"\\s*:\\s*-?\\d+,?")
+    private val LAST_ID = Regex("\"lastId\"\\s*:\\s*\\d+,?")
 
     /** Stempel der Stände, aus denen [o] entstanden ist, samt dem eigenen. */
     fun seen(o: JSONObject): Set<Long> =
@@ -60,8 +64,11 @@ object NoteMerge {
         return b + (if (b.endsWith("{")) "" else ",") + "\"seen\":" + seenJson(s)
     }
 
-    /** Gleiche Notizen (ohne Zeitstempel und Herkunft)? Als Text verglichen; unterscheidet sich nur die Form, gilt es als verschieden – dann wird eben gefragt. */
-    fun sameNotes(a: String, b: String) = a.replace(SAVED, "").replace(SEEN, "") == b.replace(SAVED, "").replace(SEEN, "")
+    /** Gleiche Notizen (ohne Zeitstempel, Herkunft und Seitenzähler)? Als Text verglichen; unterscheidet sich nur die Form, gilt es als verschieden – dann wird eben gefragt. */
+    fun sameNotes(a: String, b: String): Boolean {
+        fun bare(t: String) = t.replace(SAVED, "").replace(SEEN, "").replace(LAST_ID, "")
+        return bare(a) == bare(b)
+    }
 
     /**
      * Stecken die Notizen [remote] aus einer gespeicherten PDF schon in unseren ([mine] = deren Herkunft)? [last]: zuletzt in die Datei gespeicherter
@@ -80,8 +87,11 @@ object NoteMerge {
     fun fileBase(ctx: Context, store: Store, sha: String, remote: String): String? {
         val last = base(ctx, fileKey(sha))
         val seen = seenIn(remote) ?: return last
-        return (sequenceOf(last) + store.versions(sha).asSequence().map { (_, f) -> runCatching { f.readText() }.getOrNull() })
-            .firstOrNull { it != null && inkSavedIn(it) in seen }
+        // auch der Stand hier muss daraus entstanden sein (frühere Fassungen bleiben nach einem Neuanfang liegen); null: ältere App-Version, weiß es nicht
+        val here = store.inkJson(sha)?.let { if (seenIn(it) == null) null else store.seen(sha) }
+        // zuerst der Stand hier selbst: ist die fremde Fassung daraus entstanden, gilt sie genau so, wie sie ist
+        return (sequenceOf(store.inkJson(sha), last) + store.versions(sha).asSequence().map { (_, f) -> runCatching { f.readText() }.getOrNull() })
+            .firstOrNull { it != null && inkSavedIn(it).let { t -> t in seen && (here == null || t in here) } }
     }
 
     /** [pdf]: das Original (Seitengröße, falls ein Gerät eine Seite gedreht hat). Ergebnis als Text; [saved] wird als neuer Stand eingetragen (am Ende, wo [Store.inkSavedAt] ihn sucht). */
@@ -111,7 +121,7 @@ object NoteMerge {
         }.map { it.getInt("id") }
         if (clash.isNotEmpty()) {
             val lp0 = l.optJSONObject("pages") ?: JSONObject()
-            var next = (lIds + bIds + rl.map { it.getInt("id") } + lp0.keys().asSequence().mapNotNull { it.toIntOrNull() } +
+            var next = (lIds + bIds + rl.map { it.getInt("id") } + l.optInt("lastId") + r.optInt("lastId") + lp0.keys().asSequence().mapNotNull { it.toIntOrNull() } +
                 rp.keys().asSequence().mapNotNull { it.toIntOrNull() }).maxOrNull()?.plus(1) ?: count
             val map = clash.associateWith { next++ }
             rl = rl.map { o -> map[o.getInt("id")]?.let { n -> JSONObject(o.toString()).put("id", n) } ?: o }
@@ -127,19 +137,36 @@ object NoteMerge {
             }
         }
 
-        // Dieselbe Seite auf einem Gerät gedreht, auf dem anderen beschrieben: es gilt die gedrehte Seite; was das andere Gerät
-        // dort neu geschrieben hat, dreht mit (sonst läge es falsch oder außerhalb der Seite)
+        // Seitengröße, wie angezeigt (nur gelesen, wenn gebraucht); null: unbekannt
+        val sizes by lazy { runCatching {
+            com.tom_roush.pdfbox.pdmodel.PDDocument.load(pdf!!).use { d -> d.pages.map { p -> val c = p.cropBox; if (p.rotation % 180 != 0) c.height to c.width else c.width to c.height } }
+        }.getOrNull() }
+        fun size(ref: JSONObject?) = if (ref == null) null else if (ref.optInt("src") < 0) ref.optDouble("w").toFloat() to ref.optDouble("h").toFloat()
+            else sizes?.getOrNull(ref.optInt("src"))?.let { (x, y) -> if (ref.optInt("rot") % 180 != 0) y to x else x to y }
+
+        // Dieselbe Seite auf einem Gerät gedreht, auf dem anderen beschrieben: es gilt die gedrehte Seite; alle drei Fassungen in ihre Lage
+        // bringen und dann zusammenführen wie sonst (sonst läge das Neue falsch oder außerhalb der Seite, und Gelöschtes käme zurück)
         val turned = HashMap<Int, JSONObject>(); val taken = HashMap<String, JSONObject>()
         val rlById = rl.associateBy { it.getInt("id") }; val blById = bl.associateBy { it.getInt("id") }
         for ((id, lo) in llById) {
             val ro = rlById[id] ?: continue
-            if (facing(lo) == facing(ro)) continue
+            val bo = if (b != null) blById[id] else null
+            val apart = facing(lo) != facing(ro)
+            if (!apart && (bo == null || facing(bo) == facing(lo))) continue
+            val theirsWins = apart && bo != null && facing(bo) == facing(lo)
+            val to = if (theirsWins) ro else lo
+            if (apart) turned[id] = to
             val k = id.toString()
-            val mine = lpAll.optJSONObject(k) ?: JSONObject(); val theirs = rp.optJSONObject(k) ?: JSONObject()
-            val theirsWins = b != null && blById[id]?.let { facing(it) } == facing(lo)
-            turned[id] = if (theirsWins) ro else lo
-            taken[k] = if (theirsWins) addTurned(theirs, ro, mine, lo, b.optJSONObject("pages")?.optJSONObject(k), pdf)
-                else addTurned(mine, lo, theirs, ro, b?.optJSONObject("pages")?.optJSONObject(k), pdf)
+            val mine = turned(lpAll.optJSONObject(k) ?: JSONObject(), lo, to, size(lo)); val theirs = turned(rp.optJSONObject(k) ?: JSONObject(), ro, to, size(ro))
+            val before = b?.optJSONObject("pages")?.optJSONObject(k)?.let { if (bo == null) null else turned(it, bo, to, size(bo)) }
+            // Rand und Papier wie auf der gedrehten Seite, gleiche Elemente in gleicher Schreibweise
+            val win = if (theirsWins) theirs else mine; val other = if (theirsWins) mine else theirs
+            for (o in listOfNotNull(other, before)) { for (m in MARGINS + "paper" + "sides") win.opt(m)?.let { o.put(m, it) } ?: o.remove(m); align(o, win) }
+            before?.let { align(it, other) }
+            val pg = mergePage(before, mine, theirs)
+            // stand das Neue im Rand, braucht die gedrehte Seite ihn auch
+            if (size(to) != null) needs(pg, size(to)).forEach { (m, n) -> if (n > pg.optDouble(m, 0.0)) pg.put(m, r2(n)) }
+            taken[k] = pg
         }
 
         // Seiteninhalte
@@ -156,7 +183,12 @@ object NoteMerge {
             if (b != null && ro == null && id !in rLay && lo != null && !same(lo, bo)) { pages.put(id, lo); continue }
             if (b != null && lo == null && id !in lLay && ro != null && !same(ro, bo)) { pages.put(id, ro); continue }
             // fehlt eine Seite auf einem Gerät, ist sie dort leer (alles darauf gelöscht)
-            pages.put(id, mergePage(bo, lo ?: JSONObject(), ro ?: JSONObject()))
+            val pg = mergePage(bo, lo ?: JSONObject(), ro ?: JSONObject())
+            // ein Gerät hat in den Rand geschrieben, das andere ihn eingefahren oder nie gehabt: der breitere gilt, sonst läge die Notiz unsichtbar neben der Seite
+            fun most(k: String) = maxOf(lo?.optDouble(k, 0.0) ?: 0.0, ro?.optDouble(k, 0.0) ?: 0.0)
+            if (MARGINS.any { pg.optDouble(it, 0.0) < most(it) }) id.toIntOrNull().let { i -> needs(pg, size(llById[i] ?: rlById[i])) }
+                .forEach { (k, n) -> if (n > pg.optDouble(k, 0.0) + 0.5) most(k).let { if (it > 0) pg.put(k, it) } }
+            pages.put(id, pg)
         }
         for ((id, pg) in taken) pages.put(id, pg)
         out.put("pages", pages)
@@ -189,6 +221,9 @@ object NoteMerge {
         // Papier, Eigenschaften: wer geändert hat, gewinnt
         for (k in listOf("paper", "meta", "annots", "canvas")) pick(b, l, r, k)?.let { out.put(k, it) } ?: out.remove(k)
         out.put("pageCount", count)
+        // vergebene Seitennummern bleiben vergeben (siehe DocState.nextId)
+        val last = (lIds + bIds + rl.map { it.getInt("id") } + l.optInt("lastId") + r.optInt("lastId")).maxOrNull() ?: 0
+        if (last >= count && layout.none { it.getInt("id") >= last }) out.put("lastId", last) else out.remove("lastId")
         out.put("seen", seenJson(seen(l) + seen(r)))
 
         out.remove("saved")
@@ -249,37 +284,43 @@ object NoteMerge {
     /** Lage einer Seite: Drehung, bei eingefügten Seiten hoch/quer. Unterscheidet sie sich, passen die Koordinaten nicht zusammen. */
     private fun facing(o: JSONObject) = if (o.optInt("src") >= 0) "${o.optInt("rot")}" else "${o.optDouble("w")}x${o.optDouble("h")}"
 
-    /** Seite [win] (Lage [winRef]) plus alles, was auf [other] (Lage [ref]) gegenüber [base] neu ist – in die Lage von [win] gedreht. */
-    private fun addTurned(win: JSONObject, winRef: JSONObject, other: JSONObject, ref: JSONObject, base: JSONObject?, pdf: File?): JSONObject {
-        val new = JSONObject(); var any = false
-        for (k in LISTS) {
-            val seen = keys(base?.optJSONArray(k)).toMutableList()
-            val a = other.optJSONArray(k) ?: continue
-            val add = JSONArray()
-            for (i in 0 until a.length()) if (!seen.remove(a.get(i).toString())) { add.put(a.get(i)); any = true }
-            new.put(k, add)
-        }
-        if (!any) return win
-        fun ink(o: JSONObject) = DocState.fromJson(JSONObject().put("sha256", "").put("pages", JSONObject().put("0", o)), 1)
-        val d = ink(new); val add = d.page(0)
-        val rot = ref.optInt("rot")
-        // Größe wie angezeigt
-        var (w, h) = if (ref.getInt("src") < 0) ref.optDouble("w").toFloat() to ref.optDouble("h").toFloat()
-            else pdfSize(pdf, ref.getInt("src"))?.let { (x, y) -> if (rot % 180 != 0) y to x else x to y } ?: return mergePage(null, win, new)
-        val turns = if (ref.getInt("src") < 0) 1 else ((winRef.optInt("rot") - rot + 360) % 360) / 90
-        repeat(turns) { add.turn(w, h); val t = w; w = h; h = t }
-        val out = ink(win); val pg = out.page(0)
-        pg.strokes.addAll(add.strokes); pg.texts.addAll(add.texts); pg.highlights.addAll(add.highlights); pg.images.addAll(add.images); pg.links.addAll(add.links)
-        // stand das Neue im Rand, braucht die gedrehte Seite ihn auch
-        pg.contentBounds()?.let { c ->
-            pg.marginL = maxOf(pg.marginL, -c.left); pg.marginT = maxOf(pg.marginT, -c.top); pg.marginPt = maxOf(pg.marginPt, c.right - w); pg.marginB = maxOf(pg.marginB, c.bottom - h)
-        }
-        return out.pageJson(0)
+    private val MARGINS = listOf("ml", "mt", "margin", "mb")
+
+    private fun ink(o: JSONObject) = DocState.fromJson(JSONObject().put("sha256", "").put("pages", JSONObject().put("0", o)), 1)
+
+    /** So viel Rand braucht der Inhalt von [pg] je Seite; [s]: Seitengröße (unbekannt: rechts und unten so viel wie möglich). */
+    private fun needs(pg: JSONObject, s: Pair<Float, Float>?): Map<String, Float> {
+        val c = ink(pg).page(0).contentBounds() ?: return emptyMap()
+        return MARGINS.zip(listOf(-c.left, -c.top, s?.let { c.right - it.first } ?: Float.MAX_VALUE, s?.let { c.bottom - it.second } ?: Float.MAX_VALUE)).toMap()
     }
 
-    private fun pdfSize(pdf: File?, src: Int): Pair<Float, Float>? = runCatching {
-        com.tom_roush.pdfbox.pdmodel.PDDocument.load(pdf!!).use { d -> d.getPage(src).let { p -> val c = p.cropBox; if (p.rotation % 180 != 0) c.height to c.width else c.width to c.height } }
-    }.getOrNull()
+    /** Gleich bis auf Rundung? Beim Drehen zählt die Seitengröße, und die ist je Gerät bis zu 1 pt verschieden. */
+    private fun near(a: Any?, b: Any?): Boolean = when {
+        a is JSONObject && b is JSONObject -> a.length() == b.length() && a.keys().asSequence().all { near(a.get(it), b.opt(it)) }
+        a is JSONArray && b is JSONArray -> a.length() == b.length() && (0 until a.length()).all { near(a.get(it), b.get(it)) }
+        a is Number && b is Number -> kotlin.math.abs(a.toDouble() - b.toDouble()) <= 1.5
+        else -> a == b
+    }
+
+    /** Seite [pg] (Lage [from], Größe [size]) in die Lage von [to] gedreht; Größe unbekannt: wie sie ist. */
+    private fun turned(pg: JSONObject, from: JSONObject, to: JSONObject, size: Pair<Float, Float>?): JSONObject {
+        if (facing(from) == facing(to) || size == null) return JSONObject(pg.toString())
+        val d = ink(pg); var (w, h) = size
+        repeat(if (from.getInt("src") < 0) 1 else ((to.optInt("rot") - from.optInt("rot") + 360) % 360) / 90) { d.page(0).turn(w, h); val t = w; w = h; h = t }
+        return d.pageJson(0)
+    }
+
+    /** Was in [pg] bis auf Rundung einem Element aus [model] gleicht, bekommt dessen Schreibweise (zusammengeführt wird nach dem Text). */
+    private fun align(pg: JSONObject, model: JSONObject) {
+        for (k in LISTS) {
+            val a = pg.optJSONArray(k) ?: continue
+            val free = model.optJSONArray(k)?.let { m -> (0 until m.length()).map { m.get(it) } }.orEmpty().toMutableList()
+            for (exact in listOf(true, false)) for (i in 0 until a.length()) {
+                val at = free.indexOfFirst { if (exact) it.toString() == a.get(i).toString() else near(it, a.get(i)) }
+                if (at >= 0) a.put(i, free.removeAt(at))
+            }
+        }
+    }
 
     private fun same(a: Any?, b: Any?) = (a?.toString() ?: "") == (b?.toString() ?: "")
 

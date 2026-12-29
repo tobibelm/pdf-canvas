@@ -3,7 +3,9 @@ package de.belm.pdfcanvas
 import android.content.Context
 import android.graphics.Color
 import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.cos.COSFloat
+import com.tom_roush.pdfbox.cos.COSNumber
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationMarkup
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
@@ -233,19 +235,12 @@ object PdfExporter {
         add(cat); add(doc.documentInformation.cosObject)
         add(deref(cat.getItem(COSName.NAMES)))
         // Lesezeichen: Wurzel und alle Einträge (beim Anhängen ändern sich Verweise am bisher letzten)
-        fun outline(node: COSDictionary?, depth: Int) {
-            var n = node; var guard = 0
-            while (n != null && guard++ < 100_000) {
-                add(n)
-                if (depth < 64) outline(deref(n.getItem(COSName.FIRST)) as? COSDictionary, depth + 1)
-                n = deref(n.getItem(COSName.NEXT)) as? COSDictionary
-            }
-        }
-        (deref(cat.getItem(COSName.OUTLINES)) as? COSDictionary)?.let { add(it); outline(deref(it.getItem(COSName.FIRST)) as? COSDictionary, 0) }
+        add(deref(cat.getItem(COSName.OUTLINES))); titles(doc).keys.forEach(::add)
         // Seitenbaum
+        val seen = HashSet<COSDictionary>()
         fun tree(node: COSDictionary, depth: Int) {
             add(node)
-            if (depth > 64) return
+            if (depth > 64 || !seen.add(node)) return
             node.getItem(COSName.KIDS).let { k -> if (k is com.tom_roush.pdfbox.cos.COSObject && k.getObject() is COSArray) node.setItem(COSName.KIDS, k.getObject()) }
             (deref(node.getItem(COSName.KIDS)) as? COSArray)?.let { kids -> for (k in kids) (deref(k) as? COSDictionary)?.let { tree(it, depth + 1) } }
         }
@@ -265,10 +260,52 @@ object PdfExporter {
         return out
     }
 
+    /**
+     * Sprungziele, die eine Seitennummer nennen (schreibt z. B. wkhtmltopdf), auf die Seite selbst zeigen lassen: Sobald Seiten verschoben,
+     * eingefügt oder entfernt werden oder ein Dokument davor kommt, träfe die Nummer eine andere. Liefert die geänderten Objekte ([changedObjects]).
+     */
+    internal fun pinTargets(doc: PDDocument): Set<COSDictionary> {
+        val out = HashSet<COSDictionary>(); val pages = doc.pages.map { it.cosObject }; val cat = doc.documentCatalog.cosObject
+        /** [x]: [Seite, /Art, …], dasselbe unter /D oder eine Aktion (GoToR springt in eine fremde Datei: bleibt). */
+        fun pin(x: COSBase?): Boolean {
+            val d = x as? COSDictionary; if (d != null && d.containsKey(COSName.S) && d.getNameAsString(COSName.S) != "GoTo") return false
+            val a = (if (d != null) d.getDictionaryObject(COSName.D) else x) as? COSArray ?: return false
+            val page = (if (a.size() > 1) a.getObject(0) as? COSNumber else null)?.let { pages.getOrNull(it.intValue()) } ?: return false
+            a.set(0, page); d?.let { it.setItem(COSName.D, a); out.add(it) }; return true
+        }
+        fun entry(d: COSDictionary, k: COSName) { val v = d.getDictionaryObject(k); if (pin(v)) { d.setItem(k, v); out.add(d) } }
+        val seen = HashSet<COSDictionary>()
+        fun names(n: COSDictionary, depth: Int) {
+            if (!seen.add(n)) return
+            (n.getDictionaryObject(COSName.NAMES) as? COSArray)?.let { a -> for (i in 1 until a.size() step 2) { val v = a.getObject(i); if (pin(v)) { a.set(i, v); n.setItem(COSName.NAMES, a); out.add(n) } } }
+            if (depth < 32) (n.getDictionaryObject(COSName.KIDS) as? COSArray)?.let { a -> for (i in 0 until a.size()) (a.getObject(i) as? COSDictionary)?.let { names(it, depth + 1) } }
+        }
+        for (t in titles(doc).keys) { entry(t, COSName.DEST); entry(t, COSName.A) }
+        for (p in pages) (p.getDictionaryObject(COSName.ANNOTS) as? COSArray)?.let { a -> for (i in 0 until a.size()) (a.getObject(i) as? COSDictionary)?.let { entry(it, COSName.DEST); entry(it, COSName.A) } }
+        (cat.getDictionaryObject(COSName.DESTS) as? COSDictionary)?.let { d -> d.keySet().toList().forEach { entry(d, it) } }
+        ((cat.getDictionaryObject(COSName.NAMES) as? COSDictionary)?.getDictionaryObject(COSName.DESTS) as? COSDictionary)?.let { names(it, 0) }
+        entry(cat, COSName.OPEN_ACTION)
+        return out
+    }
+
+    /** Alle Einträge des Inhaltsverzeichnisses der Reihe nach mit ihrer Tiefe, auch aus beschädigten (im Kreis verketteten). */
+    internal fun titles(doc: PDDocument): Map<COSDictionary, Int> {
+        val out = LinkedHashMap<COSDictionary, Int>()
+        fun walk(first: COSDictionary?, depth: Int) {
+            var n = first
+            while (n != null && n !in out) { out[n] = depth; if (depth < 64) walk(n.getDictionaryObject(COSName.FIRST) as? COSDictionary, depth + 1); n = n.getDictionaryObject(COSName.NEXT) as? COSDictionary }
+        }
+        walk((doc.documentCatalog.cosObject.getDictionaryObject(COSName.OUTLINES) as? COSDictionary)?.getDictionaryObject(COSName.FIRST) as? COSDictionary, 0)
+        return out
+    }
+
     /** Nur die Seiten [want] behalten. */
     internal fun keepPages(doc: PDDocument, want: Set<Int>) {
+        pinTargets(doc)
         val all = (0 until doc.numberOfPages).map { doc.getPage(it) }
         for (i in all.indices.reversed()) if (i !in want) doc.removePage(i)
+        // Seitennamen („iv“, „12“) sind durchgezählt: sie gehörten jetzt zu anderen Seiten
+        if (want.size < all.size) doc.documentCatalog.cosObject.removeItem(COSName.PAGE_LABELS)
         emptyRemoved(doc, all)
     }
 
@@ -285,11 +322,12 @@ object PdfExporter {
             fun boxes(pages: Set<COSDictionary>) = pages.flatMapTo(HashSet()) { p -> (p.getDictionaryObject(COSName.ANNOTS) as? COSArray)?.let { a -> (0 until a.size()).mapNotNull { a.getObject(it) } }.orEmpty() }
             val lost = boxes(gone); lost.removeAll(boxes(kept))
             /** Felder ohne übrig gebliebenes Kästchen herausnehmen. */
+            val seen = HashSet<COSDictionary>()
             fun prune(a: COSArray, depth: Int) {
                 for (i in a.size() - 1 downTo 0) {
                     val f = a.getObject(i) as? COSDictionary ?: continue
                     val kids = f.getDictionaryObject(COSName.KIDS) as? COSArray
-                    if (kids != null && depth < 32) prune(kids, depth + 1)
+                    if (kids != null && depth < 32 && seen.add(f)) prune(kids, depth + 1)
                     if (if (kids != null) kids.size() == 0 else f in lost) { a.remove(i); lost.add(f) }
                 }
             }
@@ -355,10 +393,11 @@ object PdfExporter {
     }
 
     /** Alle Anhänge eines Namensbaums, auch aus Unterknoten (kids) beliebiger Tiefe. */
-    private fun attachments(node: PDNameTreeNode<PDComplexFileSpecification>, depth: Int = 0): HashMap<String, PDComplexFileSpecification> {
+    private fun attachments(node: PDNameTreeNode<PDComplexFileSpecification>, depth: Int = 0, seen: HashSet<COSDictionary> = HashSet()): HashMap<String, PDComplexFileSpecification> {
         val out = HashMap<String, PDComplexFileSpecification>()
+        if (!seen.add(node.cosObject)) return out
         runCatching { node.names?.let { out.putAll(it) } }
-        if (depth < 16) runCatching { node.kids?.forEach { k -> out.putAll(attachments(k, depth + 1)) } }
+        if (depth < 16) runCatching { node.kids?.forEach { k -> out.putAll(attachments(k, depth + 1, seen)) } }
         return out
     }
 
@@ -434,6 +473,15 @@ object PdfExporter {
         return true
     }
 
+    /** Manche PDF nennt dieselbe Seite mehrmals. Jede Nennung wird eine eigene Seite – sonst stünden die Notizen der einen auf allen. */
+    private fun untwin(node: COSDictionary, seen: HashSet<COSDictionary> = HashSet()) {
+        val kids = node.getDictionaryObject(COSName.KIDS) as? COSArray ?: return
+        for (i in 0 until kids.size()) {
+            val k = kids.getObject(i) as? COSDictionary ?: continue
+            if (seen.add(k)) untwin(k, seen) else if (!k.containsKey(COSName.KIDS)) kids.set(i, COSDictionary(k).also { it.setItem(COSName.PARENT, node) })
+        }
+    }
+
     /** Eine Fassung schreiben; inkrementell null, wenn es dafür nicht geht (verschlüsseltes Skript). */
     private fun build(ctx: Context, src: File, state: DocState, tmp: File, opt: Options, incremental: Boolean): Result? {
         var widened = 0
@@ -448,6 +496,7 @@ object PdfExporter {
             if (incremental && doc.isEncrypted) return null
             // Skripte mit "Bearbeiten verboten"-Flag (nur Owner-Passwort) dürfen wir als Kopie trotzdem beschreiben
             if (doc.isEncrypted) doc.isAllSecurityToBeRemoved = true
+            untwin(doc.pages.cosObject)
             // umgewandelte fremde Anmerkungen stehen als Notizen im Dokument – in der PDF wären sie sonst doppelt
             if (state.annots) AnnotImport.strip(doc, AnnotImport.keepKeys(ctx, state.sha))
             if (opt.flatten) AnnotImport.flatten(doc, all = true)
@@ -459,12 +508,18 @@ object PdfExporter {
                 if (c.getItem(COSName.CROP_BOX) == null) page.cropBox = page.cropBox
                 if (c.getItem(COSName.ROTATE) == null && page.rotation != 0) page.rotation = page.rotation
                 if (c.getItem(COSName.RESOURCES) == null) page.resources?.let { c.setItem(COSName.RESOURCES, it.cosObject) }
+                // eigene Listen: teilen sich zwei Seiten eine, stünde Geschriebenes sonst auf beiden. (Was unter den Anmerkungen keine ist, ließe das Speichern scheitern)
+                for (k in listOf(COSName.ANNOTS, COSName.CONTENTS)) (c.getDictionaryObject(k) as? COSArray)?.let { l ->
+                    c.setItem(k, COSArray().apply { for (i in 0 until l.size()) if (k == COSName.CONTENTS || l.getObject(i) is COSDictionary) add(l.get(i)) })
+                }
             }
             val fonts = DocFonts(doc, ctx)
             val now = Calendar.getInstance()
             // Seitenfolge anwenden: gelöschte fehlen, eingefügte sind neu, gedrehte bekommen /Rotate
             val forms = HashMap<String, PDFormXObject>()
+            var pinned = emptySet<COSDictionary>()
             if (state.layoutChanged()) {
+                pinned = pinTargets(doc)
                 val originals = (0 until doc.numberOfPages).map { doc.getPage(it) }
                 originals.forEach { doc.removePage(it) }
                 for (ref in state.layout) {
@@ -502,8 +557,9 @@ object PdfExporter {
             // Teil-Export: alle anderen Seiten weg (spart Schreiben, Speichern und Weiterverarbeiten)
             opt.onlyPages?.let { keepPages(doc, it) }
             // Herkunft merken: überschreibt man damit das Original, findet die App beim nächsten Öffnen
-            // das saubere Original (statt die Notizen doppelt – einmal fest, einmal bearbeitbar – zu zeigen)
-            doc.documentInformation.setCustomMetadataValue(SOURCE_KEY, state.sha)
+            // das saubere Original (statt die Notizen doppelt – einmal fest, einmal bearbeitbar – zu zeigen).
+            // Einzelne Seiten sind ein eigenes Dokument: sonst öffnete sich statt des Auszugs das ganze Skript
+            if (opt.onlyPages == null) doc.documentInformation.setCustomMetadataValue(SOURCE_KEY, state.sha) else forget(doc)
             state.meta?.let { m ->
                 val info = doc.documentInformation
                 m["title"]?.let { info.title = it.ifBlank { null } }
@@ -511,15 +567,15 @@ object PdfExporter {
                 m["subject"]?.let { info.subject = it.ifBlank { null } }
                 m["keywords"]?.let { info.keywords = it.ifBlank { null } }
             }
-            if (opt.embed) bookmarks(doc, state, opt.onlyPages)
+            bookmarks(doc, state, opt.onlyPages)
             pageCount = doc.numberOfPages
-            val manifest = JSONObject().put("v", 1).put("n", doc.numberOfPages).put("pages", marks).toString()
+            val manifest = JSONObject().put("v", 1).put("n", doc.numberOfPages).put("pages", marks).put("form", AnnotSync.form(doc)).toString()
             if (incremental) {
                 doc.documentInformation.setCustomMetadataValue(BASE_KEY, src.length().toString())
                 embed(doc, src, state, opt.imgDir, now, manifest, opt.saved, opt.notesJson, withOriginal = false)
                 // das normale Speichern bettet die Schrift (nur benutzte Zeichen) beim Schreiben ein – inkrementell nicht
                 fonts.subsetAll()
-                tmp.outputStream().buffered().use { doc.saveIncremental(it, changedObjects(doc)) }
+                tmp.outputStream().buffered().use { doc.saveIncremental(it, changedObjects(doc) + pinned.onEach { d -> d.isNeedToBeUpdated = true }) }
             } else {
                 if (opt.embed) embed(doc, src, state, opt.imgDir, now, manifest, opt.saved, opt.notesJson, withOriginal = true)
                 doc.save(tmp)

@@ -2,7 +2,10 @@ package de.belm.pdfcanvas
 
 import android.graphics.Color
 import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSBase
+import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSString
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation
@@ -38,17 +41,32 @@ object AnnotSync {
 
     private fun r2s(v: Float) = (Math.round(v * 100) / 100.0).toString()
 
-    /** Kennzeichen der fremden Anmerkungen einer Seite (Name und Lage) – damit sie später nicht als „neu“ gelten. */
+    /** Kennzeichen der fremden Anmerkungen einer Seite (Name und Lage) – damit sie später nicht als „neu“ gelten. Bei Formularfeldern zählt der Inhalt: [form]. */
     fun prints(page: PDPage): List<String> {
         val out = ArrayList<String>()
         for (a in AnnotImport.annots(page)) {
-            val sub = a.subtype ?: continue
-            if (sub == "Link" || sub == "Widget" || sub == "Popup") continue
+            val sub = a.subtype?.takeIf { it != "Widget" } ?: continue
             a.annotationName?.takeIf { it.isNotEmpty() }?.let { out.add("nm:$it") }
             a.rectangle?.let { r -> out.add("g:$sub@${r2s(r.lowerLeftX)},${r2s(r.lowerLeftY)},${r2s(r.upperRightX)},${r2s(r.upperRightY)}") }
         }
         return out
     }
+
+    /** Formularfelder mit dem, was darin steht. (Name und Wert stehen am Feld oder an einem darüber.) */
+    private fun fields(doc: PDDocument): List<Pair<String, String>> = doc.pages.flatMap { AnnotImport.annots(it) }.filter { it.subtype == "Widget" }.map { a ->
+        fun text(b: COSBase?): String = when (b) {
+            null -> ""
+            is COSString -> b.string
+            is COSName -> b.name.takeIf { it != "Off" }.orEmpty()
+            is COSArray -> (0 until b.size()).joinToString { text(b.getObject(it)) }
+            else -> "?"
+        }
+        val up = generateSequence(a.cosObject) { it.getDictionaryObject(COSName.PARENT) as? COSDictionary }.take(32).toList()
+        up.joinToString(".") { text(it.getDictionaryObject(COSName.T)) } to text(up.firstNotNullOfOrNull { it.getDictionaryObject(COSName.V) })
+    }
+
+    /** Der Inhalt der Formularfelder als eine Zahl: anderswo ausgefüllt, ginge er beim Überschreiben verloren. */
+    fun form(doc: PDDocument): Int = fields(doc).map { (name, value) -> "$name=$value" }.sorted().hashCode()
 
     private class Known(list: List<String>) {
         private val names = HashSet<String>()
@@ -90,6 +108,10 @@ object AnnotSync {
         if (emb.layout.size != doc.numberOfPages) return null
         val out = HashMap<Int, PageChanges>()
         var owned = 0; var missing = 0; var fresh = 0; var kept = 0
+        // bis 0.46 stand im Anhang nichts über Links und Formularfelder: unbekannte Links sind dann kein Zeichen, dass jemand etwas dazugeschrieben hat
+        val full = man.has("form")
+        // eigene Anmerkungen, die (auch) auf einer anderen Seite liegen, und alle, die auf ihrer liegen
+        val strays = HashSet<String>(); val home = HashSet<String>()
         for ((pos, ref) in emb.layout.withIndex()) {
             val page = doc.getPage(pos)
             val entry = mp.optJSONObject(ref.id.toString())
@@ -105,15 +127,20 @@ object AnnotSync {
             val ox = pg.marginL; val oy = pg.marginT
             val ch = PageChanges()
             val ownSet = own.toHashSet()
-            val mine = HashMap<String, PDAnnotation>()
+            val mine = HashMap<String, PDAnnotation>(); var mixed = false
             for (a in list) {
                 val nm = a.annotationName ?: continue
                 // eigene Link-Anmerkungen gehören nicht zum Abgleich der Notizen (und stehen nicht im Manifest)
                 if (nm.startsWith(PdfExporter.LINK_PREFIX)) continue
                 // eine eigene Anmerkung einer anderen Seite liegt hier: Seiten wurden im anderen Programm umsortiert
-                if (nm.startsWith(PREFIX) && nm !in ownSet) return null
-                if (nm in ownSet && nm !in mine) mine[nm] = a
+                // (außer, das Original brachte sie schon mit: es war selbst einmal mit PDF Canvas gespeichert. Oder zwei Seiten teilten sich
+                // eine Liste: dann schrieb die App bis 0.46 die Notizen beider auf beide)
+                if (nm.startsWith(PREFIX) && nm !in ownSet && !known.has(a)) { if (full) return null; strays += nm; mixed = true; continue }
+                // (heißt eine aus dem Original genauso, ist die eigene die hintere)
+                if (nm in ownSet && (nm !in mine || known.has(a))) mine[nm] = a
             }
+            if (mixed && mine.size < ownSet.size) return null
+            home += mine.keys
             val head = "$PREFIX${ref.id}-"
             for (nm in own) {
                 if (!nm.startsWith(head) || nm.length < head.length + 2) return null
@@ -148,8 +175,13 @@ object AnnotSync {
             for (a in list) {
                 val nm = a.annotationName
                 if (nm != null && nm.startsWith(PdfExporter.LINK_PREFIX)) continue   // Links werden nie zu Notizen
-                if (nm != null && mine[nm] === a) continue
+                if (nm != null && (mine[nm] === a || nm in strays)) continue
                 if (known.has(a)) continue
+                when (a.subtype) {
+                    // ohne Art gibt es nichts zu sehen, ein Popup gehört zu einem Kommentar, der selbst zählt, Felder: siehe unten
+                    null, "Popup", "Widget" -> continue
+                    "Link" -> { if (full && a.rectangle != null) kept++; continue }
+                }
                 if (AnnotImport.mode(a, rot) != AnnotImport.CONVERT) { kept++; continue }
                 val found = AnnotImport.Found()
                 runCatching { AnnotImport.convert(a, f, found) }
@@ -161,6 +193,8 @@ object AnnotSync {
             }
             if (!ch.isEmpty) out[ref.id] = ch
         }
+        if (!home.containsAll(strays)) return null
+        if (if (full) man.optInt("form") != form(doc) else fields(doc).any { it.second.isNotEmpty() }) kept++
         // alle Anmerkungen weg und nichts Neues: das war kein Löschen von Hand, sondern ein Programm, das Anmerkungen
         // fest einzeichnet oder verwirft – die Notizen dann auf keinen Fall leeren
         // (auch bei wenigen: lieber eine von Hand gelöschte Anmerkung behalten als Notizen verlieren)

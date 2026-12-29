@@ -51,7 +51,7 @@ class DialogShotTest {
             shot { Features.goTo(w, v) }; shot { Features.search(w, v) }
             shot { Features.graph(w, v) }; shot { Features.table(w, v) }; shot { Features.pickPaper(w) }
             shot { Features.export(w, ctx, s, "Beispiel") {} }; shot { Features.versions(w, s) {} }
-            shot { CloudDialogs.login(w, ctx) }; shot { TrashDialog.show(w, Store(ctx)) {} }
+            shot { CloudDialogs.login(w, ctx) }; shot { TrashDialog.show(w, ctx, Store(ctx)) {} }
             shot { w.newNotebook() }; shot { w.marginsDialog(v) }
             shot { w.calcWindow().apply { calc("3*4+1/3"); isVisible = true } }
             sheet("dialogs$sfx", shots); shots.clear()

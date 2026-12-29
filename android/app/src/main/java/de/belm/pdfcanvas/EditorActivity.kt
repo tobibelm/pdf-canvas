@@ -49,6 +49,8 @@ class EditorActivity : Activity() {
         @Volatile var lastSha: String? = null
         /** Wird gerade durch die Fassung vom Server ersetzt: nichts mehr von dieser Sitzung speichern oder hochladen. */
         @Volatile var superseded = false
+        /** Nicht mehr im Fenster (Tab gewechselt, Editor geschlossen, neu geladen): ein noch laufender Abgleich fasst die Notizen nicht mehr an. */
+        @Volatile var gone = false
         /** In dieser Sitzung etwas geändert? (nur dann fragt das Schließen) */
         var changed = false
         /** Zählt jede Änderung: PDF gilt nur als aktuell, wenn seit dem Export-Schnappschuss nichts dazukam. */
@@ -498,8 +500,12 @@ class EditorActivity : Activity() {
     /** Nextcloud-Skript, bei dem schon feststeht, ob Original oder Kopie. */
     internal fun ncReady(sha: String) = ncLinked(sha) && Nextcloud.link(this, sha)?.mode != null
     internal fun hasTarget(sha: String) = target(sha) != null || ncReady(sha)
-    /** Kennung des jetzigen Speicherziels (Datei und/oder WebDAV-Datei). */
+    /** Kennung des jetzigen Speicherziels (Datei und/oder WebDAV-Datei); so merkte sich die App bis 0.45 fremde Kommentare, siehe [foreignKept]. */
     internal fun targetId(sha: String) = (store.recent(sha)?.exportUri ?: "") + "|" + (Nextcloud.link(this, sha)?.let { it.acc + ":" + (it.target ?: "") } ?: "")
+    /** Notizen aus der Datei, die gerade geöffnet wird, wenn es andere sind als hier: gefragt wird, sobald das Dokument da ist (nur im Lade-Thread). */
+    internal var otherNotes: String? = null
+    /** Stand der Datei, die gerade geöffnet wird, wenn ein anderes Programm sie umgebaut hat und noch nicht danach gefragt wurde ([askRebuilt]; nur im Lade-Thread). */
+    internal var rebuilt: String? = null
     /** Kollision gemeldet, Antwort steht aus: so lange nicht automatisch speichern. */
     internal val clashPending = HashSet<String>()
     internal val sessions get() = panes.mapNotNull { it.s }
@@ -923,8 +929,6 @@ class EditorActivity : Activity() {
                     }
                     store.takePermission(uri, write = true)
                     store.recent(sha)?.let { store.touchRecent(it.uri, it.name, sha, uri.toString()) }
-                    // neues Speicherziel: die Warnung zur alten, woanders umgebauten Datei gilt nicht mehr
-                    prefs.edit().remove("foreignPages_$sha").apply()
                     // die neue Datei ist noch leer: bis sie geschrieben ist, als ungespeichert führen
                     setPdfDirty(sha, true)
                     val live = sessions.firstOrNull { it.sha == sha }
@@ -984,6 +988,9 @@ class EditorActivity : Activity() {
     override fun finish() {
         // die Bibliothek hat den Editor geholt, liegt aber nicht (mehr) darunter: dorthin zurück statt aus der App
         if (isTaskRoot && (intent.action != Intent.ACTION_VIEW || toLibrary)) runCatching { startActivity(Intent(this, LibraryActivity::class.java)) }
+        awaitingResult = false   // (setzt auch das startActivity eben) – hier geht es wirklich hinaus: onPause speichert, was noch aussteht
+        // gleich wieder geöffnet, liest ein neuer Editor den Stand von jetzt
+        panes.forEach { it.s?.gone = true }
         super.finish()
     }
 
@@ -1326,7 +1333,7 @@ class EditorActivity : Activity() {
         MathAssist.chip?.dismiss(); MathAssist.chip = null; MathAssist.pending = null
         // geplante Notizen-Uploads, PDF-Termine usw. verwerfen: io nimmt danach nichts mehr an
         main.removeCallbacksAndMessages(null)
-        for (p in panes) p.s?.let { saveInk(it); it.renderer.close(); it.index.close() }
+        for (p in panes) p.s?.let { saveInk(it); it.gone = true; it.renderer.close(); it.index.close() }
         loader.shutdown()
         imgExec.shutdownNow()
         // io und inkIo laufen weiter (gehören der App): Export/Upload und Notizen in der Warteschlange werden fertig
@@ -1397,8 +1404,9 @@ class EditorActivity : Activity() {
 }
 
 internal class TargetLost : Exception(L.t("Zieldatei nicht mehr vorhanden"))
-internal class TargetChanged : Exception(L.t("Zieldatei woanders geändert"))
-internal class ForeignKept : Exception(L.t("Zieldatei enthält fremde Kommentare/Stempel"))
+/** [state]: der Stand der Datei, um den es geht – „Überschreiben“ gilt nur für genau den. */
+internal class TargetChanged(val state: String) : Exception(L.t("Zieldatei woanders geändert"))
+internal class ForeignKept(val state: String) : Exception(L.t("Zieldatei enthält fremde Kommentare/Stempel"))
 
 /** Live-Vorschau für Text/Formel/Code im Einfüge-Dialog (gleiches Layout wie auf der Seite). */
 class TextPreview(context: android.content.Context) : View(context) {

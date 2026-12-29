@@ -740,7 +740,9 @@ class DocState(val sha: String, val pageCount: Int) {
     fun allPages(): Collection<PageInk> = pages.values
     /** IDs mit Inhalt, die im Layout noch vorkommen. */
     fun touched(): List<Int> { val ids = layout.map { it.id }.toSet(); return pages.filter { it.key in ids && !it.value.isEmpty }.keys.sorted() }
-    fun nextId() = max(pageCount, (layout.maxOfOrNull { it.id } ?: 0) + 1).let { n -> max(n, (pages.keys.maxOrNull() ?: 0) + 1) }
+    /** Höchste je vergebene Nummer: eine gelöschte eingefügte Seite gibt ihre nicht her – ihr Lesezeichen und was ein anderes Gerät noch auf sie schreibt, hinge sonst an der nächsten neuen Seite. */
+    private var lastId = 0
+    fun nextId() = maxOf(maxOf(pageCount, lastId + 1), (layout.maxOfOrNull { it.id } ?: 0) + 1, (pages.keys.maxOrNull() ?: 0) + 1).also { lastId = it }
     fun layoutChanged() = layout.size != pageCount || layout.withIndex().any { (i, r) -> r.id != i || r.src != i || r.rot != 0 }
     fun indexOf(id: Int) = layout.indexOfFirst { it.id == id }
     /** Seite im Original -> erste Anzeige-Position (für Suche/Inhaltsverzeichnis). */
@@ -760,6 +762,7 @@ class DocState(val sha: String, val pageCount: Int) {
         c.annots = annots
         c.canvas = canvas
         c.meta = meta
+        c.lastId = lastId
         c.seen.addAll(seen)
         for ((id, pg) in pages) c.pages[id] = PageInk().apply {
             marginPt = pg.marginPt; marginL = pg.marginL; marginT = pg.marginT; marginB = pg.marginB; paper = pg.paper; sides = pg.sides
@@ -831,6 +834,7 @@ class DocState(val sha: String, val pageCount: Int) {
         }
         put("bookmarks", JSONObject().apply { bookmarks.forEach { (k, v) -> put(k.toString(), v) } })
         if (layoutChanged()) put("layout", JSONArray().apply { layout.forEach { put(it.toJson()) } })
+        if (lastId >= pageCount && layout.none { it.id >= lastId }) put("lastId", lastId)
         paper?.let { put("paper", it.toJson()) }
     }
 
@@ -865,6 +869,7 @@ class DocState(val sha: String, val pageCount: Int) {
             o.optJSONObject("bookmarks")?.let { b ->
                 for (k in b.keys()) k.toIntOrNull()?.let { d.bookmarks[it] = b.getString(k) }
             }
+            d.lastId = maxOf(o.optInt("lastId"), d.layout.maxOf { it.id }, if (d.bookmarks.isEmpty()) 0 else d.bookmarks.lastKey())
             d.paper = Paper.fromJson(o.optJSONObject("paper"))
             d.annots = o.optInt("annots", 0) == 1
             d.canvas = o.optInt("canvas", 0) == 1

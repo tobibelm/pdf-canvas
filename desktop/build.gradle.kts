@@ -6,7 +6,7 @@ plugins {
     application
 }
 
-val appVersion = "0.45.0"
+val appVersion = "0.46.1"
 version = appVersion
 
 kotlin { jvmToolchain(25) }
@@ -39,8 +39,14 @@ sourceSets.main {
     // Schriften der App (Textfelder sehen gleich aus und messen gleich)
     resources.srcDir("../android/app/src/main/assets")
 }
-// Fenster-Symbol
-tasks.processResources { from("packaging/pdf-canvas.png") }
+// der WebDAV-Server der Tests ist derselbe wie in den Tests der App
+val sharedTest by tasks.registering(Sync::class) {
+    from("../android/app/src/test/java/de/belm/pdfcanvas") { include("Dav.kt") }
+    into(layout.buildDirectory.dir("sharedTest/de/belm/pdfcanvas"))
+}
+sourceSets.test { kotlin.srcDir(sharedTest.map { layout.buildDirectory.dir("sharedTest").get() }) }
+// Fenster-Symbol; farbige Werkzeug-Symbole der App ([AppIcon])
+tasks.processResources { from("packaging/pdf-canvas.png"); from("../android/app/src/main/res/drawable") { include("ic_c_*.xml") } }
 
 dependencies {
     // Apache 2.0 – genau die Version von pdfbox-android (2.0.27): neuere subsetten beim inkrementellen Speichern doppelt

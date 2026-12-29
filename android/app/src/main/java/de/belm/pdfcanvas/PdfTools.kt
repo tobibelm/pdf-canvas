@@ -25,9 +25,14 @@ import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDDestination
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDNamedDestination
-import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDButton
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDField
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDVariableText
 import java.io.File
 import kotlin.math.max
@@ -51,15 +56,56 @@ object PdfTools {
         val m = t.message.orEmpty()
         return when {
             t is IllegalArgumentException && m.isNotBlank() -> m
-            t is com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException || m.contains("password", true) || m.contains("Cannot decrypt", true) ->
-                if (unlock) L.t("Falsches Passwort") else L.t("Die PDF ist mit einem Passwort geschützt – zuerst „Entsperren“ verwenden")
-            else -> L.t("Fehlgeschlagen: {0}", m.ifBlank { t.javaClass.simpleName })
+            locked(t) -> if (unlock) L.t("Falsches Passwort") else L.t("Die PDF ist mit einem Passwort geschützt – zuerst „Entsperren“ verwenden")
+            else -> L.t("Fehlgeschlagen: {0}", t.deutsch())
         }
     }
 
-    fun pageCount(ctx: Context, f: File): Int {
+    /** [problem] mit dem Namen der Datei, um die es geht (ohne Ursache: [deutsch] sagte sonst nur diese). */
+    fun named(name: String, t: Throwable) = IllegalArgumentException(L.t("„{0}“: {1}", name, problem(t)))
+
+    private fun locked(t: Throwable) = t is com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException ||
+        t.message.orEmpty().let { it.contains("password", true) || it.contains("Cannot decrypt", true) }
+
+    /** Laden; ist es keine lesbare PDF, dann mit verständlicher Meldung statt der englischen des Lesers. */
+    private fun read(ctx: Context, f: File, pw: String = ""): PDDocument {
         PDFBoxResourceLoader.init(ctx.applicationContext)
-        return PDDocument.load(f, MemoryUsageSetting.setupTempFileOnly()).use { it.numberOfPages }
+        return try { PDDocument.load(f, pw, MemoryUsageSetting.setupTempFileOnly()) } catch (e: java.io.IOException) {
+            if (locked(e) || e is java.io.FileNotFoundException || e is java.nio.file.FileSystemException || Regex("ENOSPC|space left|enough space|Speicherplatz").containsMatchIn(e.message.orEmpty())) throw e
+            // liegt es am Lesen selbst (gesperrt, Laufwerk weg), ist das die Meldung – nicht „beschädigt“
+            f.inputStream().use { i -> val b = ByteArray(1 shl 16); while (i.read(b) >= 0) { /* nur lesen */ } }
+            throw IllegalArgumentException(L.t("Das ist keine PDF, oder sie ist beschädigt"), e)
+        }
+    }
+
+    /** Ab so vielen Teilen fragt „Aufteilen“ noch einmal nach (300 Einzelseiten sind selten gemeint). */
+    const val MANY = 30
+
+    fun pageCount(ctx: Context, f: File): Int = read(ctx, f).use { it.numberOfPages }
+
+    /** Notizen, die einer PDF fehlen. [drops]: ein anderes Programm hat in der Datei etwas geändert (Stempel, Seiten), das hier nicht dabei ist. */
+    class Notes(val sha: String, val doc: DocState, val drops: Boolean)
+
+    /**
+     * Notizen zur PDF [f], die in PDF Canvas liegen und in der Datei fehlen (ohne Speichern geschlossen, „Daneben speichern“, ältere Kopie), samt
+     * dem, was nur in der Datei steht. null: die Datei hat alles. Liest nur – das Dokument darf nebenher offen sein.
+     */
+    fun missingNotes(ctx: Context, store: Store, f: File): Notes? {
+        val e = if (PdfExporter.maybeOurs(f)) PdfExporter.readEmbedded(ctx, f, ctx.cacheDir, File(ctx.filesDir, "img").apply { mkdirs() }) { false } else null
+        val sha = e?.source ?: store.shaOf(f); val here = store.inkJson(sha) ?: return null
+        val pdf = store.pdfFile(sha).takeIf { it.exists() } ?: return null
+        val there = e?.notes
+        // eigene PDF ohne beigelegte Notizen: sie sind schon fest eingezeichnet
+        if (e?.source != null && there == null) return null
+        // nur angesehen: „Notizen“ sind allein die Anmerkungen, die schon in der Datei stehen
+        if (there == null && inkSavedIn(here) == ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).getLong("annotsIn_$sha", -1L)) return null
+        if (there != null && (NoteMerge.sameNotes(here, there) || inkSavedIn(here) in NoteMerge.seenIn(there).orEmpty())) return null
+        val json = if (there == null || inkSavedIn(there) in NoteMerge.seenIn(here).orEmpty()) here
+            else NoteMerge.merge(if (NoteMerge.seenIn(there) == null) null else NoteMerge.fileBase(ctx, store, sha, there), here, there, inkSavedIn(here), pdf)
+        val st = DocState.fromJson(store.parseInk(json), pageCount(ctx, pdf))
+        // „unsafe“: was ein anderes Programm geändert hat, lässt sich den Seiten nicht mehr sicher zuordnen
+        e?.changes?.takeIf { !e.unsafe }?.let { AnnotSync.apply(st, it) }
+        return Notes(sha, st, e != null && (e.unsafe || (e.changes?.kept ?: 0) > 0)).takeIf { there != null || st.touched().isNotEmpty() || st.layoutChanged() }
     }
 
     /**
@@ -108,14 +154,14 @@ object PdfTools {
         }
     }
 
-    /** Mehrere PDFs hintereinander. */
-    fun merge(ctx: Context, files: List<File>, out: File) {
+    /** Mehrere PDFs hintereinander; [names]: wie sie in Meldungen heißen. */
+    fun merge(ctx: Context, files: List<File>, out: File, names: List<String> = files.map { it.name }) {
         PDFBoxResourceLoader.init(ctx.applicationContext)
         PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { all ->
             val m = PDFMergerUtility()
             val parts = ArrayList<PDDocument>()
             try {
-                for (f in files) m.appendDocument(all, open(ctx, f).also { parts.add(it); resolveNames(it) })
+                files.forEachIndexed { i, f -> m.appendDocument(all, runCatching { open(ctx, f) }.getOrElse { throw named(names[i], it) }.also { parts.add(it); resolveNames(it) }) }
                 all.save(out)
             } finally { parts.forEach { runCatching { it.close() } } }
         }
@@ -123,13 +169,11 @@ object PdfTools {
 
     /** Sprungziele mit Namen in feste Seiten wandeln: LaTeX nennt sie in jedem Skript gleich („section.1“) – zusammengefügt spränge das eine Inhaltsverzeichnis ins andere Skript. */
     private fun resolveNames(doc: PDDocument) {
+        PdfExporter.pinTargets(doc)
         val cat = doc.documentCatalog
         fun page(d: PDDestination?) = (d as? PDNamedDestination)?.let { cat.findNamedDestinationPage(it) }
         fun fix(a: PDAction?) { if (a is PDActionGoTo) page(a.destination)?.let { a.destination = it } }
-        fun walk(n: PDOutlineNode) {
-            for (i in n.children()) { runCatching { page(i.destination)?.let { i.destination = it }; fix(i.action) }; walk(i) }
-        }
-        cat.documentOutline?.let { walk(it) }
+        for (i in PdfExporter.titles(doc).keys.map(::PDOutlineItem)) runCatching { page(i.destination)?.let { i.destination = it }; fix(i.action) }
         for (p in doc.pages) for (a in p.annotations) if (a is PDAnnotationLink) runCatching { page(a.destination)?.let { a.destination = it }; fix(a.action) }
         cat.names?.cosObject?.removeItem(COSName.DESTS); cat.cosObject.removeItem(COSName.DESTS)
     }
@@ -187,12 +231,9 @@ object PdfTools {
      * Zum Umwandeln öffnen. Skripte mit „Bearbeiten verboten“ (nur Besitzer-Passwort) dürfen wir als Kopie trotzdem beschreiben (wie
      * [PdfExporter]); das Ergebnis ist ein eigenes Dokument ([PdfExporter.forget]).
      */
-    private fun open(ctx: Context, f: File, pw: String = ""): PDDocument {
-        PDFBoxResourceLoader.init(ctx.applicationContext)
-        return PDDocument.load(f, pw, MemoryUsageSetting.setupTempFileOnly()).also {
-            if (it.isEncrypted) it.isAllSecurityToBeRemoved = true
-            PdfExporter.forget(it)
-        }
+    private fun open(ctx: Context, f: File, pw: String = ""): PDDocument = read(ctx, f, pw).also {
+        if (it.isEncrypted) it.isAllSecurityToBeRemoved = true
+        PdfExporter.forget(it)
     }
 
     /** Handschrift, Markierungen (Anmerkungen) und Formularinhalte in die Seiten zeichnen – beim Einsetzen als Form ([place]) kommt nur der Seiteninhalt mit. */
@@ -402,36 +443,43 @@ object PdfTools {
         for (f in form.fieldTree) {
             val name = f.fullyQualifiedName ?: continue
             val label = f.alternateFieldName?.takeIf { it.isNotBlank() } ?: f.partialName ?: name
-            when (f) {
-                is com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField ->
-                    out.add(FormField(name, label, f.value ?: "", false, emptyList(), f.isMultiline))
-                is com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox ->
-                    out.add(FormField(name, label, if (f.isChecked) "on" else "off", true, emptyList(), false))
-                is com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton ->
-                    out.add(FormField(name, label, f.value ?: "", false, f.onValues.toList().sorted(), false))
-                is com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice -> {
-                    // gespeichert ist der Exportwert – angezeigt und ausgewählt wird der Anzeigetext
-                    val display = f.optionsDisplayValues.ifEmpty { f.options }
-                    val v = f.value.firstOrNull() ?: ""
-                    val i = f.optionsExportValues.indexOf(v)
-                    out.add(FormField(name, label, if (i in display.indices) display[i] else v, false, display, false))
-                }
-                else -> Unit
+            val options = when {
+                f is PDChoice -> f.optionsDisplayValues.ifEmpty { f.options }
+                f is PDRadioButton || several(f) -> (f as PDButton).onValues.toList().sorted()
+                else -> emptyList()
             }
+            out.add(FormField(name, label, shown(f) ?: continue, f is PDCheckBox && options.isEmpty(), options, f is PDTextField && f.isMultiline))
         }
         out
     }
 
-    /** Werte eintragen ([values]: Feldname → Wert, leer = Feld leeren; was fehlt, bleibt); [flat]: danach fest einbrennen. */
+    /** Mehrere Kästchen unter einem Namen („Bachelor“/„Master“): eine Auswahl wie bei runden Knöpfen. */
+    private fun several(f: PDField) = f is PDCheckBox && f.onValues.size > 1
+
+    /** Was der Dialog zu einem Feld zeigt (bei Mehrfachauswahl nur das Erste); null: nichts zum Ausfüllen. */
+    private fun shown(f: PDField): String? = when {
+        f is PDTextField -> f.value ?: ""
+        f is PDCheckBox && !several(f) -> if (f.isChecked) "on" else "off"
+        f is PDCheckBox || f is PDRadioButton -> (f as PDButton).value.takeIf { it != "Off" } ?: ""
+        // gespeichert ist der Exportwert – angezeigt und ausgewählt wird der Anzeigetext
+        f is PDChoice -> { val v = f.value.firstOrNull() ?: ""; f.optionsDisplayValues.ifEmpty { f.options }.getOrNull(f.optionsExportValues.indexOf(v)) ?: v }
+        else -> null
+    }
+
+    /** Werte eintragen ([values]: Feldname → Wert, leer = Feld leeren; was fehlt oder schon so dasteht, bleibt unberührt); [flat]: danach fest einbrennen. */
     fun fillForm(ctx: Context, src: File, out: File, values: Map<String, String>, flat: Boolean) {
         open(ctx, src).use { doc ->
             val form = doc.documentCatalog.acroForm ?: throw IllegalArgumentException(L.t("Keine Formularfelder"))
+            // „der Betrachter zeichnet die Felder“ (oder ein Text ist nirgends gezeichnet): hier nachholen, sonst wären die unberührten unsichtbar
+            for (f in form.fieldTree) if (form.needAppearances || f is PDVariableText && f.widgets.any { it.appearance == null }) runCatching { form.refreshAppearances(listOf(f)) }
             form.needAppearances = false
             for ((name, v) in values) {
                 val f = form.getField(name) ?: continue
-                fun put() = when (f) {
-                    is com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox -> if (v == "on") f.check() else f.unCheck()
-                    is com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice -> {
+                if (v == shown(f)) continue
+                fun put() = when {
+                    f is PDCheckBox && !several(f) -> if (v == "on") f.check() else f.unCheck()
+                    f is PDButton -> f.setValue(v.ifEmpty { "Off" })
+                    f is PDChoice -> {
                         // angezeigter Text → Exportwert
                         val i = f.optionsDisplayValues.indexOf(v)
                         if (v.isNotEmpty() || f.value.isNotEmpty()) f.setValue(if (i >= 0 && i < f.optionsExportValues.size) f.optionsExportValues[i] else v) else Unit

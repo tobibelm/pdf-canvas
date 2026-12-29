@@ -101,7 +101,7 @@ internal fun EditorActivity.showPdfTools(s: EditorActivity.Session) {
     // Metadaten stehen hier schon unter „Eigenschaften“ (ändern direkt in dieser PDF)
     ui.toolSection(card, L.t("Schutz und Datei"), FILE_TOOLS.filter { it != PdfTool.META_CLEAR }.map { t -> Triple(t.icon, L.t(t.short)) { fromDoc(t) } })
     ui.toolSection(card, L.t("Inhalt"), EDIT_TOOLS.map { t -> Triple(t.icon, L.t(t.short)) { fromDoc(t) } })
-    ui.hint(card, L.t("Die Werkzeuge legen eine Kopie mit deinen Notizen an – das Original bleibt, wie es ist. Die geschützte Kopie speicherst du, wo du willst; alle anderen kommen in die Bibliothek. Zusammenfügen, Aufteilen und Komprimieren: in der Bibliothek über das Koffer-Symbol."))
+    ui.hint(card, L.t("Die Werkzeuge legen eine Kopie an: dort sind deine Notizen fest eingezeichnet, im Original bleiben sie bearbeitbar. Die geschützte Kopie speicherst du, wo du willst; alle anderen kommen in die Bibliothek. Zusammenfügen, Aufteilen und Komprimieren: in der Bibliothek über das Koffer-Symbol."))
     popup = bar.showPopupBelow(menuPane().label, PanelHost(this).apply { show(card) }, cover = true)
 }
 
@@ -1143,30 +1143,15 @@ internal fun EditorActivity.showVersions(s: EditorActivity.Session) {
             close()
             // erst ansehen, was drinstand – dann wiederherstellen oder zurück zur Liste
             versionPreview(s, ts, f, fmt.format(java.util.Date(ts)), back = { showVersions(s) }) {
-                val pane = panes.firstOrNull { it.s === s } ?: return@versionPreview
                 val json = runCatching { f.readText() }.getOrNull()
                 if (json == null) { toast(L.t("Sicherung nicht lesbar")); return@versionPreview }
-                saveInk(s)
-                pane.view.inputLocked = true
-                pane.setLoading(true)
-                s.superseded = true
-                Thread({
-                    val ok = runCatching {
-                        // neuer Stempel: sonst hielte der Abgleich die wiederhergestellte Fassung für alt und ersetzte sie
-                        inkIo.submit(Runnable { val j = store.restamped(json, s.sha); store.backupInk(s.sha); store.saveInk(j, s.sha) }).get()
-                    }.isSuccess
-                    main.post {
-                        if (!ok) s.superseded = false
-                        if (isDestroyed) return@post
-                        pane.setLoading(false); pane.view.inputLocked = false
-                        if (!ok) { toast(L.t("Wiederherstellen fehlgeschlagen"), long = true); return@post }
-                        setPdfDirty(s.sha, true)
-                        // gleich hochladen (wie nach dem Zusammenführen), damit die Fassung auch auf den anderen Geräten gilt
-                        pane.onLoaded.add { pane.s?.let { ns -> if (ns.sha == s.sha) pushNotes(ns) } }
-                        reload(pane)
-                        toast(L.t("Fassung wiederhergestellt"))
-                    }
-                }, "restore-version").start()
+                swapNotes(s.sha, { L.t("Wiederherstellen fehlgeschlagen") }, job = { now ->
+                    // neuer Stempel: sonst hielte der Abgleich die wiederhergestellte Fassung für alt und ersetzte sie
+                    putNotes(now) { val j = store.restamped(json, s.sha); store.backupInk(s.sha, replaced = true); store.saveInk(j, s.sha) }
+                }, done = { setPdfDirty(s.sha, true); toast(L.t("Fassung wiederhergestellt")) }) {
+                    // gleich hochladen (wie nach dem Zusammenführen), damit die Fassung auch auf den anderen Geräten gilt
+                    pushNotes(it)
+                }
             }
         }
     }

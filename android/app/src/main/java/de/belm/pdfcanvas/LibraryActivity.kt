@@ -379,6 +379,7 @@ class LibraryActivity : Activity() {
         // WebDAV: die Datei auf dem Server
         Nextcloud.link(this, r.sha)?.let { l ->
             val c = Nextcloud.config(this, l.acc) ?: return null
+            if (Nextcloud.shared(this, r.sha, l)) return null
             val path = l.path
             return RealFile(L.t("auf dem WebDAV-Server"), rename = { n ->
                 val to = path.substringBeforeLast('/', "") + "/" + n
@@ -388,7 +389,7 @@ class LibraryActivity : Activity() {
         }
         // Gerät / Nextcloud-App: gespeicherte Fassung, sonst die geöffnete Datei – nur mit Schreibrecht
         val u = (r.exportUri ?: r.uri).takeIf { it.startsWith("content:") }?.let(Uri::parse) ?: return null
-        if (!Folders.writable(this, u)) return null
+        if (!Folders.writable(this, u) || store.shared(r, u.toString())) return null
         val app = when (u.authority) {
             "com.android.externalstorage.documents", "com.android.providers.downloads.documents", "com.android.providers.media.documents" -> L.t("auf dem Gerät")
             else -> runCatching { packageManager.resolveContentProvider(u.authority!!, 0)?.loadLabel(packageManager)?.toString() }
@@ -506,15 +507,20 @@ class LibraryActivity : Activity() {
                 ui.dialog(title, width = 400) { c, close ->
                     ui.listRow(c, R.drawable.ic_undo, L.t("Wiederherstellen"), if (t.pdf == null) L.t("Notizen erscheinen, sobald du die PDF wieder öffnest") else L.t("zurück in die Bibliothek")) {
                         close()
-                        var ok: Boolean? = null   // null = Ausnahme, Meldung kam schon von work()
-                        work(L.t("Stelle wieder her …"), { ok = store.restore(t) }) {
-                            when (ok) {
-                                true -> toast(L.t("Wiederhergestellt"))
-                                false -> toast(L.t("Das Dokument ist schon wieder in der Bibliothek – nichts überschrieben"))
-                                null -> {}
+                        fun back(merge: Boolean) {
+                            var ok: Boolean? = null   // null = Ausnahme, Meldung kam schon von work()
+                            work(L.t("Stelle wieder her …"), { ok = store.restore(t, merge) }) {
+                                when (ok) {
+                                    true -> toast(L.t("Wiederhergestellt"))
+                                    false -> toast(L.t("Das Dokument ist schon wieder in der Bibliothek – nichts überschrieben"))
+                                    null -> {}
+                                }
+                                refresh(); reload()
                             }
-                            refresh(); reload()
                         }
+                        if (!store.startedOver(t)) back(merge = false)
+                        else ui.confirm(L.t("Wiederherstellen"), L.t("Das Dokument hat inzwischen neue Notizen.") + "\n" + L.t("Die aus dem Papierkorb kommen dazu – gelöscht wird nichts."),
+                            L.t("Dazunehmen")) { back(merge = true) }
                     }
                     ui.divider(c)
                     ui.listRow(c, R.drawable.ic_delete, L.t("Endgültig löschen")) {
@@ -1042,23 +1048,23 @@ class LibraryActivity : Activity() {
                 }
             }
             REQ_IMAGES -> if (resultCode == RESULT_OK) photosDialog(urisOf(data)) else newTarget = null
-            REQ_MERGE -> if (resultCode == RESULT_OK) mergeDialog(urisOf(data))
-            REQ_SPLIT -> if (resultCode == RESULT_OK) data?.data?.let { withPickedPdf(it) { f, n, name -> splitDialog(f, n, name) } }
+            REQ_MERGE -> if (resultCode == RESULT_OK) pdfTools.pick(urisOf(data)) { mergeDialog(it) }
+            REQ_SPLIT -> if (resultCode == RESULT_OK) data?.data?.let { u -> pdfTools.pick(listOf(u)) { splitDialog(it[0].file, it[0].pages, it[0].name) } }
             REQ_SAVE -> {
                 val f = pendingSave; pendingSave = null
                 val u = data?.data
                 if (resultCode == RESULT_OK && u != null && f != null) net.execute {
                     val r = runCatching { contentResolver.openOutputStream(u, "wt").use { os -> requireNotNull(os); f.inputStream().use { it.copyTo(os) } } }
-                    // nur nach Erfolg löschen (wie im Editor): sonst wäre das fertige Ergebnis bei vollem Ziel weg
+                    // nur nach Erfolg löschen (wie im Editor): sonst wäre das fertige Ergebnis bei vollem Ziel weg – dann gleich noch einmal fragen, wohin
                     if (r.isSuccess) f.delete()
-                    main.post { if (!dead()) r.onSuccess { toast(L.t("Gespeichert")) }.onFailure { toast(L.t("Fehlgeschlagen: {0}", it.deutsch())) } }
+                    main.post { if (!dead()) r.onSuccess { toast(L.t("Gespeichert")) }.onFailure { toast(L.t("Fehlgeschlagen: {0}", it.deutsch())); saveTo(store.displayName(u), f) } }
                 } else f?.delete()
             }
             REQ_TOOL -> if (resultCode == RESULT_OK) data?.data?.let { u ->
                 val tool = pendingTool ?: return@let
-                withPickedPdf(u, count = false) { f, _, name -> pdfTools.run(tool, f, name, deleteSrc = true) }
+                pdfTools.pick(listOf(u), count = false) { pdfTools.run(tool, it[0].file, it[0].name, deleteSrc = true) }
             }
-            REQ_COMPRESS -> if (resultCode == RESULT_OK) data?.data?.let { withPickedPdf(it) { f, n, name -> compressDialog(f, n, name) } }
+            REQ_COMPRESS -> if (resultCode == RESULT_OK) data?.data?.let { u -> pdfTools.pick(listOf(u)) { compressDialog(it[0].file, it[0].name) } }
             REQ_CAMERA -> onPhotoTaken(resultCode == RESULT_OK)
             REQ_TEMPLATE -> if (resultCode == RESULT_OK) data?.data?.let { u ->
                 val name = store.displayName(u).removeSuffix(".pdf")
@@ -1155,10 +1161,13 @@ class LibraryActivity : Activity() {
     private var pendingTool: PdfTool? = null
     private var pendingSave: File? = null
     private val pdfTools by lazy {
-        PdfToolsUi(this, ui, store, net, { toast(it) }, { refresh() }) { name, file ->
-            pendingSave?.delete(); pendingSave = file
-            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf").putExtra(Intent.EXTRA_TITLE, name), REQ_SAVE)
-        }
+        PdfToolsUi(this, ui, store, net, { toast(it) }, { refresh() }, ::saveTo)
+    }
+
+    /** Fertige Datei dorthin speichern, wo man will. */
+    private fun saveTo(name: String, file: File) {
+        if (pendingSave != file) pendingSave?.delete(); pendingSave = file
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf").putExtra(Intent.EXTRA_TITLE, name), REQ_SAVE)
     }
 
     private fun toolsMenu() {
@@ -1284,17 +1293,19 @@ class LibraryActivity : Activity() {
         }.setOnDismissListener { if (!created) { if (own.isNotEmpty()) photoMenu() else newTarget = null } }
     }
 
-    private fun mergeDialog(pdfs: List<Uri>) {
-        if (pdfs.size < 2) { toast(L.t("Bitte mindestens zwei PDFs auswählen")); return }
+    private fun mergeDialog(pdfs: List<PdfToolsUi.Picked>, suggested: String = L.t("Zusammengefügt {0}", stamp())) {
+        fun drop() = pdfs.forEach { it.file.delete() }
+        if (pdfs.size < 2) { drop(); toast(L.t("Bitte mindestens zwei PDFs auswählen")); return }
         val order = pdfs.toMutableList()
+        var started = false
         ui.dialog(L.t("PDFs zusammenfügen"), sub = L.t("{0} Dateien", pdfs.size)) { c, close ->
-            val name = ui.field(c, L.t("Name"), L.t("Zusammengefügt {0}", stamp()))
+            val name = ui.field(c, L.t("Name"), suggested)
             ui.label(c, L.t("Reihenfolge"))
             val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             fun render() {
                 list.removeAllViews()
-                order.forEachIndexed { i, u ->
-                    val row = ui.listRow(list, R.drawable.ic_file, "${i + 1}. ${store.displayName(u)}", if (i > 0) L.t("nach oben") else null) {
+                order.forEachIndexed { i, p ->
+                    val row = ui.listRow(list, R.drawable.ic_file, "${i + 1}. ${p.name}", if (i > 0) L.t("nach oben") else null) {
                         if (i > 0) { order.add(i - 1, order.removeAt(i)); render() }
                     }
                     row.isEnabled = i > 0
@@ -1303,49 +1314,20 @@ class LibraryActivity : Activity() {
             render()
             c.addView(list)
             ui.button(c, L.t("Zusammenfügen"), primary = true) {
-                close()
-                build(name.text.toString()) { out -> PdfMaker.merge(this, out, order) }
+                started = true; close()
+                val n = name.text.toString()
+                // klappt es nicht: Auswahl, Reihenfolge und Name noch einmal anbieten
+                build(n, after = ::drop, failed = { mergeDialog(order, n) }) { out -> PdfTools.merge(this, order.map { it.file }, out, order.map { it.name }) }
             }
-        }
+        }.apply { setCanceledOnTouchOutside(false); setOnDismissListener { if (!started) drop() } }
     }
 
     // ---- PDF teilen / komprimieren (Datei aus der Dateiauswahl; Ergebnis kommt als neue Dokumente in die Bibliothek) ----
-
-    /** Gewählte PDF in den Zwischenspeicher kopieren und zählen, dann [then] mit Datei, Seitenzahl und Namen. */
-    private fun withPickedPdf(uri: Uri, count: Boolean = true, then: (File, Int, String) -> Unit) {
-        val name = store.displayName(uri).removeSuffix(".pdf")
-        val pd = ui.busy(L.t("Lese {0} …", name))
-        net.execute {
-            val tmp = File.createTempFile("pick", ".pdf", cacheDir)
-            val r = runCatching {
-                contentResolver.openInputStream(uri).use { inp -> tmp.outputStream().use { o -> requireNotNull(inp) { L.t("Datei nicht lesbar") }.copyTo(o) } }
-                if (count) PdfTools.pageCount(this, tmp) else -1
-            }
-            main.post {
-                if (dead()) { tmp.delete(); return@post }
-                pd.dismiss()
-                r.onSuccess { n -> then(tmp, n, name) }.onFailure { tmp.delete(); toast(L.t("PDF lässt sich nicht lesen: {0}", it.deutsch())) }
-            }
-        }
-    }
-
-    /** Fertige Datei als eigenes Dokument in die Bibliothek aufnehmen (ohne es zu öffnen). Gibt den Namen zurück. */
-    private fun addResult(base: String, file: File): String {
-        val clean = base.trim().replace(Regex("[\\/:*?\"<>|]"), "_").removeSuffix(".pdf")
-        val sha = store.importFile(file)
-        val taken = store.recents().filter { it.sha != sha }.map { it.name.lowercase() }.toSet()
-        var name = "$clean.pdf"
-        var i = 2
-        while (name.lowercase() in taken) name = "$clean (${i++}).pdf"
-        store.touchRecent("local:$name", name, sha)
-        return name
-    }
 
     private fun sizeText(b: Long) = if (b >= 1_000_000) String.format(L.locale, "%.1f MB", b / 1e6) else "${(b / 1000).coerceAtLeast(1)} KB"
 
     private fun splitDialog(src: File, pages: Int, base: String) {
         var mode = 0
-        var started = false
         ui.dialog(L.t("PDF aufteilen"), sub = L.t("{0} · {1} Seiten", base, pages)) { c, close ->
             val gA = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             val gB = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
@@ -1366,32 +1348,29 @@ class LibraryActivity : Activity() {
                         else L.t("Bitte eine Zahl von 1 bis {0} eingeben", pages))
                     return@button
                 }
-                close(); started = true
-                val pd = ui.busy(L.t("Teile …"))
-                net.execute {
+                fun go() { val pd = ui.busy(L.t("Teile …")); net.execute {
                     val names = ArrayList<String>()
                     val r = runCatching {
                         PdfTools.split(this, src, parts) { idx, f ->
                             val p = parts[idx]
                             val label = if (p.size == 1) L.t("Seite {0}", p[0] + 1) else L.t("Seite {0}-{1}", p.first() + 1, p.last() + 1)
-                            names.add(addResult("$base ($label)", f))
+                            names.add(pdfTools.addResult("$base ($label)", f))
                         }
                     }
-                    src.delete()
                     main.post {
-                        if (dead()) return@post
+                        if (dead()) { src.delete(); return@post }
                         pd.dismiss(); refresh()
-                        r.onSuccess { toast(if (names.size == 1) L.t("1 neue PDF in der Bibliothek") else L.t("{0} neue PDFs in der Bibliothek", names.size)) }
-                            .onFailure { toast(L.t("Teilen fehlgeschlagen: {0}", it.deutsch())) }
+                        r.onSuccess { close(); toast(if (names.size == 1) L.t("1 neue PDF in der Bibliothek") else L.t("{0} neue PDFs in der Bibliothek", names.size)) }
+                            .onFailure { toast(L.t("Nach {0} von {1} Teilen abgebrochen: {2}", names.size, parts.size, it.deutsch())) }
                     }
-                }
+                } }
+                if (parts.size > PdfTools.MANY) ui.confirm(L.t("PDF aufteilen"), L.t("Das ergibt {0} einzelne PDFs.", parts.size), L.t("Aufteilen")) { go() } else go()
             }
-        }.setOnDismissListener { if (!started) src.delete() }
+        }.apply { setCanceledOnTouchOutside(false); setOnDismissListener { src.delete() } }
     }
 
-    private fun compressDialog(src: File, pages: Int, base: String) {
+    private fun compressDialog(src: File, base: String) {
         var level = 1
-        var started = false
         val levels = PdfTools.Level.values()
         ui.dialog(L.t("PDF komprimieren"), sub = "$base · ${sizeText(src.length())}") { c, close ->
             ui.label(c, L.t("Stärke"))
@@ -1399,9 +1378,8 @@ class LibraryActivity : Activity() {
             ui.hint(hintBox, L.t(levels[level].hint))
             ui.segmented(c, levels.map { L.t(it.label) }, level) { i -> level = i; hintBox.removeAllViews(); ui.hint(hintBox, L.t(levels[i].hint)) }
             c.addView(hintBox)
-            ui.label(c, L.t("Nur Bilder werden kleiner gerechnet; Text und Notizen bleiben unverändert."))
+            ui.label(c, L.t("Nur Bilder werden kleiner gerechnet; Text und Handschrift bleiben scharf."))
             ui.button(c, L.t("Komprimieren"), primary = true) {
-                close(); started = true
                 val pd = ui.busy(L.t("Komprimiere …"))
                 net.execute {
                     val out = File.createTempFile("small", ".pdf", cacheDir)
@@ -1411,19 +1389,19 @@ class LibraryActivity : Activity() {
                         val before = src.length(); val after = out.length()
                         if (after >= before * 0.97) L.t("Kein Gewinn: {0} → {1} (die Datei enthält kaum Bilder). Nichts gespeichert.", sizeText(before), sizeText(after))
                         else {
-                            addResult(L.t("{0} (klein)", base), out)
+                            pdfTools.addResult(L.t("{0} (klein)", base), out)
                             L.t("{0} Bilder neu gepackt: {1} → {2}", n, sizeText(before), sizeText(after))
                         }
                     }
-                    out.delete(); src.delete()
+                    out.delete()
                     main.post {
-                        if (dead()) return@post
+                        if (dead()) { src.delete(); return@post }
                         pd.dismiss(); refresh()
-                        r.onSuccess { toast(it) }.onFailure { toast(L.t("Komprimieren fehlgeschlagen: {0}", it.deutsch())) }
+                        r.onSuccess { close(); toast(it) }.onFailure { toast(L.t("Komprimieren fehlgeschlagen: {0}", it.deutsch())) }
                     }
                 }
             }
-        }.setOnDismissListener { if (!started) src.delete() }
+        }.setOnDismissListener { src.delete() }
     }
 
     /** Neue PDF erzeugen, in die Bibliothek aufnehmen und öffnen. Speicherort wird beim ersten Speichern gefragt. */
@@ -1733,16 +1711,17 @@ class LibraryActivity : Activity() {
         }
         val pages = ep.getInt("pages_${r.sha}", 0)
         val page = if (pages > 1) L.t("S. {0}/{1}", ep.getInt("page_${r.sha}", 0) + 1, pages) else null
-        val st = saveState(r, link != null)?.takeIf { it.second != Ui.MUTED }   // „PDF folgt“ ist kein Alarm: kein grauer Punkt auf der Kachel
+        val st = saveState(r)?.takeIf { it.second != Ui.MUTED }   // „PDF folgt“ ist kein Alarm: kein grauer Punkt auf der Kachel
         return TileStatus(icon, name, page, st?.second, st?.first)
     }
 
-    /** Speicherstand wie die Pille im Editor: „gespeichert“ (grün), „PDF folgt“ (grau), Warnung (orange); null = keine Notizen. */
-    private fun saveState(r: Store.Recent, nc: Boolean): Pair<String, Int>? {
-        if (!store.hasInk(r.sha)) return null
+    /** Speicherstand wie die Pille im Editor: „gespeichert“ (grün), „PDF folgt“ (grau), Warnung (orange); null = keine eigenen Notizen. */
+    private fun saveState(r: Store.Recent): Pair<String, Int>? {
+        if (!store.hasInk(r.sha) || store.fromFile(r.sha)) return null
         val ep = getSharedPreferences("editor", MODE_PRIVATE)
         return when {
-            r.exportUri == null && !nc -> if (ep.getBoolean("canvas_${r.sha}", false)) L.t("Leinwand") to Ui.MUTED
+            // (vom Server, aber noch nicht gewählt, wohin die PDF soll: dort steht noch nichts von hier drin)
+            r.exportUri == null && Nextcloud.link(this, r.sha)?.mode == null -> if (ep.getBoolean("canvas_${r.sha}", false)) L.t("Leinwand") to Ui.MUTED
                 else if (ep.getBoolean("keepInApp_${r.sha}", false)) L.t("nur in der App") to Ui.MUTED else L.t("nur in der App") to Ui.WARN
             ep.getBoolean("pdfDirty_${r.sha}", false) && ep.getBoolean("saveBlocked_${r.sha}", false) -> L.t("PDF wartet auf dich") to Ui.WARN
             // mit automatischem Speichern ist das kein Alarm – außer der Ort ist nicht mehr erreichbar (abgemeldet, Ordner nicht mehr verknüpft)
@@ -1788,7 +1767,7 @@ class LibraryActivity : Activity() {
     private fun meta(r: Store.Recent): CharSequence {
         val t = SpannableStringBuilder(relTime(r.opened).toString())
         val nc = Nextcloud.link(this, r.sha) != null
-        val status = saveState(r, nc)
+        val status = saveState(r)
         if (status != null) {
             t.append("  ·  ")
             val a = t.length; t.append("● ")

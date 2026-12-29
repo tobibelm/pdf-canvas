@@ -117,8 +117,16 @@ object Nextcloud {
     /**
      * Zwei Fassungen: in der Nextcloud liegt ein Stand, den dieses Gerät nicht kennt.
      * [remoteSaved]: Zeitpunkt der Notizen dort (0 = unbekannt, z. B. PDF am PC geändert).
+     * [foreign]: Stand der PDF dort, wenn sich aus ihr nichts übernehmen lässt – ersetzt wäre sie weg. Das geht erst, wenn genau dieser Stand
+     * mit [pdfKnown] freigegeben ist.
      */
-    class Clash(val remoteSaved: Long, val pdfOnly: Boolean) : Exception(L.t("Zwei Fassungen"))
+    class Clash(val remoteSaved: Long, val pdfOnly: Boolean, val foreign: String? = null) : Exception(L.t("Zwei Fassungen"))
+
+    /** Dieser Stand der PDF auf dem Server ist bekannt (übernommen, oder er darf ersetzt werden): das nächste Speichern fragt seinetwegen nicht. */
+    fun pdfKnown(ctx: Context, sha: String, etag: String?) { link(ctx, sha)?.let { it.pdfEtag = etag; setLink(ctx, sha, it) } }
+
+    /** Unter den Notizen liegt auf dem Server etwas anderes (abgebrochenes Hochladen, Fehlerseite). */
+    class Unreadable(val text: String, val etag: String?) : java.io.IOException(L.t("Notizen vom Server unlesbar"))
 
     /** Notizen aus der Nextcloud mit ihrem Stand. */
     class Remote(val json: String, val etag: String?) {
@@ -223,7 +231,7 @@ object Nextcloud {
     }
 
     /** Alles, was zu einem Dokument gehört, entfernen (Dokument aus der Bibliothek entfernt). */
-    fun dropLink(ctx: Context, sha: String) = prefs(ctx).edit().remove("link_$sha").remove("src_$sha").apply()
+    fun dropLink(ctx: Context, sha: String) = prefs(ctx).edit().remove("link_$sha").remove("src_$sha").remove("up_$sha").apply()
 
     /** Verknüpfung als Text (für den Papierkorb) und zurück. */
     fun linkJson(ctx: Context, sha: String): String? = prefs(ctx).getString("link_$sha", null)
@@ -256,6 +264,10 @@ object Nextcloud {
     fun shaFor(ctx: Context, path: String, acc: String = ""): String? = prefs(ctx).all.keys.asSequence()
         .filter { it.startsWith("link_") }.map { it.removePrefix("link_") }
         .firstOrNull { sha -> link(ctx, sha)?.let { it.acc == acc && (it.path == path || it.target == path) } == true }
+
+    /** Wie [Store.shared], für die Datei auf dem Server ([l]: Verknüpfung von [sha]). */
+    fun shared(ctx: Context, sha: String, l: Link) =
+        Store(ctx).recents().any { o -> o.sha != sha && link(ctx, o.sha)?.let { it.acc == l.acc && (it.path == l.path || it.target == l.path) } == true }
 
     /** Nextcloud-Pfad (Original und Speicherziel) → Dokument, alle auf einmal (für Ordnerlisten). */
     fun shaMap(ctx: Context, acc: String = ""): Map<String, String> {
@@ -536,7 +548,9 @@ object Nextcloud {
 
     /**
      * PDF + Notizen hochladen. Vorher wird geprüft, ob in der Nextcloud noch der Stand liegt, den dieses Gerät kennt;
-     * sonst [Clash] (nichts wird hochgeladen). [force] = „meine Fassung behalten“: ohne Prüfung überschreiben.
+     * sonst [Clash] (nichts wird hochgeladen). [force] = „diese hier behalten“ für die PDF: ersetzt wird die, die jetzt dort liegt; Notizen darin,
+     * die hier fehlen, bleiben unter „Frühere Fassungen“. Eine, von der nichts bliebe, ersetzt auch das nicht ([Clash.foreign]).
+     * Andere Notizen dort ersetzt das nie – dafür gibt es [overrule].
      * Liefert eine kurze Meldung.
      */
     fun push(ctx: Context, sha: String, pdf: File, inkJson: String, original: File, imgDir: File? = null, force: Boolean = false): String {
@@ -544,19 +558,18 @@ object Nextcloud {
         val c = config(ctx, l.acc) ?: throw IllegalStateException(L.t("WebDAV ist nicht eingerichtet"))
         val target = l.target ?: throw IllegalStateException(L.t("Noch nicht festgelegt, wohin die PDF soll"))
         followMove(ctx, c, l, sha)
-        if (!force) {
-            val inkNow = stat(c, l.inkPath(sha))
-            val pdfNow = stat(c, target)
-            // auf dem Server gelöscht: neu anlegen statt mit altem ETag (gäbe 412 – Notizen kämen nie wieder hoch)
-            if (inkNow == null) l.inkEtag = null
-            if (pdfNow == null) l.pdfEtag = null
-            val inkClash = inkNow != null && inkNow != l.inkEtag
-            // Original: ETag vom Öffnen · Kopie: erst prüfen, wenn es sie schon gibt und wir sie nicht kennen
-            val pdfClash = pdfNow != null && pdfNow != l.pdfEtag
-            if (inkClash || pdfClash) {
-                val remote = if (inkClash) runCatching { pullInk(ctx, sha, null)?.saved }.getOrNull() ?: 0 else 0
-                throw Clash(remote, pdfOnly = !inkClash)
-            }
+        val inkNow = stat(c, l.inkPath(sha))
+        val pdfNow = stat(c, target)
+        if (force && pdfNow != null) l.pdfEtag = setAside(ctx, c, target, sha, imgDir, agreed = l.pdfEtag)
+        // auf dem Server gelöscht: neu anlegen statt mit altem ETag (gäbe 412 – Notizen kämen nie wieder hoch)
+        if (inkNow == null) l.inkEtag = null
+        if (pdfNow == null) l.pdfEtag = null
+        val inkClash = inkNow != null && inkNow != l.inkEtag
+        // Original: ETag vom Öffnen · Kopie: erst prüfen, wenn es sie schon gibt und wir sie nicht kennen
+        val pdfClash = pdfNow != null && pdfNow != l.pdfEtag && !ownUpload(ctx, c, l, target, sha)
+        if (inkClash || pdfClash) {
+            val remote = if (inkClash) runCatching { pullInk(ctx, sha, null)?.saved }.getOrNull() ?: 0 else 0
+            throw Clash(remote, pdfOnly = !inkClash)
         }
         // Original wird überschrieben: saubere Fassung einmal sichern, damit andere Geräte sie finden
         if (l.mode == Mode.ORIGINAL && !prefs(ctx).getBoolean("src_$sha", false)) {
@@ -564,8 +577,10 @@ object Nextcloud {
             if (stat(c, l.srcPath(sha)) == null) upload(c, l.srcPath(sha), original, null)
             prefs(ctx).edit().putBoolean("src_$sha", true).apply()
         }
+        // vor dem Hochladen gemerkt: bricht die Verbindung vor der Antwort ab, erkennt [ownUpload] die PDF wieder
+        prefs(ctx).edit().putString("up_$sha", Store(ctx).shaOf(pdf)).apply()
         try {
-            l.pdfEtag = upload(c, target, pdf, if (force) null else l.pdfEtag, mustBeNew = !force && l.pdfEtag == null)
+            l.pdfEtag = upload(c, target, pdf, l.pdfEtag, mustBeNew = l.pdfEtag == null)
                 ?: stat(c, target)
             if (l.mode == Mode.ORIGINAL) l.origEtag = l.pdfEtag   // sonst führt ein späteres „Original wählen“ zum Konflikt mit der eigenen Datei
         } catch (e: Conflict) {
@@ -581,7 +596,7 @@ object Nextcloud {
         }
         val tmp = File(ctx.cacheDir, "ink-up.json").apply { writeText(inkJson) }
         try {
-            l.inkEtag = upload(c, l.inkPath(sha), tmp, if (force) null else l.inkEtag, mustBeNew = !force && l.inkEtag == null)
+            l.inkEtag = upload(c, l.inkPath(sha), tmp, l.inkEtag, mustBeNew = l.inkEtag == null)
                 ?: stat(c, l.inkPath(sha))
         } catch (e: Conflict) {
             // Antwort auf das letzte Hochladen ging verloren: liegt dort genau unser Stand, nur den neuen ETag übernehmen
@@ -600,6 +615,36 @@ object Nextcloud {
         uploadImages(ctx, c, l, inkJson, imgDir)
         if (!l.central) runCatching { moveToCentral(ctx, c, l, sha, inkJson, imgDir) }
         return "WebDAV: ${target.substringAfterLast('/')}"
+    }
+
+    /** Die PDF dort wird gleich bewusst ersetzt ([Store.setAside]). Liefert den Stand, der gelesen wurde – nur der darf weg; bliebe nichts von ihm, nur der freigegebene ([agreed]). */
+    private fun setAside(ctx: Context, c: Config, target: String, sha: String, imgDir: File?, agreed: String?): String? {
+        val f = File(ctx.cacheDir, "pdf-over-$sha.pdf")
+        return try {
+            download(c, target, f).also { if (!Store(ctx).setAside(f, sha, imgDir) && it.orEmpty() != agreed.orEmpty()) throw Clash(0, pdfOnly = true, foreign = it.orEmpty()) }
+        } finally { f.delete() }
+    }
+
+    /** Liegt dort genau die PDF, die wir zuletzt hochgeladen haben (die Antwort kam nie an, der Server zählt neu)? Dann gilt ihr Stand als bekannt. */
+    private fun ownUpload(ctx: Context, c: Config, l: Link, target: String, sha: String): Boolean {
+        val own = prefs(ctx).getString("up_$sha", null) ?: return false
+        val f = File(ctx.cacheDir, "pdf-chk-$sha.pdf")
+        return try {
+            val etag = download(c, target, f)
+            (etag != null && Store(ctx).shaOf(f) == own).also { if (it) l.pdfEtag = etag }
+        } finally { f.delete() }
+    }
+
+    /**
+     * „Diese hier behalten“: die Notizen auf dem Server bewusst überstimmen. Sie liegen danach unter „Frühere Fassungen“, und das nächste
+     * Hochladen ersetzt genau diesen Stand – was inzwischen noch dazukam, meldet sich wieder als zweite Fassung. Liefert die überstimmten
+     * Stände: sie gelten hier ab jetzt als bekannt, sonst nähme ein anderes Gerät ihre Striche später wieder dazu.
+     */
+    fun overrule(ctx: Context, store: Store, sha: String): Set<Long> = synchronized(ioLock) {
+        val (text, etag) = try { pullInk(ctx, sha)?.let { it.json to it.etag } } catch (e: Unreadable) { e.text to e.etag } ?: return emptySet()
+        store.backupText(sha, text)
+        markSynced(ctx, sha, etag, inkSavedIn(text), refreshPdf = false)
+        return NoteMerge.seenIn(text).orEmpty() + inkSavedIn(text) - 0L
     }
 
     /**
@@ -747,7 +792,7 @@ object Nextcloud {
         tmp.delete()
         // keine Fehlerseite/abgeschnittene Datei als Notizen übernehmen
         // (nur die Form prüfen: ein ganzer org.json-Baum bräuchte bei vollen Skripten Hunderte MB – gelesen wird später sparsam)
-        text.trim().let { t -> if (!t.startsWith("{") || !t.endsWith("}")) throw java.io.IOException(L.t("Notizen vom Server unlesbar")) }
+        text.trim().let { t -> if (!t.startsWith("{") || !t.endsWith("}")) throw Unreadable(text, if (fromOld) null else etag) }
         val r = Remote(text, if (fromOld) null else etag ?: stat(c, l.inkPath(sha)))
         if (imgDir != null) for (n in imageNames(r.json)) {
             val f = File(imgDir, n)
@@ -780,6 +825,12 @@ object Nextcloud {
         return try { download(c, markPath(l, sha), f, quick); f.takeIf { it.exists() }?.readText()?.trim() } finally { f.delete() }
     }
 
+    /** Liegt unter [path] noch genau die Vorlage [sha]? */
+    private fun isSource(ctx: Context, c: Config, path: String, sha: String): Boolean {
+        val f = File(ctx.cacheDir, "orig-$sha.pdf")
+        return try { download(c, path, f); f.exists() && Store(ctx).shaOf(f) == sha } finally { f.delete() }
+    }
+
     /**
      * Festlegen, wohin die PDF soll. Ab dann gilt der jetzige Stand der Zieldatei als bekannt
      * (Original: der beim Herunterladen, damit eine inzwischen neue Fassung nicht still überschrieben wird).
@@ -790,7 +841,8 @@ object Nextcloud {
         l.mode = mode
         // Kopie: eine schon vorhandene „… annotiert.pdf“ gilt nur als bekannt, wenn eines der eigenen Geräte sie geschrieben hat –
         // sonst fragt das Speichern (Konflikt) statt sie still zu überschreiben
-        l.pdfEtag = if (mode == Mode.ORIGINAL) l.origEtag ?: stat(c, l.path)
+        // Ein Original, das hier nie geöffnet wurde (nur die Kopie), gilt als bekannt, solange es wirklich noch die Vorlage ist
+        l.pdfEtag = if (mode == Mode.ORIGINAL) l.origEtag ?: stat(c, l.path)?.takeIf { isSource(ctx, c, l.path, sha) }
             else stat(c, l.annoPath)?.takeIf { it == readMark(ctx, c, l, sha) }
         setLink(ctx, sha, l)
     }

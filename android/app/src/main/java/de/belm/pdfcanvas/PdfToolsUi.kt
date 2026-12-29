@@ -1,6 +1,7 @@
 package de.belm.pdfcanvas
 
 import android.app.Activity
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
@@ -56,8 +57,64 @@ internal class PdfToolsUi(
         return name
     }
 
-    /** Ausführen im Hintergrund: [op] schreibt in die Ausgabedatei. */
-    private fun execute(src: File, deleteSrc: Boolean, resultName: String, busy: String, tool: PdfTool, op: (File) -> Unit) {
+    /** Gewählte PDF, kopiert in den Zwischenspeicher; [pages] -1: nicht gezählt. */
+    class Picked(val file: File, val pages: Int, val name: String)
+
+    /**
+     * Gewählte PDFs in den Zwischenspeicher holen, dann [then] (dem die Dateien ab da gehören). Was sich nicht lesen lässt, wird genannt und
+     * weggelassen – außer bei [count] = false (Entsperren, Reparieren). Liegen in PDF Canvas Notizen, die in einer Datei fehlen, wird gefragt,
+     * ob sie mitsollen: sonst fehlten sie still im Ergebnis.
+     */
+    fun pick(uris: List<Uri>, count: Boolean = true, then: (List<Picked>) -> Unit) {
+        val got = ArrayList<Picked>(); val more = LinkedHashMap<Picked, PdfTools.Notes>(); val bad = ArrayList<String>()
+        fun drop() = got.forEach { it.file.delete() }
+        fun work(text: String, job: () -> Unit, after: () -> Unit) {
+            val pd = ui.busy(text)
+            bg.execute {
+                val r = runCatching(job)
+                main.post {
+                    if (act.isDestroyed) { drop(); return@post }
+                    pd.dismiss()
+                    r.onSuccess { after() }.onFailure { drop(); toast(PdfTools.problem(it)) }
+                }
+            }
+        }
+        work(L.t("Lese …"), {
+            for (u in uris) {
+                val name = store.displayName(u).removeSuffix(".pdf"); val f = File.createTempFile("pick", ".pdf", act.cacheDir)
+                try {
+                    act.contentResolver.openInputStream(u).use { inp -> f.outputStream().use { o -> requireNotNull(inp) { L.t("Datei nicht lesbar") }.copyTo(o) } }
+                    val p = Picked(f, if (count) PdfTools.pageCount(act, f) else -1, name)
+                    PdfTools.missingNotes(act, store, f)?.let { more[p] = it }
+                    got += p
+                } catch (e: Exception) { f.delete(); bad += PdfTools.named(name, e).message!! }
+            }
+        }) {
+            if (bad.isNotEmpty()) toast(bad.joinToString("\n"))
+            if (got.isEmpty()) return@work
+            if (more.isEmpty()) { then(got); return@work }
+            var take: Boolean? = null
+            ui.dialog(L.t("Notizen mitnehmen?")) { c, close ->
+                ui.hint(c, L.t("In PDF Canvas liegen Notizen, die in der Datei fehlen:") + "\n" + more.keys.map { it.name }.distinct().joinToString("\n") +
+                    if (more.values.any { it.drops }) "\n\n" + L.t("Was ein anderes Programm in der Datei geändert hat, fehlt dann darin.") else "")
+                ui.buttonRow(c, L.t("Nur die Datei"), { take = false; close() }, L.t("Mitnehmen")) { take = true; close() }
+            }.apply {
+                setCanceledOnTouchOutside(false)
+                setOnDismissListener {
+                    when (take) {
+                        null -> drop()
+                        false -> then(got)
+                        true -> { var miss = 0; work(L.t("Lese …"), { for ((p, n) in more) { miss += EntryFiles.burn(act, store, n, p.file); got[got.indexOf(p)] = Picked(p.file, n.doc.layout.size, p.name) } }) {
+                            EntryFiles.missing(miss)?.let(toast); then(got)
+                        } }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Ausführen im Hintergrund: [op] schreibt in die Ausgabedatei; [done] nur, wenn es geklappt hat. */
+    private fun execute(src: File, deleteSrc: Boolean, resultName: String, busy: String, tool: PdfTool, op: (File) -> Unit, done: () -> Unit) {
         val pd = ui.busy(busy)
         // Geschützte PDF: die App kann sie selbst nicht mehr öffnen (kein Passwortdialog) – darum nicht in die Bibliothek,
         // sondern per „Speichern unter“ dorthin, wo man sie braucht
@@ -66,11 +123,12 @@ internal class PdfToolsUi(
             val out = File.createTempFile(if (external) "pages-" else "tool", ".pdf", act.cacheDir)
             val r = runCatching { op(out); if (external) "$resultName.pdf" else addResult(resultName, out) }
             if (!external || r.isFailure) out.delete()
-            if (deleteSrc) src.delete()
+            if (deleteSrc && r.isSuccess) src.delete()
             main.post {
-                if (act.isDestroyed) { if (external) out.delete(); return@post }
+                if (act.isDestroyed) { if (external) out.delete(); if (deleteSrc) src.delete(); return@post }
                 pd.dismiss()
                 r.onSuccess { name ->
+                    done()
                     if (external) saveAs(name, out)
                     else { toast(L.t("Fertig: „{0}“ liegt in der Bibliothek", name.removeSuffix(".pdf"))); onDone() }
                 }.onFailure { toast(friendly(it, tool)) }
@@ -83,17 +141,17 @@ internal class PdfToolsUi(
     fun run(tool: PdfTool, src: File, name: String, deleteSrc: Boolean) {
         val ctx = act.applicationContext
         fun pages(text: String) = if (text.isBlank()) null else PdfTools.pageSet(text, PdfTools.pageCount(ctx, src))
-        var started = false
+        var done = false
+        /** Eingaben, um die es schade wäre (ausgefülltes Formular). */
+        var filled = { false }
         // Seiten-Werkzeuge mit Vorschau: breiter Dialog, links die Seite, rechts die Einstellungen
         // (schmaler Bildschirm: Vorschau oben)
         val withPreview = tool in setOf(PdfTool.CROP, PdfTool.WATERMARK, PdfTool.NUMBERS, PdfTool.NUP, PdfTool.RESIZE)
         val sw = act.resources.displayMetrics.widthPixels / d
         val side = withPreview && sw >= 700f
         val dlg = ui.dialog(L.t(tool.label), sub = name, width = if (side) 700 else 400) { card, close ->
-            fun go(suffix: String, busy: String, op: (File) -> Unit) {
-                started = true; close()
-                execute(src, deleteSrc, "$name ($suffix)", busy, tool, op)
-            }
+            // der Dialog bleibt, bis es geklappt hat: nach einem Fehler sind die Eingaben noch da
+            fun go(suffix: String, busy: String, op: (File) -> Unit) = execute(src, deleteSrc, "$name ($suffix)", busy, tool, op) { done = true; close() }
             val pv: ToolPreview? = if (withPreview) ToolPreview(act, src) else null
             val c: LinearLayout = if (pv == null) card else LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
             if (pv != null) {
@@ -303,6 +361,7 @@ internal class PdfToolsUi(
                     } else {
                         val values = LinkedHashMap<String, String>()
                         ui.hint(c, if (fields.size == 1) L.t("1 Feld. Was du leer lässt, bleibt leer.") else L.t("{0} Felder. Was du leer lässt, bleibt leer.", fields.size))
+                        filled = { fields.any { values[it.name] != it.value } }
                         for (f in fields) {
                             values[f.name] = f.value
                             when {
@@ -336,7 +395,15 @@ internal class PdfToolsUi(
                 }
             }
         }
-        dlg.setOnDismissListener { if (!started && deleteSrc) src.delete() }
+        // danebengetippt zählt nicht
+        dlg.setCanceledOnTouchOutside(false)
+        dlg.setOnDismissListener {
+            fun end() { if (deleteSrc) src.delete() }
+            if (done || !filled()) { end(); return@setOnDismissListener }
+            var drop = false
+            ui.confirm(L.t("Eingaben verwerfen?"), L.t("Noch nirgends gespeichert."), L.t("Verwerfen"), no = L.t("Zurück"), danger = true) { drop = true; end() }
+                .setOnDismissListener { if (!drop) dlg.show() }
+        }
     }
 }
 

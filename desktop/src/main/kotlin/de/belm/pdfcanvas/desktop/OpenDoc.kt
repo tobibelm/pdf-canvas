@@ -7,7 +7,6 @@ import de.belm.pdfcanvas.NoteMerge
 import de.belm.pdfcanvas.Store
 import de.belm.pdfcanvas.deutsch
 import java.io.File
-import javax.swing.JFileChooser
 import javax.swing.JOptionPane
 import javax.swing.SwingUtilities
 import javax.swing.Timer
@@ -18,7 +17,10 @@ import javax.swing.Timer
  * Notizen werden 1,5 s nach der letzten Änderung gesichert (wie in der App) und beim Schließen; die PDF beim Speichern (Strg+S),
  * beim Weg in die Bibliothek und beim Schließen. WebDAV-Dokumente laden die Notizen ~15 s nach der letzten Änderung hoch.
  */
-class OpenDoc(private val win: MainWindow, private val ctx: Context, private val store: Store, val session: DocSession, val pdf: PdfPages, val file: File?, val name: String, tools: Tools) {
+class OpenDoc(private val win: MainWindow, private val ctx: Context, private val store: Store, val session: DocSession, val pdf: PdfPages, file: File?, name: String, tools: Tools) {
+    /** Datei dazu (null: vom Server) und ihr Name; „Speichern unter“ wechselt beides. */
+    var file = file; private set
+    var name = name; private set
     private val saveTimer = Timer(1500) { saveNow() }.apply { isRepeats = false }
     /** WebDAV: Notizen ~15 s nach der letzten Änderung hochladen (wie die App). */
     private val cloudTimer = Timer(15000) { pushNotesLater() }.apply { isRepeats = false }
@@ -61,9 +63,23 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
     /** Die geöffnete PDF bringt andere Notizen mit, ist aber nicht unsere Datei (z. B. Kopie von jemand anderem). */
     fun askOther() {
         if (session.closed) return
-        if (ask(L.t("In dieser PDF stecken andere Notizen als in deiner Fassung.") + "\n" + L.t("Dazunehmen fügt sie zu deinen hinzu – gelöscht wird nichts."),
+        if (session.newer) {
+            if (ask(L.t("In dieser PDF steckt eine neuere Fassung deiner Notizen.") + "\n" + L.t("Übernehmen: Was dort dazukam oder gelöscht wurde, gilt dann auch hier."),
+                    arrayOf(L.t("Übernehmen"), L.t("Meine behalten")), 0) != 0) return
+        } else if (ask(L.t("In dieser PDF stecken andere Notizen als in deiner Fassung.") + "\n" + L.t("Dazunehmen fügt sie zu deinen hinzu – gelöscht wird nichts."),
                 arrayOf(L.t("Meine behalten"), L.t("Dazunehmen")), 0) != 1) return
-        runCatching { session.takeOther() }.onSuccess { changed() }.onFailure { status = L.t("Nicht zusammengeführt: {0}", it.deutsch()) }
+        runCatching { session.takeOther() }.onSuccess { changed(); if (session.ours) store.touchRecent(session.uri, name, session.sha) }.onFailure { status = L.t("Nicht zusammengeführt: {0}", it.deutsch()) }
+    }
+
+    /**
+     * Ein anderes Programm hat Seiten dieser PDF geändert. Zu sehen ist die eigene Fassung, darin fehlt das: einmal fragen, welche man will – danach
+     * fragt erst wieder das Speichern.
+     */
+    fun askRebuilt() {
+        if (session.closed) return
+        prefs.edit().putString("rebuilt_" + session.sha, session.rebuilt).apply()
+        if (ask(L.t("In dieser Datei wurden woanders Seiten geändert (eingefügt, gelöscht, gedreht …). PDF Canvas kann das nicht übernehmen – beim Überschreiben ginge es verloren."),
+                arrayOf(L.t("Fassung aus dem anderen Programm öffnen"), L.t("Meine behalten")), 0) == 0) win.openTheirs(this)
     }
 
     // ---------------------------------------------------------------- Sichern
@@ -121,12 +137,27 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
         val key = "pcTarget_" + s.sha
         // das gemerkte Ziel ist weg (verschoben, gelöscht): wieder fragen, sonst entstünde es am alten Ort neu
         var to = if (s.ours) s.target else prefs.getString(key, null)?.let { File(it) }?.takeIf { it.exists() }
+        // … und liegt auch die geöffnete Datei nicht mehr da, gibt es kein „Original“ zum Überschreiben
+        val gone = (to ?: f).takeIf { !it.exists() }
+        if (gone != null) when (ask(L.t("„{0}“ ist nicht mehr da – umbenannt, verschoben oder gelöscht?", gone.name),
+            arrayOf(L.t("Speichern unter …"), L.t("Hier neu anlegen"), L.t("Abbrechen")), 0, JOptionPane.WARNING_MESSAGE)) {
+            0 -> return saveAs(gone.nameWithoutExtension, gone.parentFile)
+            1 -> to = gone
+            else -> return false
+        }
         if (to == null) {
-            val copy = File(f.parentFile, f.nameWithoutExtension + " annotiert.pdf")
-            to = when (ask(L.t("Wohin sollen die Notizen gespeichert werden?") + "\n\n" + L.t("Daneben: {0}", copy.name),
-                arrayOf(L.t("Original überschreiben"), L.t("Daneben speichern"), L.t("Abbrechen")), 1)) {
+            var (copy, notes) = beside(f)
+            to = when (askPlace(copy.name)) {
                 0 -> { overwrite = s.otherNotes != null; f }
-                1 -> copy
+                1 -> {
+                    if (notes) when (ask(L.t("„{0}“ gibt es schon, mit anderen Notizen zu dieser PDF.", copy.name),
+                        arrayOf(L.t("Zusammenführen"), L.t("Anderer Name"), L.t("Abbrechen")), 0)) {
+                        0 -> Unit
+                        1 -> copy = Features.free(f.parentFile, copy.nameWithoutExtension, "pdf")
+                        else -> return false
+                    }
+                    copy
+                }
                 else -> return false
             }
         }
@@ -143,10 +174,36 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
         return writePdf(to, overwrite)
     }
 
-    private fun writePdf(to: File, overwrite: Boolean): Boolean {
+    /** Original überschreiben (0) oder daneben speichern (1)? Stecken in der PDF andere Notizen, die hier fehlen, steht es da; sie bleiben dann unter „Frühere Fassungen“. */
+    private fun askPlace(beside: String): Int {
+        val others = session.otherNotes?.takeIf { !session.otherTaken }
+        return ask(L.t("Wohin sollen die Notizen gespeichert werden?") + "\n\n" + L.t("Daneben: {0}", beside) +
+            (if (others != null) "\n" + L.t("Ersetzen: Die anderen Notizen fehlen danach in {0}.", name) else ""),
+            arrayOf(if (others != null) L.t("Andere Notizen ersetzen") else L.t("Original überschreiben"), L.t("Daneben speichern"), L.t("Abbrechen")), 1)
+    }
+
+    /** „… annotiert.pdf“ neben [f]; gibt es dort schon etwas anderes unter dem Namen, der nächste freie. true: die Datei hat Notizen zu dieser PDF, die hier fehlen. */
+    private fun beside(f: File): Pair<File, Boolean> {
+        val name = f.nameWithoutExtension + " annotiert"; val copy = File(f.parentFile, "$name.pdf")
+        if (!copy.exists()) return copy to false
+        val notes = CloudDialogs.busy(win, L.t("Lese {0} …", copy.name)) { session.notesIn(copy) }.getOrNull() ?: return Features.free(f.parentFile, name, "pdf") to false
+        return copy to !session.has(notes)
+    }
+
+    /** In eine andere Datei speichern; das Dokument gehört ab dann zu ihr. */
+    private fun saveAs(name: String, dir: File?): Boolean {
+        return writePdf(Features.target(win, ctx, store, name, "pdf", dir) ?: return false, overwrite = true, move = true)
+    }
+
+    private fun writePdf(to: File, overwrite: Boolean, move: Boolean = false): Boolean {
         val s = session
-        val r = CloudDialogs.busy(win, L.t("Speichere …")) { s.savePdf(overwrite, to) }
+        val r = CloudDialogs.busy(win, L.t("Speichere …")) { s.savePdf(overwrite, to, move) }
         r.onSuccess {
+            if (move) {
+                file = to; name = to.name
+                prefs.edit().putString("pcTarget_" + s.sha, to.path).commit(); store.touchRecent(s.uri, name, s.sha)
+                win.refreshState()
+            }
             pdfDirty = false; s.pdfStale = false; declined = false
             view.relayout()
             status = (s.openNote?.let { L.t(it) + " · " } ?: "") + L.t("Gespeichert: {0}", to.name)
@@ -157,15 +214,8 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
         return when (ask(if (changed) L.t("Die PDF wurde inzwischen in einem anderen Programm geändert.")
                 else L.t("PDF nicht gespeichert") + " (" + to.name + "): " + e.deutsch() + "\n" + L.t("Deine Notizen sind in der App gesichert."),
             arrayOf(if (changed) L.t("Überschreiben") else L.t("Nochmal versuchen"), L.t("Als Kopie speichern"), L.t("Abbrechen")), if (changed) 1 else 0, JOptionPane.WARNING_MESSAGE)) {
-            0 -> writePdf(to, overwrite || changed)
-            1 -> {
-                val fc = JFileChooser(to.parentFile).apply { selectedFile = File(to.parentFile, to.nameWithoutExtension + " (Kopie).pdf") }
-                if (fc.showSaveDialog(win) != JFileChooser.APPROVE_OPTION) return false
-                val out = fc.selectedFile.let { if (it.extension.equals("pdf", true)) it else File(it.path + ".pdf") }
-                // der Dateidialog fragt nicht selbst, bevor eine vorhandene Datei ersetzt wird
-                if (out.exists() && JOptionPane.showConfirmDialog(win, L.t("„{0}“ ersetzen?", out.name), "PDF Canvas", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return false
-                writePdf(out, overwrite = true)
-            }
+            0 -> writePdf(to, overwrite || changed, move)
+            1 -> saveAs(to.nameWithoutExtension + " (" + L.t("Kopie") + ")", to.parentFile)
             else -> { status = L.t("Nicht gespeichert") + if (changed) "" else ": " + e.deutsch(); false }
         }
     }
@@ -180,7 +230,7 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
                 status = if (r == CloudSync.Sync.MERGED) L.t("Änderungen vom anderen Gerät eingearbeitet") else L.t("Neuere Notizen vom WebDAV-Server geladen")
             }
             // liegt der Tab im Hintergrund, erst fragen, wenn man ihn wieder ansieht ([shown] gleicht dann erneut ab)
-            CloudSync.Sync.CLASH -> if (win.isShown(this)) askClash(pdfOnly = false) else lastSync = 0
+            CloudSync.Sync.CLASH -> if (win.isShown(this)) askClash(pdfOnly = false, saving = false) else lastSync = 0
             else -> Unit
         }
     }
@@ -218,49 +268,76 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
         }
     }
 
-    /** Zwei Fassungen, die sich nicht von selbst zusammenführen lassen: fragen (wie showClash in der App). */
-    private fun askClash(pdfOnly: Boolean) {
-        if (clashPending) return
+    /** Zwei Fassungen, die sich nicht von selbst zusammenführen lassen: fragen (wie showClash in der App). [saving]: beim Speichern gefragt – true = danach ist gespeichert. */
+    private fun askClash(pdfOnly: Boolean, saving: Boolean, foreign: String? = null): Boolean {
+        if (clashPending) return false
         clashPending = true
-        try { askClash0(pdfOnly) } finally { clashPending = false }
+        val go = try { if (pdfOnly) askPdfClash(foreign) else askNotesClash() } finally { clashPending = false }
+        if (go == Go.NO) return false
+        if (saving) return cloudSave(force = go == Go.REPLACE)
+        if (go == Go.KEEP) pushNotesLater()   // nur ein Abgleich: die Notizen hoch, die PDF erst beim Speichern
+        return true
     }
 
-    private fun askClash0(pdfOnly: Boolean) {
+    /** Antwort auf „zwei Fassungen“: abgebrochen oder fehlgeschlagen · zusammengeführt (oder die vom Server genommen) · die Notizen hier gelten · auch die PDF dort ersetzen. */
+    private enum class Go { NO, MERGED, KEEP, REPLACE }
+
+    private fun askNotesClash(): Go {
         val s = session
-        val r = ask(if (pdfOnly) L.t("Die PDF auf dem Server wurde inzwischen in einem anderen Programm geändert.") else L.t("Auf dem Server liegen andere Notizen als hier (zwei Fassungen)."),
-            if (pdfOnly) arrayOf(L.t("Diese hier behalten"), L.t("Abbrechen")) else arrayOf(L.t("Zusammenführen"), L.t("Diese hier behalten"), L.t("Die vom Server")), 0, JOptionPane.WARNING_MESSAGE)
-        when {
-            pdfOnly && r == 0 -> cloudSave(force = true)
-            !pdfOnly && r == 0 -> CloudDialogs.busy(win, L.t("Führe zusammen …")) { CloudSync.mergeRemote(s) }
-                .onSuccess { refreshAfter(CloudSync.Sync.MERGED) }.onFailure { status = L.t("Nicht zusammengeführt: {0}", it.deutsch()) }
-            !pdfOnly && r == 1 -> cloudSave(force = true)
-            !pdfOnly && r == 2 -> CloudDialogs.busy(win, L.t("Lade vom Server …")) { CloudSync.takeRemote(s) }
-                .onSuccess { refreshAfter(CloudSync.Sync.ADOPTED) }.onFailure { status = it.deutsch() }
-        }
+        val pick = ask(L.t("Auf dem Server liegen andere Notizen als hier (zwei Fassungen)."), arrayOf(L.t("Zusammenführen"), L.t("Diese hier behalten"), L.t("Die vom Server")), 0, JOptionPane.WARNING_MESSAGE)
+        when (pick) {
+            0 -> CloudDialogs.busy(win, L.t("Führe zusammen …")) { CloudSync.mergeRemote(s) }
+            1 -> CloudDialogs.busy(win, L.t("Verbinde …")) { CloudSync.keepMine(s) }
+            2 -> CloudDialogs.busy(win, L.t("Lade vom Server …")) { CloudSync.takeRemote(s) }
+            else -> return Go.NO
+        }.onFailure { offline(it); return Go.NO }
+        if (pick != 1) refreshAfter(if (pick == 0) CloudSync.Sync.MERGED else CloudSync.Sync.ADOPTED)
+        return if (pick == 1) Go.KEEP else Go.MERGED
     }
 
-    /** PDF + Notizen auf den Server (beim ersten Mal fragen: Original überschreiben oder „… annotiert.pdf“ daneben). */
-    private fun cloudSave(force: Boolean = false): Boolean {
+    /** [foreign]: siehe [Nextcloud.Clash.foreign] – dann gleich die zweite Frage. */
+    private fun askPdfClash(foreign: String?): Go {
+        val s = session; var other = foreign
+        if (other == null) {
+            val r = ask(L.t("Die PDF auf dem Server wurde inzwischen in einem anderen Programm geändert."), arrayOf(L.t("Übernehmen und speichern"), L.t("Diese hier behalten"), L.t("Abbrechen")), 0, JOptionPane.WARNING_MESSAGE)
+            if (r != 0) return if (r == 1) Go.REPLACE else Go.NO
+            other = CloudDialogs.busy(win, L.t("Führe zusammen …")) { CloudSync.mergePdf(s) }.getOrElse { offline(it); return Go.NO } ?: return Go.MERGED
+        }
+        // ersetzt wäre sie weg: Vorschlag ist daneben (wenn es nicht schon die Kopie ist), sonst Abbrechen
+        val beside = Nextcloud.link(ctx, s.sha)?.mode == Nextcloud.Mode.ORIGINAL
+        val r = ask(L.t("Was dort geändert wurde, lässt sich nicht übernehmen (andere PDF, Stempel oder Ähnliches)."),
+            listOfNotNull(L.t("Daneben speichern").takeIf { beside }, L.t("Überschreiben"), L.t("Abbrechen")).toTypedArray(), if (beside) 0 else 1, JOptionPane.WARNING_MESSAGE)
+        if (beside && r == 0) return if (CloudDialogs.busy(win, L.t("Verbinde …")) { Nextcloud.chooseMode(ctx, s.sha, Nextcloud.Mode.COPY) }.onFailure(::offline).isSuccess) Go.MERGED else Go.NO
+        if (r != (if (beside) 1 else 0)) return Go.NO
+        Nextcloud.pdfKnown(ctx, s.sha, other)
+        return Go.REPLACE
+    }
+
+    /** PDF + Notizen auf den Server (beim ersten Mal fragen: Original überschreiben oder „… annotiert.pdf“ daneben). [merged]: gerade schon zusammengeführt – noch eine zweite Fassung wird gefragt. */
+    private fun cloudSave(force: Boolean = false, merged: Boolean = false): Boolean {
         val s = session
         if (!saveNow()) return false
+        var replace = force
         if (CloudSync.needsMode(ctx, s.sha)) {
-            val mode = when (ask(L.t("Wohin sollen die Notizen gespeichert werden?"), arrayOf(L.t("Original überschreiben"), L.t("Daneben speichern"), L.t("Abbrechen")), 1)) {
-                0 -> Nextcloud.Mode.ORIGINAL; 1 -> Nextcloud.Mode.COPY; else -> return false
+            val mode = when (askPlace(name.removeSuffix(".pdf") + " annotiert.pdf")) {
+                // PDF mit fremden Notizen: dass sie ersetzt werden, stand gerade da
+                0 -> { replace = replace || s.otherNotes != null; Nextcloud.Mode.ORIGINAL }
+                1 -> Nextcloud.Mode.COPY; else -> return false
             }
             CloudDialogs.busy(win, L.t("Verbinde …")) { Nextcloud.chooseMode(ctx, s.sha, mode) }
                 // ohne gemerktes Ziel nicht hochladen: es wäre offen, welche Datei überschrieben wird
                 .onFailure { status = L.t("Nicht hochgeladen ({0}) – Notizen sind hier gesichert", it.deutsch()); return false }
         }
-        val r = CloudDialogs.busy(win, L.t("Speichere auf dem Server …")) { CloudSync.pushPdf(s, force) }
+        val r = CloudDialogs.busy(win, L.t("Speichere auf dem Server …")) { CloudSync.pushPdf(s, replace) }
         r.onSuccess { pdfDirty = false; status = L.t("Gespeichert") + " (WebDAV)"; return true }
         val e = r.exceptionOrNull()!!
         if (e is Nextcloud.Clash) {
             // nur die Notizen kollidieren und der gemeinsame Stand ist bekannt: zusammenführen, dann noch einmal speichern
-            if (!e.pdfOnly && NoteMerge.hasBase(ctx, s.sha)) {
+            if (!e.pdfOnly && !merged && NoteMerge.hasBase(ctx, s.sha)) {
                 val m = CloudDialogs.busy(win, L.t("Führe zusammen …")) { CloudSync.mergeRemote(s) }
-                if (m.isSuccess) { refreshAfter(CloudSync.Sync.MERGED); return cloudSave() }
+                if (m.isSuccess) { refreshAfter(CloudSync.Sync.MERGED); return cloudSave(replace, merged = true) }
             }
-            askClash(e.pdfOnly); return false
+            return askClash(e.pdfOnly, saving = true, foreign = e.foreign)
         }
         status = L.t("Nicht hochgeladen ({0}) – Notizen sind hier gesichert", e.deutsch())
         return false
@@ -287,9 +364,10 @@ class OpenDoc(private val win: MainWindow, private val ctx: Context, private val
         if (notesOk && (!pdfDirty || savePdf())) return true
         win.select(this)
         val kept = notesOk && !dirty
-        return JOptionPane.showConfirmDialog(win, if (kept) L.t("Die PDF ist nicht gespeichert (die Notizen bleiben in PDF Canvas erhalten). Trotzdem schließen?")
+        // Vorgabe (Enter) ist, was nichts verliert
+        return ask(if (kept) L.t("Die PDF ist nicht gespeichert (die Notizen bleiben in PDF Canvas erhalten). Trotzdem schließen?")
             else L.t("Die letzten Notizen ließen sich NICHT sichern und gehen beim Schließen verloren. Trotzdem schließen?"),
-            "$name – PDF Canvas", JOptionPane.YES_NO_OPTION, if (kept) JOptionPane.QUESTION_MESSAGE else JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION
+            arrayOf(L.t("Offen lassen"), L.t("Trotzdem schließen")), if (kept) 1 else 0, if (kept) JOptionPane.QUESTION_MESSAGE else JOptionPane.WARNING_MESSAGE) == 1
     }
 
     /** Endgültig zu (nach [mayClose]): Timer aus, Seite merken, Sperre frei. */

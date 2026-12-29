@@ -143,20 +143,6 @@ object PdfMaker {
         PdfTools.whiten(px)
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
-
-    /** Mehrere PDFs hintereinander (in der gewählten Reihenfolge). */
-    fun merge(ctx: Context, out: File, sources: List<Uri>) {
-        val tmps = ArrayList<File>()
-        try {
-            sources.forEachIndexed { i, u ->
-                val f = File(ctx.cacheDir, "merge$i.pdf").also { tmps.add(it) }
-                ctx.contentResolver.openInputStream(u).use { inp -> f.outputStream().use { o -> requireNotNull(inp) { L.t("Datei nicht lesbar") }.copyTo(o) } }
-            }
-            PdfTools.merge(ctx, tmps, out)
-        } finally {
-            tmps.forEach { it.delete() }
-        }
-    }
 }
 
 /** [s] als Bild, so wie der Bildschirm es zeichnet (Emojis im PDF-Export): Schriftgröße [px], die Grundlinie liegt [px] unter dem oberen Rand. Am PC: DesktopStubs. */

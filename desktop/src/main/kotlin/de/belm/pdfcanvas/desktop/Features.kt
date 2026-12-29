@@ -12,6 +12,7 @@ import de.belm.pdfcanvas.Paper
 import de.belm.pdfcanvas.Pattern
 import de.belm.pdfcanvas.PdfExporter
 import de.belm.pdfcanvas.SearchText
+import de.belm.pdfcanvas.Store
 import de.belm.pdfcanvas.TextBox
 import de.belm.pdfcanvas.TextKind
 import de.belm.pdfcanvas.deutsch
@@ -31,6 +32,9 @@ import java.awt.print.Book
 import java.awt.print.PageFormat
 import java.awt.print.PrinterJob
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import javax.imageio.ImageIO
 import javax.swing.BorderFactory
 import javax.swing.DefaultListModel
@@ -92,22 +96,43 @@ object Features {
 
     /**
      * Wohin speichern? Vorschlag „[name].[ext]“ in [dir] (sonst im zuletzt benutzten Ordner); null = abgebrochen.
-     * Nie in eine Datei, die gerade als Tab offen ist: deren Notizen gehörten danach zu einem anderen Inhalt.
+     * Nie in eine Datei, die gerade als Tab offen ist: deren Notizen gehörten danach zu einem anderen Inhalt (ist die Datei weg, darf man sie hier neu anlegen).
      */
-    fun target(parent: Component, ctx: Context, name: String, ext: String, dir: File? = null): File? {
-        val fc = chooser(ctx).apply { dir?.let { currentDirectory = it }; fileFilter = FileNameExtensionFilter(ext.uppercase(), ext); selectedFile = File("$name.$ext") }
+    fun target(parent: Component, ctx: Context, store: Store, name: String, ext: String, dir: File? = null): File? {
+        val fc = chooser(ctx).apply { dir?.let { currentDirectory = it }; fileFilter = FileNameExtensionFilter(ext.uppercase(), ext); selectedFile = free(currentDirectory, name, ext) }
         while (true) {
             if (fc.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return null
             val out = fc.selectedFile.let { if (it.extension.equals(ext, true)) it else File(it.path + ".$ext") }
-            if ((parent as? MainWindow)?.uses(out) == true) JOptionPane.showMessageDialog(parent, L.t("„{0}“ ist gerade offen. Bitte einen anderen Namen wählen.", out.name), "PDF Canvas", JOptionPane.WARNING_MESSAGE)
-            else if (!out.exists() || JOptionPane.showConfirmDialog(parent, L.t("„{0}“ ersetzen?", out.name), "PDF Canvas", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) { remember(ctx, out); return out }
+            if (out.exists() && (parent as? MainWindow)?.docOf(out) != null) JOptionPane.showMessageDialog(parent, L.t("„{0}“ ist gerade offen. Bitte einen anderen Namen wählen.", out.name), "PDF Canvas", JOptionPane.WARNING_MESSAGE)
+            else if (!out.exists() || mayReplace(parent, ctx, store, out)) { remember(ctx, out); return out }
         }
+    }
+
+    /** Erster freier Name in [dir]: „Skript.pdf“, sonst „Skript (2).pdf“ … – wer nur Enter drückt, ersetzt nie etwas. */
+    fun free(dir: File?, name: String, ext: String) = generateSequence(1) { it + 1 }.map { File(dir, name + (if (it > 1) " ($it)" else "") + ".$ext") }.first { !it.exists() }
+
+    /** [out] gibt es schon: wirklich ersetzen? Vorgabe ist ein anderer Name; gehören Notizen dazu (darin oder hier), steht es da. */
+    fun mayReplace(parent: Component, ctx: Context, store: Store, out: File): Boolean {
+        val uri = "file:" + out.absolutePath
+        val notes = CloudDialogs.busy(parent, L.t("Lese {0} …", out.name)) {
+            store.recents().any { (it.uri == uri || ctx.getSharedPreferences("editor", Context.MODE_PRIVATE).getString("pcTarget_" + it.sha, null) == out.path) && store.hasInk(it.sha) } ||
+                PdfExporter.maybeOurs(out) && PdfExporter.readEmbedded(ctx, out, ctx.cacheDir, null) { false }.notes != null
+        }.getOrDefault(true)
+        val opts = arrayOf(L.t("Anderer Name"), L.t("Ersetzen"))
+        return JOptionPane.showOptionDialog(parent, L.t("„{0}“ ersetzen?", out.name) + if (notes) "\n\n" + L.t("Zu dieser Datei gehören Notizen aus PDF Canvas.") else "", "PDF Canvas",
+            JOptionPane.DEFAULT_OPTION, if (notes) JOptionPane.WARNING_MESSAGE else JOptionPane.QUESTION_MESSAGE, null, opts, opts[0]) == 1
+    }
+
+    /** [tmp] tritt in einem Schritt an die Stelle von [out]: geht es schief, ist die alte Datei noch da (sonst löscht Java sie unter Windows zuerst). */
+    fun swap(tmp: File, out: File) {
+        try { Files.move(tmp.toPath(), out.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING) }
+        catch (_: AtomicMoveNotSupportedException) { Files.move(tmp.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING) }
     }
 
     /** [src] nach [out] kopieren: erst daneben ganz schreiben, dann umbenennen – nie liegt eine halbe Datei unter dem Endnamen. */
     fun place(src: File, out: File) {
         val part = File(out.absoluteFile.parentFile, "." + out.name + ".part")
-        try { src.copyTo(part, true); java.nio.file.Files.move(part.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) } finally { part.delete() }
+        try { src.copyTo(part, true); swap(part, out) } finally { part.delete() }
     }
 
     /** Gehe zu Seite (1-basiert). */
@@ -283,16 +308,17 @@ object Features {
     }
 
     /** Fassung als PDF in eine Temp-Datei (wie exportTemp der App). */
-    fun exportTemp(ctx: Context, s: DocSession, variant: Variant): File {
-        val snap = s.current()
+    fun exportTemp(ctx: Context, s: DocSession, variant: Variant) = exportTemp(ctx, s.store, s.sha, s.current(), variant)
+    fun exportTemp(ctx: Context, store: Store, sha: String, snap: DocState, variant: Variant): File {
         if (variant == Variant.NONE) for (pg in snap.layout.mapNotNull { snap.peek(it.id) }) {
             pg.strokes.clear(); pg.texts.clear(); pg.highlights.clear(); pg.images.clear(); pg.links.clear()
             pg.marginPt = 0f; pg.marginL = 0f; pg.marginT = 0f; pg.marginB = 0f
         }
-        val f = File(ctx.cacheDir, "export-${s.sha}-${variant.name}.pdf")
-        val opt = PdfExporter.Options(true, snap.paper?.copy(template = null) ?: Paper.DEFAULT, s.imgDir,
+        if (variant == Variant.NONE) snap.bookmarks.clear()
+        val f = File(ctx.cacheDir, "export-$sha-${variant.name}.pdf")
+        val opt = PdfExporter.Options(true, snap.paper?.copy(template = null) ?: Paper.DEFAULT, File(ctx.filesDir, "img"),
             embed = false, flatten = variant != Variant.EDITABLE, annots = variant == Variant.EDITABLE, canvas = snap.canvas)
-        PdfExporter.export(ctx, s.store.pdfFile(s.sha), snap, f, opt)
+        PdfExporter.export(ctx, store.pdfFile(sha), snap, f, opt)
         warnImages(opt)
         return f
     }
@@ -327,7 +353,7 @@ object Features {
         val ext = when (key) { "pdf-b", "pdf-e", "pdf-n" -> "pdf"; "png" -> "zip"; else -> key }
         val base = name.removeSuffix(".pdf").removeSuffix(".PDF")
         val suffix = when (key) { "pdf-b" -> " (${L.t("Eingebrannt").lowercase()})"; "pdf-e" -> " (${L.t("Bearbeitbar").lowercase()})"; "pdf-n" -> " (${L.t("Ohne Notizen").replaceFirstChar { it.lowercase() }})"; "md" -> "-" + L.t("Notizen"); else -> "" }
-        val out = target(parent, ctx, "$base$suffix", ext) ?: return
+        val out = target(parent, ctx, s.store, "$base$suffix", ext) ?: return
         status(L.t("Exportiere …"))
         val r = CloudDialogs.busy(parent, L.t("Exportiere …")) {
             val tmp = File(out.parentFile, "." + out.name + ".part")
@@ -353,7 +379,7 @@ object Features {
                         } finally { pdf.delete() }
                     }
                 }
-                java.nio.file.Files.move(tmp.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                swap(tmp, out)
             } finally { tmp.delete() }
         }
         r.onSuccess { status(L.t("Exportiert: {0}", out.name)) }.onFailure { failed(parent, L.t("Export fehlgeschlagen: {0}", it.deutsch()), status) }
@@ -419,20 +445,32 @@ object Features {
      * die wiederhergestellte Fassung bekommt einen neuen Stempel, damit ein Abgleich sie nicht für veraltet hält.
      */
     fun versions(parent: Component, s: DocSession, restored: () -> Unit) {
-        val list = s.store.versions(s.sha)
-        if (list.isEmpty()) { JOptionPane.showMessageDialog(parent, L.t("Keine Sicherungen vorhanden.")); return }
-        val fmt = java.text.SimpleDateFormat("d. MMM yyyy, HH:mm", L.locale)
-        val labels = list.map { (ts, f) ->
-            val n = runCatching { DocState.fromJson(org.json.JSONObject(f.readText()), s.pageCount).let { d -> d.touched().sumOf { id -> d.page(id).let { it.strokes.size + it.texts.size + it.highlights.size } } } }.getOrNull()
-            fmt.format(java.util.Date(ts)) + "   ·   " + (n?.let { L.t("{0} Elemente", it) } ?: L.t("nicht lesbar"))
-        }
-        val pick = JOptionPane.showInputDialog(parent, L.t("Diese Fassung wiederherstellen (der jetzige Stand wird vorher gesichert):"),
-            L.t("Frühere Fassungen"), JOptionPane.PLAIN_MESSAGE, null, labels.toTypedArray(), labels[0]) ?: return
-        val (_, f) = list[labels.indexOf(pick)]
+        if (s.store.versions(s.sha).isEmpty()) { JOptionPane.showMessageDialog(parent, L.t("Keine Sicherungen vorhanden.")); return }
+        val f = pickVersion(parent, s.store, s.sha, L.t("Diese Fassung wiederherstellen (der jetzige Stand wird vorher gesichert):")) ?: return
         val d = runCatching { DocState.fromJson(org.json.JSONObject(f.readText()), s.pageCount) }.getOrElse { JOptionPane.showMessageDialog(parent, L.t("Sicherung nicht lesbar")); return }
         d.seen.addAll(s.doc.seen)   // ersetzt bewusst den jetzigen Stand (siehe Store.restamped)
-        s.replaceNotes { s.store.backupInk(s.sha); s.store.saveInk(d.toJsonText(s.nextStamp()), s.sha) }
+        s.replaceNotes { s.store.backupInk(s.sha, replaced = true); s.store.saveInk(d.toJsonText(s.nextStamp()), s.sha) }
         restored()
+    }
+
+    /** Notizen nicht lesbar: gleich eine frühere Fassung anbieten (wie die App); die unlesbare Datei bleibt als Kopie liegen. true = geladen, noch einmal öffnen. */
+    fun repair(parent: Component, store: Store, e: de.belm.pdfcanvas.InkUnreadable): Boolean {
+        if (store.versions(e.sha).isEmpty()) return false
+        val f = pickVersion(parent, store, e.sha, e.message + ".\n" + L.t("Eine frühere Fassung laden:")) ?: return false
+        // erst lesen: das Sichern räumt alte Fassungen auf
+        return runCatching { val t = store.restamped(f.readText(), e.sha); store.backupInk(e.sha, replaced = true); store.saveInk(t, e.sha) }
+            .onFailure { JOptionPane.showMessageDialog(parent, L.t("Sicherung nicht lesbar")) }.isSuccess
+    }
+
+    private fun pickVersion(parent: Component, store: Store, sha: String, ask: String): File? {
+        // (zwei aus derselben Minute können gleich heißen: es zählt der gewählte Eintrag, nicht sein Text)
+        class Version(val file: File, val label: String) { override fun toString() = label }
+        val fmt = java.text.SimpleDateFormat("d. MMM yyyy, HH:mm", L.locale)
+        val list = store.versions(sha).map { (ts, f) ->
+            val n = runCatching { val o = org.json.JSONObject(f.readText()); DocState.fromJson(o, o.optInt("pageCount", 1)).let { d -> d.touched().sumOf { id -> d.page(id).let { it.strokes.size + it.texts.size + it.highlights.size } } } }.getOrNull()
+            Version(f, fmt.format(java.util.Date(ts)) + "   ·   " + when (n) { null -> L.t("nicht lesbar"); 1 -> L.t("1 Element"); else -> L.t("{0} Elemente", n) })
+        }
+        return (JOptionPane.showInputDialog(parent, ask, L.t("Frühere Fassungen"), JOptionPane.PLAIN_MESSAGE, null, list.toTypedArray(), list[0]) as Version?)?.file
     }
 }
 

@@ -70,6 +70,7 @@ internal fun EditorActivity.exportTemp(sha: String, snap: DocState, pages: Set<I
         pg.strokes.clear(); pg.texts.clear(); pg.highlights.clear(); pg.images.clear(); pg.links.clear()
         pg.marginPt = 0f; pg.marginL = 0f; pg.marginT = 0f; pg.marginB = 0f
     }
+    if (variant == PdfVariant.NONE) snap.bookmarks.clear()
     val opt = PdfExporter.Options(gridInPdf, snap.paper?.copy(template = null) ?: cfg.paper, imgDir,
         embed = false, flatten = variant != PdfVariant.EDITABLE, annots = variant == PdfVariant.EDITABLE, templateDir = Templates.dir(this), onlyPages = pages,
         canvas = snap.canvas)
@@ -530,9 +531,11 @@ internal fun EditorActivity.overwriteLocal(s: Session, uri: Uri, checked: Boolea
         val known = prefs.getString("inStamp_${s.sha}", null)
         io.execute {
             val now = fileStamp(uri)
+            // nur das Datum anders oder kein Stand gemerkt: dann entscheidet, ob dort noch die Vorlage liegt
+            val same = now != null && now == known || targetStamp(uri)?.let { it == tailStamp(store.pdfFile(s.sha)) } ?: (known == null || now == null)
             main.post {
                 if (isDestroyed || !sessions.contains(s)) return@post
-                if (known == null || now == null || now == known) { overwriteLocal(s, uri, checked = true); return@post }
+                if (same) { overwriteLocal(s, uri, checked = true); return@post }
                 var chose = false
                 ui.dialog(L.t("Original inzwischen geändert"), sub = store.displayName(uri).removeSuffix(".pdf")) { card, close ->
                     ui.hint(card, L.t("Die Datei wurde seit dem Öffnen woanders geändert (z. B. in einem anderen Programm annotiert). Beim Überschreiben gingen diese Änderungen verloren."))
@@ -648,40 +651,41 @@ internal fun EditorActivity.pickFolder(c: Nextcloud.Config, folder: String, file
 }
 
 /** Zwei Fassungen: fragen, welche bleibt. */
-internal fun EditorActivity.showClash(sha: String, c: Nextcloud.Clash, mergeable: Boolean = true) {
+internal fun EditorActivity.showClash(sha: String, c: Nextcloud.Clash) {
     val s = sessions.firstOrNull { it.sha == sha } ?: return
-    clashPending.add(sha); updateSaveBadge()
+    if (!clashPending.add(sha)) return   // steht schon da (Abgleich und Speichern finden denselben Konflikt)
+    updateSaveBadge()
     // nur zeigen, wenn es ein Zeitpunkt sein kann (ältere Notizen ohne Stempel, Uhr des anderen Geräts verstellt)
     val whenTxt = if (c.remoteSaved in 1_600_000_000_000L..System.currentTimeMillis() + 86_400_000L)
         java.text.SimpleDateFormat(if (L.en) "MMMM d, HH:mm" else "d. MMMM, HH:mm", L.locale).format(java.util.Date(c.remoteSaved)) else null
     var picked = false
     val dlg = ui.dialog(L.t("Zwei Fassungen"), sub = s.name.removeSuffix(".pdf")) { card, close ->
+        val l = Nextcloud.link(this, sha)
+        // (das Dokument kann neu geladen sein, während die Frage steht: die Antwort gilt dem jetzigen)
+        fun answer(text: String, primary: Boolean = false, act: (Session) -> Unit) = ui.button(card, text, primary) {
+            picked = true; close(); clashPending.remove(sha); act(sessions.firstOrNull { it.sha == sha } ?: s)
+        }
+        if (c.foreign != null) {
+            // ersetzt wäre sie weg: Vorschlag ist, was beide behält
+            ui.hint(card, if (c.foreign == prefs.getString("rebuilt_$sha", null)) L.t("In dieser Datei wurden woanders Seiten geändert (eingefügt, gelöscht, gedreht …). PDF Canvas kann das nicht übernehmen – beim Überschreiben ginge es verloren.")
+                else L.t("Was dort geändert wurde, lässt sich nicht übernehmen (andere PDF, Stempel oder Ähnliches)."))
+            val copy = l?.mode == Nextcloud.Mode.ORIGINAL
+            if (copy) answer(L.t("Als Kopie daneben"), primary = true) { chooseNc(it, Nextcloud.Mode.COPY) }
+            answer(L.t("Die vom Server öffnen"), primary = !copy) { keepRemote(it, pdfOnly = true) }
+            answer(L.t("Überschreiben")) { Nextcloud.pdfKnown(this, sha, c.foreign); runExport(it, quiet = false, force = true) }.setTextColor(Ui.NEGATIVE)
+            return@dialog
+        }
         ui.hint(card, if (c.pdfOnly) L.t("Die PDF wurde außerhalb der App geändert.")
             else (whenTxt?.let { L.t("Auch auf einem anderen Gerät geändert, zuletzt am {0}.", it) } ?: L.t("Auch auf einem anderen Gerät geändert.")))
-        if (c.pdfOnly && mergeable) ui.button(card, L.t("Übernehmen und speichern"), primary = true) {
-            picked = true; close(); clashPending.remove(sha)
-            val l = Nextcloud.link(this, sha); val nc = Nextcloud.configFor(this, sha)
-            var etag: String? = null
-            mergeThenSave(s, read = { f -> if (l?.target != null && nc != null) { etag = Nextcloud.download(nc, l.target!!, f); etag != null } else false },
-                accepted = { Nextcloud.link(this, sha)?.let { l2 -> l2.pdfEtag = etag; Nextcloud.setLink(this, sha, l2) } },
-                notOurs = { msg -> toast(msg, long = true); showClash(sha, c, mergeable = false) })
+        if (c.pdfOnly) answer(L.t("Übernehmen und speichern"), primary = true) {
+            val nc = Nextcloud.configFor(this, sha)
+            mergeThenSave(sha, read = { f -> if (l?.target != null && nc != null) Nextcloud.download(nc, l.target!!, f) else null },
+                accepted = { Nextcloud.pdfKnown(this, sha, it) }, notOurs = { showClash(sha, Nextcloud.Clash(0, pdfOnly = true, foreign = it)) })
         }
         // Notizen auf beiden Geräten geändert: beides behalten (Striche, Texte, Markierungen von beiden Seiten)
-        if (!c.pdfOnly) ui.button(card, L.t("Zusammenführen"), primary = true) {
-            picked = true; close(); clashPending.remove(sha); mergeRemote(s)
-        }
-        ui.button(card, L.t("Diese hier behalten"), primary = c.pdfOnly && !mergeable) {
-            picked = true; close(); clashPending.remove(sha)
-            if (c.pdfOnly) runExport(s, quiet = false, force = true)
-            else io.execute {
-                // die Fassung vom Server wird gleich überschrieben: vorher als „frühere Fassung“ hier aufheben
-                runCatching { synchronized(Nextcloud.ioLock) { Nextcloud.pullInk(this, sha, null) }?.let { r -> store.backupText(sha, r.json) } }
-                main.post { if (!isDestroyed) runExport(s, quiet = false, force = true) }
-            }
-        }
-        ui.button(card, if (c.pdfOnly) L.t("Die vom Server öffnen") else L.t("Die vom Server")) {
-            picked = true; close(); clashPending.remove(sha); keepRemote(s, c.pdfOnly)
-        }
+        else answer(L.t("Zusammenführen"), primary = true) { mergeRemote(it) }
+        answer(L.t("Diese hier behalten")) { if (c.pdfOnly) runExport(it, quiet = false, force = true) else keepMine(sha) }
+        answer(if (c.pdfOnly) L.t("Die vom Server öffnen") else L.t("Die vom Server")) { keepRemote(it, c.pdfOnly) }
     }
     // nicht versehentlich durch Tippen daneben schließen; per ✕ geschlossen: beim nächsten Speichern wieder fragen
     // (sonst bliebe das automatische Speichern still aus)
@@ -690,142 +694,164 @@ internal fun EditorActivity.showClash(sha: String, c: Nextcloud.Clash, mergeable
 }
 
 /**
- * Notizen vom Server mit den eigenen zusammenführen ([NoteMerge]) statt eine Fassung zu verwerfen. Die eigene liegt danach
- * als Sicherung in der App; das Ergebnis wird gleich wieder hochgeladen. [auto]: ohne Nachfrage beim Abgleich.
+ * „Diese hier behalten“: die Notizen auf dem Server überstimmen ([Nextcloud.overrule]), dann speichern. Geht das gerade nicht, bleibt dort alles,
+ * wie es ist, und das nächste Speichern fragt wieder.
  */
-internal fun EditorActivity.mergeRemote(s: Session, auto: Boolean = false) {
-    val pane = panes.firstOrNull { it.s === s } ?: return
-    // gerade wird geschrieben (Stift/Finger auf dem Papier): erst danach neu laden, sonst ginge der Strich verloren
-    if (pane.view.inkPointer != -1) { main.postDelayed({ if (!isDestroyed && pane.s === s) mergeRemote(s, auto) }, 1500); return }
-    textEdit?.commit?.invoke()
-    saveInk(s)
-    pane.view.inputLocked = true; s.superseded = true
-    pane.setLoading(true)
-    val page = pane.view.currentPage()
-    io.execute {
-        val r = runCatching {
-            val remote = Nextcloud.pullInk(this, s.sha, imgDir) ?: throw IllegalStateException(L.t("Keine Notizen auf dem Server"))
-            inkIo.submit(Runnable {
-                val local = store.inkJson(s.sha) ?: remote.json
-                val stamp = store.stampAfter(s.sha, remote.saved)
-                val merged = NoteMerge.merge(NoteMerge.base(this, s.sha), local, remote.json, stamp, store.pdfFile(s.sha))
-                store.backupInk(s.sha)
-                store.saveInk(merged, s.sha)
-            }).get()
-            // Server-Stand gilt als abgeglichen; der zusammengeführte ist neuer und geht gleich hoch
-            Nextcloud.markSynced(this, s.sha, remote.etag, remote.saved, json = remote.json)
-        }
-        main.post {
-            if (isDestroyed) return@post
-            pane.setLoading(false)
-            if (pane.s === s) pane.view.inputLocked = false
-            r.onFailure { s.superseded = false; toast(L.t("Nicht zusammengeführt: {0}", it.deutsch()), long = true) }
-            r.onSuccess {
-                s.inkDirty = false
-                main.removeCallbacksAndMessages(tok(INK_TOKEN, s.sha))
-                // die PDF enthält die neuen Notizen noch nicht
-                setPdfDirty(s.sha, true)
-                prefs.edit().putInt("page_${s.sha}", page).apply()
-                if (pane.s === s) {
-                    pane.onLoaded.add { pane.s?.let { ns -> if (ns.sha == s.sha) pushNotes(ns) } }
-                    reload(pane)
-                }
-                toast(if (auto) L.t("Änderungen vom anderen Gerät eingearbeitet") else L.t("Zusammengeführt – deine Fassung liegt zusätzlich als Sicherung in der App"), long = !auto)
-            }
+internal fun EditorActivity.keepMine(sha: String) = io.execute {
+    val r = runCatching { Nextcloud.overrule(this, store, sha) }
+    main.post {
+        val s = sessions.firstOrNull { it.sha == sha }
+        if (isDestroyed || s == null || s.gone) return@post
+        r.onFailure { toast(L.t("Nicht gespeichert: {0}", it.deutsch()), long = true) }
+        r.onSuccess { known ->
+            s.doc.seen.addAll(known); s.inkDirty = true
+            // noch kein Platz für die PDF gewählt: wenigstens die Notizen hoch
+            if (!ncReady(sha)) pushNotes(s)
+            if (hasTarget(sha)) runExport(s, quiet = false)
         }
     }
 }
 
 /**
- * In der PDF stehen neuere Notizen eines anderen Geräts (über die Nextcloud-App o. Ä. gespeichert): mit den eigenen
- * zusammenführen statt eine Fassung zu verwerfen. Danach lädt das Dokument neu und [then] läuft mit der neuen Sitzung.
+ * Die Notizen des offenen Dokuments ersetzt [job] im Hintergrund (über [putNotes], nach allem schon Geschriebenen); danach lädt es neu, und [then] läuft
+ * mit der neuen Sitzung. So lange ist das Papier gesperrt. Kommt trotzdem etwas dazu (Foto aus der Kamera, Rückgängig über die Leiste), wird es ins
+ * Ergebnis eingearbeitet. Scheitert [job], geht es hier weiter wie zuvor ([failed] = Meldung); ist das Dokument da schon zu, bleibt so Dazugekommenes
+ * als „frühere Fassung“. [done]: sobald die neuen Notizen liegen, auch wenn der Editor schon zu ist.
  */
-internal fun EditorActivity.mergeFileNotes(s: Session, fileNotes: String, then: (Session) -> Unit) {
-    val pane = panes.firstOrNull { it.s === s } ?: return
-    if (pane.view.inkPointer != -1) { main.postDelayed({ if (!isDestroyed && pane.s === s) mergeFileNotes(s, fileNotes, then) }, 1500); return }
+internal fun EditorActivity.swapNotes(sha: String, failed: (String) -> String, job: (Session) -> Unit, done: () -> Unit, then: (Session) -> Unit = {}) {
+    // (die Sitzung von jetzt: stand eine Frage offen, kann der Abgleich inzwischen neu geladen haben)
+    val pane = panes.firstOrNull { it.s?.sha == sha } ?: return
+    val s = pane.s!!
+    // gerade wird geschrieben (Stift/Finger auf dem Papier; sonst ginge der Strich verloren) oder schon ersetzt: gleich noch einmal
+    if (pane.view.inkPointer != -1 || s.superseded) {
+        fun again() = swapNotes(sha, failed, job, done, then)
+        main.postDelayed({ if (!isDestroyed) { if (pane.s == null) pane.onLoaded.add { again() } else again() } }, 1500)
+        return
+    }
     textEdit?.commit?.invoke()
     saveInk(s)
     pane.view.inputLocked = true; s.superseded = true
     pane.setLoading(true)
-    val page = pane.view.currentPage()
-    io.execute {
-        val r = runCatching {
-            inkIo.submit(Runnable {
-                val local = store.inkJson(s.sha) ?: fileNotes
-                val stamp = store.stampAfter(s.sha, inkSavedIn(fileNotes))
-                val merged = NoteMerge.merge(NoteMerge.fileBase(this, store, s.sha, fileNotes), local, fileNotes, stamp, store.pdfFile(s.sha))
-                store.backupInk(s.sha)
-                store.saveInk(merged, s.sha)
-            }).get()
-            // die Notizen dieser Datei sind jetzt eingearbeitet: nicht noch einmal als „neuer“ melden
-            NoteMerge.saveBase(this, NoteMerge.fileKey(s.sha), fileNotes)
-            prefs.edit().putLong("exSaved_${s.sha}", maxOf(prefs.getLong("exSaved_${s.sha}", 0L), inkSavedIn(fileNotes))).apply()
+    var edits = s.edits; var before: String? = null
+    fun end(r: Result<Unit>) {
+        if (r.isSuccess) { setSaveBlocked(s.sha, false); done() }   // (steht noch etwas anderes im Weg, sagt es das nächste Speichern)
+        else if (s.gone && s.edits != edits) current(s).toJsonText(store.stampAfter(s.sha)).let { late -> inkIo.execute { runCatching { store.backupText(s.sha, late) } } }
+        if (isDestroyed) return
+        pane.setLoading(false)
+        r.onFailure { e ->
+            s.superseded = false
+            if (s.gone) { s.inkDirty = false; return }   // nicht mehr im Fenster: von hier nichts mehr schreiben
+            pane.view.inputLocked = false
+            saveInk(s); toast(failed(e.deutsch()), long = true)
+            return
         }
+        if (s.gone) return
+        s.inkDirty = false
+        main.removeCallbacksAndMessages(tok(INK_TOKEN, s.sha))
+        prefs.edit().putInt("page_${s.sha}", pane.view.currentPage()).apply()
+        pane.onLoaded.add { pane.s?.let { ns -> if (ns.sha == s.sha) then(ns) } }
+        reload(pane)
+    }
+    fun run(work: () -> Unit): Unit = io.execute {
+        val r = runCatching(work)
         main.post {
-            if (isDestroyed) return@post
-            pane.setLoading(false)
-            if (pane.s === s) pane.view.inputLocked = false
-            r.onFailure { s.superseded = false; toast(L.t("Nicht zusammengeführt: {0}", it.deutsch()), long = true) }
-            r.onSuccess {
-                s.inkDirty = false
-                main.removeCallbacksAndMessages(tok(INK_TOKEN, s.sha))
-                prefs.edit().putInt("page_${s.sha}", page).apply()
-                if (pane.s === s) {
-                    pane.onLoaded.add { pane.s?.let { ns -> if (ns.sha == s.sha) then(ns) } }
-                    reload(pane)
-                }
-                toast(L.t("Notizen vom anderen Gerät mit deinen zusammengeführt – deine Fassung liegt zusätzlich als Sicherung in der App"), long = true)
+            if (r.isFailure || s.edits == edits) { end(r); return@post }
+            // trotz Sperre dazugekommen: gegenüber dem Stand davor ins Ergebnis einarbeiten
+            val old = before; val late = current(s).toJsonText(store.stampAfter(s.sha))
+            edits = s.edits; before = late
+            run {
+                runCatching { putNotes(s) { store.saveInk(NoteMerge.merge(old, late, store.inkJson(s.sha)!!, store.stampAfter(s.sha), store.pdfFile(s.sha)), s.sha) } }
+                    .onFailure { e -> runCatching { store.backupText(s.sha, late) }; main.post { toast(failed(e.deutsch()), long = true) } }
             }
         }
     }
+    run { inkIo.submit { before = store.inkJson(s.sha) }.get(); job(s) }
 }
 
+/** Notizen von [s] im Speicher der App ersetzen. Ist das Dokument inzwischen zu (oder neu geöffnet), passiert nichts: sonst überschriebe es das Ergebnis mit dem alten Stand. */
+internal fun EditorActivity.putNotes(s: Session, write: () -> Unit) {
+    val f = inkIo.submit { check(!s.gone) { L.t("Dokument ist inzwischen zu") }; write() }
+    try { f.get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
+}
+
+/** [notes] in die eigenen einarbeiten (die liegen danach unter „Frühere Fassungen“). [base]: gemeinsamer Stand – ohne ihn wird nichts gelöscht. */
+internal fun EditorActivity.mergeIn(sha: String, base: String?, notes: String) {
+    val merged = NoteMerge.merge(base, store.inkJson(sha) ?: notes, notes, store.stampAfter(sha, inkSavedIn(notes)), store.pdfFile(sha))
+    store.backupInk(sha)
+    store.saveInk(merged, sha)
+}
+
+/** Notizen vom Server an die Stelle der eigenen setzen (die liegen danach unter „Frühere Fassungen“); [replaced] wie bei [Store.backupInk]. */
+internal fun EditorActivity.takeNotes(s: Session, remote: Nextcloud.Remote, replaced: Boolean = false) {
+    putNotes(s) {
+        store.parseInk(remote.json)   // unlesbar → wirft, die eigenen bleiben
+        if (store.inkJson(s.sha) != null) store.backupInk(s.sha, replaced)
+        store.saveInk(remote.json, s.sha)
+    }
+    Nextcloud.markSynced(this, s.sha, remote.etag, remote.saved, json = remote.json)
+}
+
+/**
+ * Notizen vom Server mit den eigenen zusammenführen ([NoteMerge]) statt eine Fassung zu verwerfen. Das Ergebnis wird gleich wieder hochgeladen.
+ * [auto]: ohne Nachfrage beim Abgleich.
+ */
+internal fun EditorActivity.mergeRemote(s: Session, auto: Boolean = false) = swapNotes(s.sha, { L.t("Nicht zusammengeführt: {0}", it) }, job = { now ->
+    val remote = Nextcloud.pullInk(this, now.sha, imgDir) ?: throw IllegalStateException(L.t("Keine Notizen auf dem Server"))
+    putNotes(now) { mergeIn(now.sha, NoteMerge.base(this, now.sha), remote.json) }
+    // Server-Stand gilt als abgeglichen; der zusammengeführte ist neuer und geht gleich hoch
+    Nextcloud.markSynced(this, now.sha, remote.etag, remote.saved, json = remote.json)
+}, done = {
+    setPdfDirty(s.sha, true)   // die PDF enthält die neuen Notizen noch nicht
+    toast(if (auto) L.t("Änderungen vom anderen Gerät eingearbeitet") else L.t("Zusammengeführt – deine Fassung liegt zusätzlich als Sicherung in der App"), long = !auto)
+}) { pushNotes(it) }
+
+/**
+ * In der PDF stehen neuere Notizen eines anderen Geräts (über die Nextcloud-App o. Ä. gespeichert): mit den eigenen
+ * zusammenführen statt eine Fassung zu verwerfen. Danach lädt das Dokument neu und [then] läuft mit der neuen Sitzung.
+ */
+internal fun EditorActivity.mergeFileNotes(s: Session, fileNotes: String, then: (Session) -> Unit) = swapNotes(s.sha, { L.t("Nicht zusammengeführt: {0}", it) }, job = { now ->
+    putNotes(now) { mergeIn(now.sha, NoteMerge.fileBase(this, store, now.sha, fileNotes), fileNotes) }
+    // die Notizen dieser Datei sind jetzt eingearbeitet: nicht noch einmal als „neuer“ melden
+    NoteMerge.saveBase(this, NoteMerge.fileKey(now.sha), fileNotes)
+    prefs.edit().putLong("exSaved_${now.sha}", maxOf(prefs.getLong("exSaved_${now.sha}", 0L), inkSavedIn(fileNotes))).apply()
+}, done = {
+    setPdfDirty(s.sha, true)
+    toast(L.t("Notizen vom anderen Gerät mit deinen zusammengeführt – deine Fassung liegt zusätzlich als Sicherung in der App"), long = true)
+}, then)
+
+/** „Die vom Server“ – bei [pdfOnly] öffnet sich die PDF von dort als eigenes Dokument, und dieses hier schreibt nicht mehr dorthin. */
 internal fun EditorActivity.keepRemote(s: Session, pdfOnly: Boolean) {
-    val pane = panes.firstOrNull { it.s === s } ?: return
+    val pane = panes.firstOrNull { it.s?.sha == s.sha } ?: return
+    if (!pdfOnly) {
+        swapNotes(s.sha, { L.t("Nicht geladen: {0}", it) }, job = { now ->
+            takeNotes(now, Nextcloud.pullInk(this, now.sha, imgDir) ?: throw IllegalStateException(L.t("Keine Notizen auf dem Server")), replaced = true)
+        }, done = {
+            // eigene PDF-Datei im Gerät hat noch die verworfene Fassung: neu schreiben
+            setPdfDirty(s.sha, target(s.sha) != null)
+            toast(L.t("Fassung vom Server geladen. Deine liegt als Sicherung in der App"), long = true)
+        })
+        return
+    }
     pane.setLoading(true)
-    // eigene Fassung jetzt (Hauptthread) sichern – ihr Schreiben steht damit vor dem der Nextcloud-Fassung
-    // bis die Fassung da ist, nicht weiterschreiben (sonst überschriebe das Sichern sie gleich wieder)
-    if (!pdfOnly) { saveInk(s); pane.view.inputLocked = true; s.superseded = true }
     io.execute {
         val r = runCatching {
-            if (pdfOnly) {
-                // fremd geänderte PDF als eigenes Dokument öffnen; dieses hier schreibt nicht mehr dorthin
-                val l = Nextcloud.link(this, s.sha) ?: throw IllegalStateException(L.t("Diese PDF kommt nicht vom WebDAV-Server"))
-                val c = Nextcloud.config(this, l.acc) ?: throw IllegalStateException(L.t("WebDAV nicht angemeldet"))
-                val path = l.target ?: throw IllegalStateException(L.t("Kein Ziel auf dem WebDAV-Server"))
-                val f = File(File(cacheDir, "nc").apply { mkdirs() }, path.substringAfterLast('/'))
-                val etag = Nextcloud.download(c, path, f)
-                l.mode = null; Nextcloud.setLink(this, s.sha, l)
-                Pair(Triple(f, path, etag), l.acc)
-            } else {
-                val remote = Nextcloud.pullInk(this, s.sha, imgDir) ?: throw IllegalStateException(L.t("Keine Notizen auf dem Server"))
-                // in der Notizen-Warteschlange: nach dem Sichern der eigenen Fassung (Sicherung) schreiben
-                inkIo.submit(Runnable {
-                    store.parseInk(remote.json)   // unlesbar → wirft, die eigenen bleiben
-                    store.backupInk(s.sha)
-                    store.saveInk(remote.json, s.sha)
-                }).get()
-                Nextcloud.markSynced(this, s.sha, remote.etag, remote.saved, json = remote.json)
-                null
-            }
+            val l = Nextcloud.link(this, s.sha) ?: throw IllegalStateException(L.t("Diese PDF kommt nicht vom WebDAV-Server"))
+            val c = Nextcloud.config(this, l.acc) ?: throw IllegalStateException(L.t("WebDAV nicht angemeldet"))
+            val path = l.target ?: throw IllegalStateException(L.t("Kein Ziel auf dem WebDAV-Server"))
+            val f = File(File(cacheDir, "nc").apply { mkdirs() }, path.substringAfterLast('/'))
+            val etag = Nextcloud.download(c, path, f)
+            l.mode = null; Nextcloud.setLink(this, s.sha, l)
+            // (liegt dort nur wieder die Vorlage, bleibt es dieses Dokument)
+            Pair(Triple(f, path, etag), l.acc) to (store.shaOf(f) != s.sha)
         }
         main.post {
             if (isDestroyed) return@post
             pane.setLoading(false)
-            if (pane.s === s) pane.view.inputLocked = false
-            r.onFailure { s.superseded = false; toast(L.t("Nicht geladen: {0}", it.deutsch()), long = true) }
-            r.onSuccess { t ->
-                if (t == null) {
-                    // eigene PDF-Datei im Gerät hat noch die verworfene Fassung: neu schreiben
-                    setPdfDirty(s.sha, target(s.sha) != null)
-                    s.inkDirty = false
-                    main.removeCallbacksAndMessages(tok(INK_TOKEN, s.sha))
-                    if (pane.s === s) reload(pane)
-                    toast(L.t("Fassung vom Server geladen. Deine liegt als Sicherung in der App"), long = true)
-                } else {
-                    setPdfDirty(s.sha, false)
-                    open(pane, ncFile = t.first.first, ncPath = t.first.second, ncEtag = t.first.third, noMap = true, ncAcc = t.second)
-                }
+            r.onFailure { toast(L.t("Nicht geladen: {0}", it.deutsch()), long = true) }
+            r.onSuccess { (from, other) ->
+                val (t, acc) = from
+                setPdfDirty(s.sha, false); setSaveBlocked(s.sha, false); if (other) setBesides(s, t.first.name)
+                open(pane, ncFile = t.first, ncPath = t.second, ncEtag = t.third, noMap = true, ncAcc = acc)
             }
         }
     }
@@ -864,11 +890,12 @@ internal fun EditorActivity.saveBesideOriginal(s: Session, orig: Uri) {
 
 internal fun EditorActivity.canWrite(u: Uri) = Folders.writable(this, u)
 
+/** [force]: „diese hier behalten“ für die PDF auf dem Server. [overwrite]: genau dieser fremde Stand der Zieldatei ([TargetChanged.state]) darf ersetzt werden. */
 internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Boolean = false, force: Boolean = false,
-                                      overwrite: Boolean = false) {
+                                      overwrite: String? = null) {
     val sha = s.sha
-    // diese Fassung wird gerade durch die vom Server ersetzt: nicht wieder hochladen
-    if (s.superseded) return
+    // diese Fassung wird gerade durch die vom Server ersetzt: nicht wieder hochladen. Schon neu geladen (während eine Frage offen stand): dann gilt die
+    if (s.superseded) { sessions.firstOrNull { it.sha == sha && !it.superseded }?.let { runExport(it, quiet, thenFinish, force, overwrite) }; return }
     // nach onDestroy nimmt io nichts mehr an; die PDF bleibt als „ungespeichert“ markiert und wird beim nächsten Öffnen nachgeholt
     if (isDestroyed || io.isShutdown) { saveInk(s); return }
     if (quiet && sha in clashPending) return
@@ -932,24 +959,24 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                 NoteMerge.saveBase(app, NoteMerge.fileKey(sha), snapshotJson)
             }
             val msgs = ArrayList<String>()
-            // fremde Kommentare/Stempel in der Datei, die die App nicht übernehmen kann: nur auf ausdrücklichen Wunsch überschreiben
-            if ((saf != null || nc) && !overwrite && prefs.getString("foreignKept_$sha", null) == targetId(sha)) throw ForeignKept()
+            // erst die neue PDF prüfen (dauert bei großen Skripten), dann nach dem Ziel sehen: gleich danach wird geschrieben
+            if (saf != null) PendingWrites.check(tmp)
+            val before = saf?.let { targetStamp(it) }
+            // fremde Kommentare/Stempel in genau dieser Fassung, die die App nicht übernehmen kann: nur auf ausdrücklichen Wunsch überschreiben
+            foreignKept(sha).let { kept ->
+                val at = if (saf == null) null else before ?: prefs.getString("exTail_$sha", null)
+                val etag = if (nc) Nextcloud.link(app, sha)?.pdfEtag.orEmpty() else null
+                val hits = listOfNotNull(at, etag, if (saf != null || nc) targetId(sha) else null).filter { it in kept }
+                if (hits.isNotEmpty()) { if (reallyForeign(sha, saf, nc)) throw ForeignKept(hits[0]) else setForeignKept(sha, kept - hits.toSet()) }
+            }
             if (saf != null) {
                 // seit dem letzten eigenen Speichern woanders geändert (Xodo am PC, anderes Gerät per Sync)? Dann nicht ungefragt überschreiben.
-                // Verglichen wird die Datei selbst (Größe + Ende), nicht die Angaben des Anbieters – die hinken teils hinterher
-                val known = prefs.getString("exTail_$sha", null)
-                val before = targetStamp(saf)
-                // (Rest eines eigenen, abgebrochenen Schreibversuchs ist kein fremdes Speichern)
-                if (!overwrite && known != null && before != null && before != known &&
-                    !(PendingWrites.unfinished(app, sha) && PendingWrites.ownLeftover(app, sha, saf))) throw TargetChanged()
-                // Anbieter ohne lesbares Dateiende: wenigstens dessen Angaben (Größe, Änderungszeit) mit dem letzten Speichern vergleichen
-                if (!overwrite && before == null) {
-                    val ex = prefs.getString("exStamp_$sha", null)
-                    val nowSt = fileStamp(saf)
-                    if (ex != null && nowSt != null && nowSt != ex) throw TargetChanged()
+                notMine(sha, saf, before)?.let { now ->
+                    if (prefs.contains(if (before != null) "exTail_$sha" else "exStamp_$sha") && now != overwrite) throw TargetChanged(now)
+                    // bewusst ersetzt, oder zum ersten Mal hierher gespeichert (und es ist nicht das unveränderte Original)
+                    if (before != tailStamp(store.pdfFile(sha))) setAside(sha, saf, before)
                 }
-                // erst prüfen, dann als fertige Kopie ablegen, dann das Ziel anfassen (siehe PendingWrites)
-                PendingWrites.check(tmp)
+                // fertige Kopie ablegen, dann das Ziel anfassen (siehe PendingWrites)
                 PendingWrites.begin(app, sha, saf, tmp, before, saved, snapshot.layout.size)
                 val want = tailStamp(tmp)
                 try {
@@ -993,7 +1020,7 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
         tmp.delete()
         main.post {
             var failed = false
-            exporting.remove(sha)
+            exporting.remove(sha); updateSaveBadge()
             prog?.setLoading(false)
             res.onSuccess { (_, msgs) ->
                 // nur aktuell, wenn alles angekommen ist und seit dem Schnappschuss nichts dazukam
@@ -1005,7 +1032,7 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                     main.postDelayed({ pushNotes(s) }, tok(NC_TOKEN, sha), NOTES_UP_MS)
                     notesUpPending.add(sha)
                 }
-                if (clash == null && !wroteNothing) setSaveBlocked(sha, false)
+                if (clash == null && !wroteNothing) { setSaveBlocked(sha, false); targetChangedTold.remove(sha) }   // erledigt: die nächste fremde Änderung ist eine neue Frage
                 if (clash == null) {
                     // bewusst gespeichert: das ist ab jetzt der Stand, zu dem „Verwerfen“ zurückkehrt
                     if (!quiet) { s.changed = s.edits != gen; s.startJson = snapshotJson; s.startAt = saved; s.startIsSave = true }
@@ -1023,34 +1050,37 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                 failed = true
                 if (!pdfDirty(sha)) setPdfDirty(sha, true)
                 if (e is TargetChanged || e is ForeignKept || e is TargetLost) setSaveBlocked(sha, true, lost = e is TargetLost)
+                // fragen, solange das Dokument noch offen ist – sonst ein Hinweis, und die Frage kommt beim nächsten Öffnen.
+                // Automatisch: einmal je Dokument, danach still nicht überschreiben; bewusst gespeichert: immer
+                val leaving = isFinishing || isDestroyed
+                val open = if (leaving) null else sessions.firstOrNull { it.sha == sha }
+                val ask = open?.takeIf { !quiet || targetChangedTold.add(sha) }
                 if (e is TargetChanged) {
-                    // automatisch: einmal je Dokument fragen, danach still nicht überschreiben; bewusst gespeichert: immer fragen
-                    if (isDestroyed) Toast.makeText(app, L.t("„{0}“ wurde woanders geändert und nicht überschrieben", store.recent(sha)?.name ?: "PDF"), Toast.LENGTH_LONG).show()
-                    else if (!quiet || targetChangedTold.add(sha)) sessions.firstOrNull { it.sha == sha }?.let { ss ->
-                        targetChanged(ss, saf!!)
-                    }
+                    if (open == null) toldChanged(sha)
+                    ask?.let { targetChanged(it, saf!!, e.state) }
                     finishAfterExport = false; exportAgain.remove(sha)
                     return@post
                 }
                 if (e is ForeignKept) {
-                    if (isDestroyed) Toast.makeText(app, L.t("„{0}“ nicht gespeichert: fremde Kommentare in der Datei – beim nächsten Speichern fragt die App", store.recent(sha)?.name ?: "PDF"), Toast.LENGTH_LONG).show()
-                    if (!isDestroyed && (!quiet || targetChangedTold.add(sha))) sessions.firstOrNull { it.sha == sha }?.let { ss ->
+                    if (open == null) Toast.makeText(app, L.t("„{0}“ nicht gespeichert: fremde Kommentare in der Datei – beim nächsten Öffnen fragt die App", store.recent(sha)?.name ?: "PDF"), Toast.LENGTH_LONG).show()
+                    ask?.let { ss ->
                         ui.dialog(L.t("Fremde Kommentare in der PDF"), sub = ss.name.removeSuffix(".pdf")) { card, close ->
-                            ui.hint(card, L.t("Ein anderes Programm hat Kommentare oder Stempel hinzugefügt, die die App nicht übernehmen kann. Beim Überschreiben gehen sie verloren."))
+                            ui.hint(card, L.t("Ein anderes Programm hat Kommentare, Stempel oder ausgefüllte Felder hinzugefügt, die die App nicht übernehmen kann. Beim Überschreiben gehen sie verloren."))
                             ui.button(card, L.t("Als Kopie speichern"), primary = true) { close(); askTarget(ss) }
                             ui.button(card, L.t("Trotzdem überschreiben")) {
-                                close(); prefs.edit().remove("foreignKept_$sha").apply(); runExport(ss, quiet = false, overwrite = true)
+                                // gilt für genau die Fassung mit diesen Kommentaren; hat inzwischen jemand anders gespeichert, wird danach gefragt
+                                close(); setForeignKept(sha, foreignKept(sha) - e.state)
+                                runExport(ss, quiet = false)
                             }.setTextColor(Ui.NEGATIVE)
                         }
                     }
                     finishAfterExport = false; exportAgain.remove(sha)
                     return@post
                 }
-                if (e is TargetLost && !isDestroyed) {
+                if (e is TargetLost && !leaving) {
                     // gelöscht, verschoben – oder nur gerade nicht erreichbar (offline, Karte fehlt; Anbieter melden beides gleich):
                     // Ziel behalten, sonst speicherte die App danach nie wieder dorthin. Automatisch nur einmal je Dokument melden
-                    updateSaveBadge()
-                    if (!quiet || targetChangedTold.add(sha)) sessions.firstOrNull { it.sha == sha }?.let { ss ->
+                    ask?.let { ss ->
                         ui.dialog(L.t("Zieldatei nicht erreichbar")) { card, close ->
                             ui.hint(card, L.t("Die gespeicherte PDF wurde gelöscht, verschoben oder ist gerade nicht erreichbar. Deine Notizen sind in der App gesichert."))
                             ui.button(card, L.t("Speichern unter"), primary = true) { close(); askTarget(ss) }
@@ -1060,7 +1090,7 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
                     finishAfterExport = false; exportAgain.remove(sha)
                     return@post
                 }
-                if (isDestroyed) Toast.makeText(app, L.t("PDF-Speichern fehlgeschlagen: {0}", e.deutsch()), Toast.LENGTH_LONG).show()
+                if (leaving) Toast.makeText(app, L.t("PDF-Speichern fehlgeschlagen: {0}", e.deutsch()), Toast.LENGTH_LONG).show()
                 else ui.confirm(L.t("PDF nicht gespeichert"), e.deutsch() + "\n" + L.t("Deine Notizen sind in der App gesichert."),
                     L.t("Nochmal versuchen"), no = L.t("Schließen")) { sessions.firstOrNull { it.sha == sha }?.let { runExport(it, quiet = false) } }
             }
@@ -1070,10 +1100,12 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
             val fin = thenFinish || finishAfterExport
             clash?.let { c ->
                 exportAgain.remove(sha); finishAfterExport = false
-                if (isDestroyed) return@post
+                val ss = if (isFinishing || isDestroyed) null else sessions.firstOrNull { it.sha == sha }
                 // nur die Notizen kollidieren und der gemeinsame Stand ist bekannt: zusammenführen statt fragen (danach neu speichern)
-                val ss = sessions.firstOrNull { it.sha == sha }
-                if (!c.pdfOnly && ss != null && textEdit == null && NoteMerge.hasBase(this, sha)) mergeRemote(ss, auto = true) else showClash(sha, c)
+                if (!c.pdfOnly && ss != null && textEdit == null && NoteMerge.hasBase(this, sha)) { mergeRemote(ss, auto = true); return@post }
+                setSaveBlocked(sha, true)
+                // Dokument schon zu: hier sähe die Frage keiner mehr – ein Hinweis, und beim nächsten Öffnen kommt sie von selbst
+                if (ss == null) toldChanged(sha) else showClash(sha, c)
                 return@post
             }
             // ist das Dokument inzwischen wieder offen, gilt dessen (neuere) Sitzung – nicht die gemerkte geschlossene
@@ -1093,6 +1125,19 @@ internal fun EditorActivity.runExport(s: Session, quiet: Boolean, thenFinish: Bo
         }
     }
 }
+
+/** Stehen in der PDF ([saf] und/oder [server]) wirklich fremde Kommentare? Bis 0.46 merkte sich die App auch welche, die nur die Links im Skript waren. Nicht lesbar: lieber ja. */
+private fun EditorActivity.reallyForeign(sha: String, saf: android.net.Uri?, server: Boolean): Boolean {
+    val f = File(cacheDir, "kept-$sha.pdf")
+    fun clean(read: () -> Unit) = runCatching { read(); PdfExporter.readEmbedded(this, f, cacheDir, null) { false }.changes?.kept == 0 }.getOrDefault(false)
+    return try {
+        saf != null && !clean { contentResolver.openInputStream(saf)!!.use { i -> f.outputStream().use { i.copyTo(it) } } } ||
+            server && !clean { Nextcloud.link(this, sha)!!.let { l -> Nextcloud.download(Nextcloud.config(this, l.acc)!!, l.target!!, f) } }
+    } finally { f.delete() }
+}
+
+private fun EditorActivity.toldChanged(sha: String) =
+    Toast.makeText(applicationContext, L.t("„{0}“ wurde woanders geändert und nicht überschrieben", store.recent(sha)?.name ?: "PDF"), Toast.LENGTH_LONG).show()
 
 internal fun EditorActivity.sameAsStart(s: Session): Boolean = runCatching {
     // noch etwas rückgängig zu machen = nicht der Stand vom Öffnen; spart den teuren Vergleich großer Mitschriften
@@ -1130,9 +1175,16 @@ internal fun EditorActivity.close(unsavedOk: Boolean = false) {
     fun next() = this@close.close(unsavedOk)
     ui.dialog(L.t("Änderungen behalten?"), sub = s.name.removeSuffix(".pdf")) { card, dismiss ->
         if (hasTarget(s.sha)) {
+            // schon jetzt nachsehen, ob jemand anders die Datei geändert hat: dann erst fragen, statt den Editor zu schließen (einmal – sonst käme man nicht mehr raus)
+            var asks = false
+            target(s.sha)?.let { t -> io.execute {
+                val r = runCatching { targetStamp(t).let { notMine(s.sha, t, it) != null || it in foreignKept(s.sha) } }
+                main.post { asks = r.getOrDefault(false) }
+            } }
             ui.buttonRow(card, L.t("Verwerfen"), { dismiss(); confirmDiscard(s) }, L.t("Speichern")) {
                 dismiss(); s.changed = false
                 val more = sessions.any { it.changed }
+                if (asks && targetChangedTold.add(s.sha)) { s.changed = true; runExport(s, quiet = false, thenFinish = !more); return@buttonRow }
                 // sofort zur Bibliothek: Export und Upload laufen im Hintergrund fertig (die Notizen sind ohnehin gesichert;
                 // klappt es nicht, bleibt die PDF als ungespeichert markiert und wird beim nächsten Öffnen nachgeholt)
                 if (pdfDirty(s.sha)) runExport(s, quiet = true)
@@ -1189,7 +1241,7 @@ internal fun EditorActivity.discard(s: Session) {
     // der neu geschriebene Stand ist jetzt der gemerkte: beim nächsten Öffnen zählt er als eigener (Schnellweg bleibt)
     s.lastSha = textSha(json); histStamp[s.sha] = jsonStamp(json)
     // verworfener Stand bleibt unter „Frühere Fassungen“ (falls versehentlich getippt); Fehler melden statt schlucken
-    runCatching { inkIo.execute { runCatching { store.backupInk(s.sha); store.saveInk(json, s.sha) }.onFailure { e ->
+    runCatching { inkIo.execute { runCatching { store.backupInk(s.sha, replaced = true); store.saveInk(json, s.sha) }.onFailure { e ->
         main.post { android.widget.Toast.makeText(applicationContext, L.t("Verwerfen nicht gespeichert: {0}", e.deutsch()), android.widget.Toast.LENGTH_LONG).show() }
     } } }
     // ohne PDF-Ziel geht der alte Stand nur so in die Nextcloud (die verworfenen Notizen sind evtl. schon oben)
@@ -1210,44 +1262,87 @@ internal fun EditorActivity.writeTarget(saf: android.net.Uri, tmp: File) = Pendi
 
 internal fun tailStamp(f: File): String = PendingWrites.tailStamp(f)
 
+/**
+ * Die Zieldatei wird gleich ersetzt: was an Notizen darin hier fehlt, liegt danach unter „Frühere Fassungen“ ([Store.setAside]).
+ * Ist dort inzwischen ein anderer Stand als [state], wird wieder gefragt. Nicht lesbar: nichts aufzuheben.
+ */
+internal fun EditorActivity.setAside(sha: String, saf: android.net.Uri, state: String?) {
+    val f = File(cacheDir, "over-$sha.pdf")
+    try {
+        runCatching { contentResolver.openInputStream(saf)?.use { i -> f.outputStream().use { i.copyTo(it) } } }.getOrNull() ?: return
+        if (f.length() == 0L) return
+        tailStamp(f).let { if (state != null && it != state) throw TargetChanged(it) }
+        if (PdfExporter.maybeOurs(f)) store.setAside(f, sha, imgDir)
+    } finally { f.delete() }
+}
+
 /** Stempel der Zieldatei (null: Anbieter liefert keine echte Datei, z. B. ein Datenstrom – dann wird nicht verglichen). */
 internal fun EditorActivity.targetStamp(u: android.net.Uri): String? = PendingWrites.stamp(contentResolver, u)
 
-/** Zieldatei seit dem letzten Speichern woanders geändert: Änderungen übernehmen (Hauptweg) oder überschreiben. */
-internal fun EditorActivity.targetChanged(s: Session, saf: android.net.Uri, mergeable: Boolean = true) {
-    // in einem anderen Programm Seiten eingefügt/gelöscht: die kann die App nicht übernehmen – nicht still überschreiben
-    if (prefs.getBoolean("foreignPages_${s.sha}", false)) { foreignPagesDialog(s, saf); return }
+/**
+ * Stand der Zieldatei, wenn er nicht von hier stammt (sonst null). Verglichen wird die Datei selbst (Größe + Ende, [before]), nicht die Angaben des
+ * Anbieters – die hinken teils hinterher; nur wo sich das Ende nicht lesen lässt, zählen sie.
+ */
+private fun EditorActivity.notMine(sha: String, saf: android.net.Uri, before: String?): String? {
+    val now = before ?: fileStamp(saf) ?: return null
+    if (now == prefs.getString(if (before != null) "exTail_$sha" else "exStamp_$sha", null)) return null
+    // (Rest eines eigenen, abgebrochenen Schreibversuchs ist kein fremdes Speichern)
+    return now.takeUnless { before != null && PendingWrites.unfinished(applicationContext, sha) && PendingWrites.ownLeftover(applicationContext, sha, saf) }
+}
+
+/** Zieldatei seit dem letzten Speichern woanders geändert ([state] = ihr Stand): Änderungen übernehmen (Hauptweg) oder überschreiben. [foreign]: daraus ließ sich nichts übernehmen. */
+internal fun EditorActivity.targetChanged(s: Session, saf: android.net.Uri, state: String, foreign: Boolean = false) {
+    // in einem anderen Programm Seiten eingefügt/gelöscht: die kann die App nicht übernehmen
+    if (state == prefs.getString("rebuilt_${s.sha}", null)) { foreignPagesDialog(s, saf, state); return }
     ui.dialog(L.t("Datei woanders geändert"), sub = store.displayName(saf).removeSuffix(".pdf")) { card, close ->
-        if (mergeable) ui.button(card, L.t("Übernehmen und speichern"), primary = true) {
+        if (foreign) ui.hint(card, L.t("Was dort geändert wurde, lässt sich nicht übernehmen (andere PDF, Stempel oder Ähnliches)."))
+        else ui.button(card, L.t("Übernehmen und speichern"), primary = true) {
             close()
-            mergeThenSave(s, read = { f ->
-                contentResolver.openInputStream(saf)?.use { i -> f.outputStream().use { i.copyTo(it) } } != null
+            mergeThenSave(s.sha, read = { f ->
+                contentResolver.openInputStream(saf)?.use { i -> f.outputStream().use { i.copyTo(it) } }?.let { "" }
             }, accepted = { ts ->
                 // dieser Stand der Datei ist übernommen: das folgende Speichern darf ihn ersetzen
                 prefs.edit().putString("exTail_${s.sha}", ts).apply()
-            }, notOurs = { msg -> toast(msg, long = true); targetChanged(s, saf, mergeable = false) })
+            }, notOurs = { targetChanged(s, saf, state, foreign = true) })
         }
         // nicht überschreiben, solange es einen sicheren Weg gibt: Kopie speichern als Hauptknopf
-        if (!mergeable) ui.button(card, L.t("Als Kopie speichern"), primary = true) { close(); askTarget(s) }
-        ui.button(card, L.t("Überschreiben"), primary = false) { close(); runExport(s, quiet = false, overwrite = true) }.setTextColor(Ui.NEGATIVE)
+        if (foreign) ui.button(card, L.t("Als Kopie speichern"), primary = true) { close(); askTarget(s) }
+        ui.button(card, L.t("Überschreiben"), primary = false) { close(); runExport(s, quiet = false, overwrite = state) }.setTextColor(Ui.NEGATIVE)
     }
+}
+
+/** Gleich geht die Fassung von woanders auf, ihre Datei heißt [theirs]. Heißt [s] genauso, bekommt es in der Bibliothek einen anderen Namen: sonst stünden dort zwei gleiche. */
+private fun EditorActivity.setBesides(s: Session, theirs: String) {
+    var n = s.name.removeSuffix(".pdf")
+    if (n == theirs.removeSuffix(".pdf")) { n = L.t("{0} (meine Fassung)", n); store.renameRecent(s.sha, "$n.pdf") }
+    tabs.remove(s.sha); saveTabs()
+    toast(L.t("Deine Fassung liegt als „{0}“ in der Bibliothek", n), long = true)
 }
 
 /**
  * Die Zieldatei hat inzwischen andere Seiten (z. B. in Xodo eine Seite eingefügt). Notizen hängen an den Seiten des
  * Originals – diese fremden Seiten kann die App nicht übernehmen. Überschreiben entfernte sie, darum fragen.
  */
-internal fun EditorActivity.foreignPagesDialog(s: Session, saf: android.net.Uri) {
-    fun done() = prefs.edit().remove("foreignPages_${s.sha}").apply()
+internal fun EditorActivity.foreignPagesDialog(s: Session, saf: android.net.Uri, state: String) {
     ui.dialog(L.t("Seiten in anderem Programm geändert"), sub = store.displayName(saf).removeSuffix(".pdf")) { card, close ->
         ui.hint(card, L.t("In dieser Datei wurden woanders Seiten geändert (eingefügt, gelöscht, gedreht …). PDF Canvas kann das nicht übernehmen – beim Überschreiben ginge es verloren."))
-        ui.button(card, L.t("Als Kopie speichern"), primary = true) { close(); askTarget(s) }
-        ui.button(card, L.t("Fassung aus dem anderen Programm öffnen")) {
+        // nichts Eigenes zu speichern: dann will man sehen, was dort geändert wurde
+        val unsaved = pdfDirty(s.sha)
+        fun copy() = ui.button(card, L.t("Als Kopie speichern"), primary = unsaved) { close(); askTarget(s) }
+        fun theirs() = ui.button(card, L.t("Fassung aus dem anderen Programm öffnen"), primary = !unsaved) {
             close()
-            // als eigenes Dokument (mit dessen Seiten); dieses hier bleibt, wie es ist
-            panes.firstOrNull { it.s === s }?.let { p -> open(p, uri = saf, noMap = true) }
+            panes.firstOrNull { it.s === s }?.let { p ->
+                // als eigenes Dokument (mit dessen Seiten). Die Datei gehört ab jetzt ihm, weder Speichern noch „Datei löschen“ darf sie von hier aus treffen:
+                // war sie das Original, gibt es dieses hier nur noch in der App (wie nach [Store.moved])
+                val orig = store.recent(s.sha)?.uri?.takeUnless { store.sameFile(it, saf.toString()) }
+                store.touchRecent(orig ?: "local:${s.name}", s.name, s.sha, null)
+                if (orig == null) prefs.edit().remove("inStamp_${s.sha}").apply()
+                setPdfDirty(s.sha, false); setSaveBlocked(s.sha, false); setBesides(s, store.displayName(saf))
+                open(p, uri = saf, noMap = true)
+            }
         }
-        ui.button(card, L.t("Trotzdem überschreiben")) { close(); done(); runExport(s, quiet = false, overwrite = true) }.setTextColor(Ui.NEGATIVE)
+        if (unsaved) { copy(); theirs() } else { theirs(); copy() }
+        ui.button(card, L.t("Trotzdem überschreiben")) { close(); runExport(s, quiet = false, overwrite = state) }.setTextColor(Ui.NEGATIVE)
     }
 }
 

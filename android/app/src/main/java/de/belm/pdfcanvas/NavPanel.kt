@@ -31,7 +31,6 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
-import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.json.JSONArray
 import java.io.File
@@ -116,16 +115,10 @@ class DocIndex(private val ctx: Context, private val pdf: File, private val cach
             val list = ArrayList<Entry>()
             runCatching {
                 val doc = doc()
-                fun walk(node: PDOutlineNode, level: Int) {
-                    var it: PDOutlineItem? = node.firstChild
-                    while (it != null) {
-                        val page = runCatching { it!!.findDestinationPage(doc)?.let { p -> doc.pages.indexOf(p) } }.getOrNull() ?: -1
-                        list.add(Entry(it.title ?: "", level, page))
-                        walk(it, level + 1)
-                        it = it.nextSibling
-                    }
+                for ((t, level) in PdfExporter.titles(doc)) {
+                    val item = PDOutlineItem(t)
+                    list.add(Entry(item.title ?: "", level, runCatching { item.findDestinationPage(doc)?.let { doc.pages.indexOf(it) } }.getOrNull() ?: -1))
                 }
-                doc.documentCatalog.documentOutline?.let { walk(it, 0) }
             }
             main.post { outline = list; done(list) }
         }) done(emptyList())

@@ -4,6 +4,7 @@ import android.content.Context
 import de.belm.pdfcanvas.L
 import de.belm.pdfcanvas.MM
 import de.belm.pdfcanvas.PdfTools
+import de.belm.pdfcanvas.deutsch
 import org.apache.pdfbox.io.MemoryUsageSetting
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject
@@ -17,20 +18,27 @@ import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.GridBagConstraints
+import java.awt.GridBagLayout
 import java.awt.GridLayout
+import java.awt.Insets
 import java.awt.RenderingHints
+import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.geom.Ellipse2D
 import java.awt.geom.Rectangle2D
+import java.awt.geom.RoundRectangle2D
 import java.awt.image.BufferedImage
 import java.io.File
+import java.util.EnumSet
 import java.util.concurrent.Executors
 import javax.imageio.ImageIO
 import javax.swing.BorderFactory
 import javax.swing.Box
 import javax.swing.BoxLayout
 import javax.swing.DefaultListModel
+import javax.swing.Icon
 import javax.swing.JButton
 import javax.swing.JCheckBox
 import javax.swing.JComboBox
@@ -39,7 +47,9 @@ import javax.swing.JFileChooser
 import javax.swing.JLabel
 import javax.swing.JList
 import javax.swing.JMenuItem
+import javax.swing.JOptionPane
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 import javax.swing.JScrollPane
 import javax.swing.JSpinner
 import javax.swing.JTextArea
@@ -49,6 +59,8 @@ import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
+import javax.swing.event.MenuKeyEvent
+import javax.swing.event.MenuKeyListener
 import javax.swing.filechooser.FileNameExtensionFilter
 import javax.swing.text.JTextComponent
 
@@ -57,25 +69,38 @@ import javax.swing.text.JTextComponent
  * öffnen. Mit offenem Dokument arbeitet ein Werkzeug auf einer Kopie samt Notizen, sonst auf einer gewählten Datei; das Original bleibt.
  */
 class PdfToolsPc(private val win: MainWindow, private val ctx: Context) {
-    enum class Tool(val label: String, val title: String) {
-        MERGE("Zusammenfügen", "PDFs zusammenfügen"), SPLIT("Aufteilen", "PDF aufteilen"),
-        FORMS("Formular ausfüllen", "Formular ausfüllen"), FLATTEN("Fest einbrennen", "Fest einbrennen (Flatten)"),
-        CROP("Beschneiden", "PDF beschneiden"), RESIZE("Seitengröße", "PDF-Seitengröße ändern"), NUP("Seiten pro Blatt", "Seiten pro Blatt"),
-        NUMBERS("Seitenzahlen", "Seitenzahlen einfügen"), WATERMARK("Wasserzeichen", "Wasserzeichen einfügen"),
-        PROTECT("Schützen", "PDF schützen"), UNLOCK("Entsperren", "Passwortschutz entfernen"), COMPRESS("Komprimieren", "PDF komprimieren"),
-        META("Metadaten", "Metadaten bearbeiten"), REPAIR("Reparieren", "PDF reparieren"),
-        IMAGES("Bilder zu PDF", "PDF aus Bild"),
+    /** [label] und [hint] stehen im Menü, [title] über dem Dialog; das Symbol heißt wie das Werkzeug (ic_c_….xml der App). */
+    enum class Tool(val label: String, val title: String, val hint: String) {
+        MERGE("Zusammenfügen", "PDFs zusammenfügen", "Mehrere PDFs hintereinander in eine Datei"), SPLIT("Aufteilen", "PDF aufteilen", "Seitenbereiche als eigene PDFs"),
+        FORMS("Formular ausfüllen", "Formular ausfüllen", "Felder der PDF ausfüllen"), FLATTEN("Fest einbrennen", "Fest einbrennen (Flatten)", "Anmerkungen und Formulare fest einbrennen"),
+        IMAGES("Bilder zu PDF", "PDF aus Bild", "Jedes Bild wird eine Seite"),
+        CROP("Beschneiden", "PDF beschneiden", "Ränder abschneiden"), RESIZE("Seitengröße", "PDF-Seitengröße ändern", "A4, A5, Letter …"), NUP("Seiten pro Blatt", "Seiten pro Blatt", "2 oder 4 Seiten auf ein Blatt"),
+        NUMBERS("Seitenzahlen", "Seitenzahlen einfügen", "Oben oder unten"), WATERMARK("Wasserzeichen", "Wasserzeichen einfügen", "Text quer über jede Seite"),
+        COMPRESS("Komprimieren", "PDF komprimieren", "Bilder kleiner rechnen"), PROTECT("Schützen", "PDF schützen", "Mit Passwort sperren"), UNLOCK("Entsperren", "Passwortschutz entfernen", "Sperre aufheben"),
+        META("Metadaten", "Metadaten bearbeiten", "Titel, Autor … ändern oder löschen"), REPAIR("Reparieren", "PDF reparieren", "Neu aufbauen"),
     }
 
     /** Quelle: [file] (bei [copy] eine Zwischendatei, danach löschen), [name] ohne „.pdf“, [dir] als Vorschlag beim Speichern. */
-    private class Src(val file: File, val name: String, val dir: File?, val copy: Boolean, val pages: Int)
+    internal class Src(val file: File, val name: String, val dir: File?, val copy: Boolean, val pages: Int)
 
     /** Was nach „OK“ zu tun ist: Namenszusatz, Text im Warte-Fenster, Umwandlung (liefert auf Wunsch eine Meldung). */
     private class Job(val suffix: String, val busy: String, val run: (File) -> String?)
 
-    /** Menü-Einträge, Gruppen wie im Werkzeug-Fenster der App (null = Trennlinie). */
-    fun items(): List<JMenuItem?> = listOf(Tool.MERGE, Tool.SPLIT, null, Tool.FORMS, Tool.FLATTEN, null, Tool.CROP, Tool.RESIZE, Tool.NUP, Tool.NUMBERS, Tool.WATERMARK,
-        null, Tool.PROTECT, Tool.UNLOCK, Tool.COMPRESS, Tool.META, Tool.REPAIR, null, Tool.IMAGES).map { t -> t?.let { JMenuItem(L.t(t.label) + " …").apply { addActionListener { start(t) } } } }
+    /** Das Menü [p] neu füllen: Kacheln in Gruppen wie im Werkzeug-Fenster der App, unten steht, womit die Werkzeuge gerade arbeiten. */
+    fun fill(p: JPopupMenu, run: (Tool) -> Unit = ::start) {
+        p.removeAll(); p.layout = GridBagLayout()
+        fun at(x: Int, y: Int, w: Int, vararg i: Int) = GridBagConstraints().apply { gridx = x; gridy = y; gridwidth = w; fill = GridBagConstraints.HORIZONTAL; insets = Insets(i[0], i[1], i[2], i[3]) }
+        val left = EnumSet.allOf(Tool::class.java).iterator(); var y = 0
+        for (row in GROUPS) {
+            var x = 0
+            for ((name, n) in row) {
+                p.add(JLabel(L.t(name)).apply { foreground = Theme.MUTED }, at(x, y, n, 8, 12, 6, 4))
+                repeat(n) { val t = left.next(); p.add(ToolTile(L.t(t.label), AppIcon(t.name.lowercase())) { run(t) }.apply { toolTipText = L.t(t.hint) }, at(x, y + 1, 1, 0, if (x == 0) 10 else 4, 4, if (++x == COLS) 10 else 4)) }
+            }
+            y += 2
+        }
+        p.add(JLabel(if (win.cur == null) L.t("Erst das Werkzeug, dann die PDF wählen") else L.t("Arbeitet auf einer Kopie: dort sind deine Notizen fest eingezeichnet, im Original bleiben sie bearbeitbar")).apply { foreground = Theme.MUTED }, at(0, y, COLS, 8, 12, 8, 12))
+    }
 
     fun start(t: Tool) {
         if (t == Tool.IMAGES) { val f = choose(L.t("Bilder"), *Pics.EXT, dir = null); if (f.isNotEmpty()) images(f); return }
@@ -86,7 +111,7 @@ class PdfToolsPc(private val win: MainWindow, private val ctx: Context) {
                 Tool.SPLIT -> split(s.first())
                 else -> single(t, s.first())
             }
-        } finally { s.filter { it.copy }.forEach { it.file.delete() } }
+        } finally { drop(s) }
     }
 
     /** Die PDF [f] ließ sich wegen eines Passworts nicht öffnen: gleich eine Kopie ohne Passwort anbieten. */
@@ -95,50 +120,76 @@ class PdfToolsPc(private val win: MainWindow, private val ctx: Context) {
     // ---------------------------------------------------------------- Quelle und Ergebnis
 
     private fun base(name: String) = if (name.endsWith(".pdf", true)) name.dropLast(4) else name
-    private fun choose(what: String, vararg ext: String, dir: File?): List<File> {
-        val fc = Features.chooser(ctx).apply { dir?.let { currentDirectory = it }; fileFilter = FileNameExtensionFilter(what, *ext); isMultiSelectionEnabled = true }
+    private fun choose(what: String, vararg ext: String, dir: File?, several: Boolean = true): List<File> {
+        val fc = Features.chooser(ctx).apply { dir?.let { currentDirectory = it }; fileFilter = FileNameExtensionFilter(what, *ext); isMultiSelectionEnabled = several }
         if (fc.showOpenDialog(win) != JFileChooser.APPROVE_OPTION) return emptyList()
         Features.remember(ctx, fc.selectedFile)
-        return fc.selectedFiles.toList()
+        return if (several) fc.selectedFiles.toList() else listOf(fc.selectedFile)
     }
 
     private fun source(t: Tool): List<Src>? {
         win.cur?.let { d -> return listOf(load(d) ?: return null) }
-        val f = choose("PDF", "pdf", dir = null).ifEmpty { return null }
-        return (if (t == Tool.MERGE) f else f.take(1)).map { load(it, t != Tool.UNLOCK) ?: return null }
+        return load(choose("PDF", "pdf", dir = null, several = t == Tool.MERGE), t != Tool.UNLOCK)?.ifEmpty { null }
     }
 
     /** Offenes Dokument samt Notizen als Zwischendatei. */
-    private fun load(d: OpenDoc): Src? = CloudDialogs.busy(win, L.t("Lese {0} …", d.name)) {
-        val f = Features.exportTemp(ctx, d.session, Features.Variant.BURNED)
+    private fun load(d: OpenDoc) = burned(d.name, d.file, d.view.pageCount) { Features.exportTemp(ctx, d.session, Features.Variant.BURNED) }
+
+    private fun burned(name: String, file: File?, pages: Int, make: () -> File): Src? = CloudDialogs.busy(win, L.t("Lese {0} …", name)) {
+        val f = make()
         // eigener Name: beim Zusammenfügen kann dasselbe Dokument mehrmals vorkommen
         val own = File.createTempFile("tool-src", ".pdf", ctx.cacheDir)
         java.nio.file.Files.move(f.toPath(), own.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-        Src(own, base(d.name), d.file?.absoluteFile?.parentFile, true, d.view.pageCount)
+        Src(own, base(name), file?.absoluteFile?.parentFile, true, pages)
     }.getOrElse { fail(it); null }
 
-    /** Datei als Quelle; [check]: sie muss sich lesen lassen (sagt sonst gleich, woran es liegt). Ist sie als Tab offen, zählt der Stand dort. */
-    private fun load(f: File, check: Boolean = true): Src? {
-        win.docs.firstOrNull { it.file?.absoluteFile == f.absoluteFile }?.let { return load(it) }
-        val n = if (!check) -1 else CloudDialogs.busy(win, L.t("Lese {0} …", f.name)) { PdfTools.pageCount(ctx, f) }.getOrElse { fail(it); return null }
-        return Src(f, base(f.name), f.absoluteFile.parentFile, false, n)
+    /**
+     * Dateien als Quelle. Was sich nicht lesen lässt, wird genannt und weggelassen; ist eine als Tab offen, zählt der Stand dort. Liegen in PDF
+     * Canvas Notizen, die in einer Datei fehlen, wird gefragt. null: abgebrochen. [check] = false (Entsperren): auch, was sich nicht lesen lässt.
+     */
+    internal fun load(fs: List<File>, check: Boolean = true): List<Src>? {
+        val read = ArrayList<Triple<File, Int, PdfTools.Notes?>>()
+        for (f in fs) {
+            val r = if (win.docOf(f) != null) null else CloudDialogs.busy(win, L.t("Lese {0} …", f.name)) { PdfTools.pageCount(ctx, f) to PdfTools.missingNotes(ctx, win.store, f) }
+            val e = r?.exceptionOrNull()
+            if (check && e != null) fail(PdfTools.named(f.name, e)) else read += Triple(f, r?.getOrNull()?.first ?: -1, r?.getOrNull()?.second)
+        }
+        val more = read.filter { it.third != null }
+        val opts = arrayOf(L.t("Mitnehmen"), L.t("Nur die Datei"), L.t("Abbrechen"))
+        val take = more.isNotEmpty() && when (JOptionPane.showOptionDialog(win, L.t("In PDF Canvas liegen Notizen, die in der Datei fehlen:") + "\n" + more.map { it.first.name }.distinct().joinToString("\n") + "\n\n" + L.t("Sollen sie mit in die neue PDF?") +
+                (if (more.any { it.third!!.drops }) "\n" + L.t("Was ein anderes Programm in der Datei geändert hat, fehlt dann darin.") else ""),
+            "PDF Canvas", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opts, opts[0])) { 0 -> true; 1 -> false; else -> return null }
+        val out = ArrayList<Src>()
+        for ((f, pages, notes) in read) {
+            val d = win.docOf(f)
+            out += (if (d != null) load(d) else if (take && notes != null) burned(f.name, f, notes.doc.layout.size) { Features.exportTemp(ctx, win.store, notes.sha, notes.doc, Features.Variant.BURNED) }
+                else Src(f, base(f.name), f.absoluteFile.parentFile, false, pages)) ?: run { drop(out); return null }
+        }
+        return out
     }
+    private fun drop(s: List<Src>) = s.filter { it.copy }.forEach { it.file.delete() }
 
     private fun title(t: Tool, s: Src) = if (t == Tool.MERGE || t == Tool.IMAGES) L.t(t.title) else L.t(t.title) + " – " + s.name
+    /** Rückfrage; Enter und Esc heißen [no]. */
+    private fun sure(text: String, yes: String, no: String = L.t("Abbrechen")): Boolean {
+        val opts = arrayOf(no, yes)
+        return JOptionPane.showOptionDialog(win, text, "PDF Canvas", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opts, no) == 1
+    }
     private fun fail(e: Throwable, unlock: Boolean = false) = win.tell(PdfTools.problem(e, unlock), true)
 
     /**
      * Einstellungen zeigen, bis das Ergebnis gespeichert ist oder abgebrochen wird: Bei einem Fehler (falscher Seitenbereich, falsches
-     * Passwort) oder „Abbrechen“ beim Speichern kommt der Dialog mit den Eingaben wieder.
+     * Passwort) oder „Abbrechen“ beim Speichern kommt der Dialog mit den Eingaben wieder. [filled]: Eingaben, um die es schade wäre.
      */
-    private fun ask(t: Tool, s: Src, ok: String, first: Component, form: JPanel, job: () -> Job) {
-        while (Features.ask(win, form, title(t, s), ok, first)) {
+    private fun ask(t: Tool, s: Src, ok: String, first: Component, form: JPanel, filled: () -> Boolean = { false }, job: () -> Job) {
+        while (true) {
+            if (!Features.ask(win, form, title(t, s), ok, first)) { if (!filled() || sure(L.t("Eingaben verwerfen?"), L.t("Verwerfen"), L.t("Zurück"))) return else continue }
             val j = runCatching(job).onFailure { fail(it) }.getOrNull() ?: continue
             val tmp = File.createTempFile("tool", ".pdf", ctx.cacheDir)
             try {
                 val done = CloudDialogs.busy(win, j.busy) { j.run(tmp) }.onFailure { fail(it, t == Tool.UNLOCK) }
                 if (done.isFailure) continue
-                val out = Features.target(win, ctx, if (j.suffix.isEmpty()) s.name else "${s.name} (${j.suffix})", "pdf", s.dir) ?: continue
+                val out = Features.target(win, ctx, win.store, if (j.suffix.isEmpty()) s.name else "${s.name} (${j.suffix})", "pdf", s.dir) ?: continue
                 if (CloudDialogs.busy(win, L.t("Speichere …")) { Features.place(tmp, out) }.onFailure { fail(it) }.isFailure) continue
                 // geschützte Kopie: sie ließe sich hier nur mit dem Passwort wieder öffnen
                 if (t != Tool.PROTECT) win.open(out)
@@ -152,10 +203,10 @@ class PdfToolsPc(private val win: MainWindow, private val ctx: Context) {
 
     private fun merge(first: List<Src>) {
         val temps = ArrayList<File>()
-        val list = Order(first.map { it.file to it.name }) { choose("PDF", "pdf", dir = first[0].dir).mapNotNull { f -> load(f)?.let { if (it.copy) temps += it.file; it.file to it.name } } }
+        val list = Order(first.map { it.file to it.name }) { load(choose("PDF", "pdf", dir = first[0].dir)).orEmpty().map { if (it.copy) temps += it.file; it.file to it.name } }
         ask(Tool.MERGE, Src(first[0].file, L.t("Zusammengefügt {0}", today()), first[0].dir, false, 0), L.t("Zusammenfügen"), list.list, row(PanelColumn(L.t("Reihenfolge")).apply { put(list) })) {
             require(list.files.size > 1) { L.t("Bitte mindestens zwei PDFs auswählen") }
-            val f = list.files; Job("", L.t("Füge zusammen …")) { PdfTools.merge(ctx, f, it); null }
+            val f = list.files; val n = list.names; Job("", L.t("Füge zusammen …")) { PdfTools.merge(ctx, f, it, n); null }
         }
         temps.forEach { it.delete() }
     }
@@ -180,9 +231,10 @@ class PdfToolsPc(private val win: MainWindow, private val ctx: Context) {
         val dir = java.nio.file.Files.createTempDirectory(ctx.cacheDir.toPath(), "bilder").toFile()
         try {
             PDDocument(MemoryUsageSetting.setupMixed(48L shl 20)).use { doc ->
-                for (f in files) {
-                    val pic = Pics.add(f, dir)?.let { File(dir, it.name) } ?: throw IllegalArgumentException(L.t("Bild unlesbar: {0}", f.name))
-                    if (enhance) ImageIO.read(pic).let { i ->
+                for (f in files) for (p in runCatching { Pics.all(f, dir) }.getOrNull().orEmpty().ifEmpty { throw IllegalArgumentException(L.t("Bild unlesbar: {0}", f.name)) }) {
+                    val pic = File(dir, p.name)
+                    // Durchsichtiges erst auf Weiß: sonst wäre es schwarz
+                    if (enhance) Pics.fit(ImageIO.read(pic), Int.MAX_VALUE).let { i ->
                         val px = i.getRGB(0, 0, i.width, i.height, null, 0, i.width); PdfTools.whiten(px)
                         val gray = BufferedImage(i.width, i.height, BufferedImage.TYPE_INT_RGB).apply { setRGB(0, 0, width, height, px, 0, width) }
                         pic.writeBytes(Pics.jpeg(gray))
@@ -209,6 +261,7 @@ class PdfToolsPc(private val win: MainWindow, private val ctx: Context) {
         while (Features.ask(win, row(col), title(Tool.SPLIT, s), L.t("Aufteilen"), ranges)) {
             val parts = if (mode.selectedIndex == 1) PdfTools.everyN(every.value as Int, s.pages) else PdfTools.parseRanges(ranges.text, s.pages)
             if (parts == null) { win.tell(L.t("Bitte Bereiche wie „1-3, 4-7“ eingeben (1 bis {0})", s.pages), true); continue }
+            if (parts.size > PdfTools.MANY && !sure(L.t("Das ergibt {0} einzelne PDFs.", parts.size), L.t("Aufteilen"))) continue
             val fc = Features.chooser(ctx).apply { fileSelectionMode = JFileChooser.DIRECTORIES_ONLY; dialogTitle = L.t("Ordner für die Teile"); s.dir?.let { currentDirectory = it; selectedFile = it } }
             if (fc.showDialog(win, L.t("Hier speichern")) != JFileChooser.APPROVE_OPTION) continue
             val dir = fc.selectedFile
@@ -219,12 +272,14 @@ class PdfToolsPc(private val win: MainWindow, private val ctx: Context) {
 
     internal fun splitInto(src: File, name: String, parts: List<List<Int>>, dir: File): List<File> {
         val made = ArrayList<File>()
-        PdfTools.split(ctx, src, parts) { i, f ->
-            val p = parts[i]
-            val label = if (p.size == 1) L.t("Seite {0}", p[0] + 1) else L.t("Seite {0}-{1}", p.first() + 1, p.last() + 1)
-            val to = generateSequence(1) { it + 1 }.map { n -> File(dir, "$name ($label)" + (if (n > 1) " ($n)" else "") + ".pdf") }.first { !it.exists() }
-            Features.place(f, to); made.add(to)
-        }
+        try {
+            PdfTools.split(ctx, src, parts) { i, f ->
+                val p = parts[i]
+                val label = if (p.size == 1) L.t("Seite {0}", p[0] + 1) else L.t("Seite {0}-{1}", p.first() + 1, p.last() + 1)
+                val to = generateSequence(1) { it + 1 }.map { n -> File(dir, "$name ($label)" + (if (n > 1) " ($n)" else "") + ".pdf") }.first { !it.exists() }
+                Features.place(f, to); made.add(to)
+            }
+        } catch (e: Exception) { throw if (made.isEmpty()) e else IllegalArgumentException(L.t("Nach {0} von {1} Teilen abgebrochen: {2}", made.size, parts.size, e.deutsch()), e) }
         return made
     }
 
@@ -327,7 +382,7 @@ class PdfToolsPc(private val win: MainWindow, private val ctx: Context) {
                     val about = c.hint("")
                     c.pick(L.t("Stärke"), lv.map { L.t(it.label) }, 1) { level = lv[it]; about.text = L.t(level.hint) }
                     about.text = L.t(level.hint); c.put(about)
-                    c.hint(L.t("Nur Bilder werden kleiner gerechnet; Text und Notizen bleiben unverändert."))
+                    c.hint(L.t("Nur Bilder werden kleiner gerechnet; Text und Handschrift bleiben scharf."))
                     ask(t, s, L.t("Komprimieren"), c, form) { val l = level; Job(L.t("klein"), L.t("Komprimiere …")) { compress(s.file, it, l) } }
                 }
                 Tool.META -> meta(s, c, form)
@@ -388,13 +443,45 @@ class PdfToolsPc(private val win: MainWindow, private val ctx: Context) {
         c.gap()
         var flat = false
         c.flag(L.t("Danach fest einbrennen (flatten)"), false) { flat = it }
-        ask(Tool.FORMS, s, L.t("Ausgefüllt speichern"), first, form) { val v = HashMap(values); val b = flat; Job(L.t("ausgefüllt"), L.t("Fülle aus …")) { PdfTools.fillForm(ctx, s.file, it, v, b); null } }
+        ask(Tool.FORMS, s, L.t("Ausgefüllt speichern"), first, form, { fields.any { values[it.name] != it.value } }) { val v = HashMap(values); val b = flat; Job(L.t("ausgefüllt"), L.t("Fülle aus …")) { PdfTools.fillForm(ctx, s.file, it, v, b); null } }
     }
 
     private fun today() = java.time.LocalDate.now().toString()
 
     private companion object {
         val PREVIEW = setOf(Tool.CROP, Tool.RESIZE, Tool.NUP, Tool.NUMBERS, Tool.WATERMARK)
+        /** Zeilen des Menüs: Überschrift und Zahl der Werkzeuge, in der Reihenfolge von [Tool]. */
+        const val COLS = 5
+        val GROUPS = listOf(listOf("Zusammenfügen und Aufteilen" to 2, "Inhalt" to 2, "In PDF umwandeln" to 1), listOf("Seiten gestalten" to COLS), listOf("Schutz und Datei" to COLS))
+    }
+}
+
+/** Kachel wie in der App: farbiges Symbol, Name darunter. Als Menü-Eintrag gehen Maus, Pfeiltasten, Enter und Esc wie in jedem Menü. */
+internal class ToolTile(text: String, icon: Icon, run: () -> Unit) : JMenuItem(text, icon) {
+    init {
+        isOpaque = false
+        addActionListener { run() }
+        addMenuKeyListener(object : MenuKeyListener {
+            override fun menuKeyPressed(e: MenuKeyEvent) { if (isArmed) next(e.keyCode)?.let { n -> e.menuSelectionManager.selectedPath = e.path.copyOf().also { it[it.size - 1] = n }; e.consume() } }
+            override fun menuKeyReleased(e: MenuKeyEvent) {}
+            override fun menuKeyTyped(e: MenuKeyEvent) {}
+        })
+    }
+    /** Nachbar in Pfeilrichtung; null = Rand, dann gilt, was die Taste im Menü sonst tut. */
+    private fun next(key: Int): ToolTile? {
+        val dx = when (key) { KeyEvent.VK_LEFT -> -1; KeyEvent.VK_RIGHT -> 1; else -> 0 }; val dy = when (key) { KeyEvent.VK_UP -> -1; KeyEvent.VK_DOWN -> 1; else -> 0 }
+        return parent.components.filterIsInstance<ToolTile>().filter { it.y == y && (it.x - x) * dx > 0 || (it.y - y) * dy > 0 }.minByOrNull { Math.abs(it.y - y) * 100 + Math.abs(it.x - x) }
+    }
+    /** Alle gleich breit, nach dem längsten Namen. */
+    override fun getPreferredSize() = Dimension((parent?.components.orEmpty().filterIsInstance<ToolTile>() + this).maxOf { getFontMetrics(font).stringWidth(it.text) } + 24, 80)
+    override fun paintComponent(g0: Graphics) {
+        val g = (g0.create() as Graphics2D).smooth()
+        val r = RoundRectangle2D.Float(0.5f, 0.5f, width - 1f, height - 1f, 12f, 12f)
+        g.color = if (isArmed) Theme.RAISED else Theme.TILE; g.fill(r); g.color = if (isArmed) Theme.ACCENT else Theme.LINE; g.draw(r)
+        icon.paintIcon(this, g, (width - icon.iconWidth) / 2, 12)
+        g.font = font; g.color = if (isArmed) Theme.TEXT else Theme.TEXT2
+        g.drawString(text, (width - g.fontMetrics.stringWidth(text)) / 2, height - 14)
+        g.dispose()
     }
 }
 
@@ -432,6 +519,7 @@ private class Order(first: List<Pair<File, String>>, private val more: () -> Lis
         selectedIndex = 0
     }
     val files get() = model.elements().toList().map { it.first }
+    val names get() = model.elements().toList().map { it.second }
     init {
         isOpaque = false
         fun btn(t: String, run: () -> Unit) = JButton(t).apply { addActionListener { run() } }

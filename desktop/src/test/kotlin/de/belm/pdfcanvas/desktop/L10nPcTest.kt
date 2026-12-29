@@ -16,6 +16,6 @@ class L10nPcTest {
             res.flatMap { r -> r.findAll(t).map { it.groupValues[1].replace("\\n", "\n").replace("\\\"", "\"") } }.filter { it !in L.EN }.map { "${f.name}: $it" }
         }.distinct()
         assertTrue(missing.isEmpty(), "Ohne Übersetzung (${missing.size}):\n" + missing.joinToString("\n"))
-        assertEquals(emptyList(), PdfToolsPc.Tool.entries.flatMap { listOf(it.label, it.title) }.filter { it !in L.EN })
+        assertEquals(emptyList(), PdfToolsPc.Tool.entries.flatMap { listOf(it.label, it.title, it.hint) }.filter { it !in L.EN })
     }
 }

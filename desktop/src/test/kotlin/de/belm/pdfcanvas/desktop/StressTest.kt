@@ -39,7 +39,8 @@ class StressTest {
     private fun view(s: DocSession, change: () -> Unit = {}) = ui { PageView(s.doc, PdfPages(s.shownPdf), s.imgDir) { change() }.apply { setSize(900, 700); shot(this) } }
     private fun shot(v: PageView) = BufferedImage(900, 700, BufferedImage.TYPE_INT_RGB).also { v.paint(it.createGraphics()) }
     private fun mouse(v: PageView, id: Int, x: Int, y: Int, mod: Int = 0) = v.dispatchEvent(MouseEvent(v, id, 0, mod, x, y, 1, false, MouseEvent.BUTTON1))
-    private fun norm(d: DocState) = d.snapshot().apply { seen.clear() }.toJsonText(1L)
+    /** (der Seitenzähler „lastId“ ist kein Inhalt: vergebene Nummern bleiben auch nach dem Rückgängigmachen vergeben) */
+    private fun norm(d: DocState) = d.snapshot().apply { seen.clear() }.toJsonText(1L).replace(Regex("\"lastId\":\\d+,?"), "")
 
     @Test fun randomUse() {
         for (seed in 1..40) {

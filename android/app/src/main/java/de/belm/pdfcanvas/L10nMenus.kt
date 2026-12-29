@@ -20,7 +20,7 @@ internal val EN_MENUS: Map<String, String> = mapOf(
     "Seiten gestalten" to "Page layout",
     "Schutz und Datei" to "Protection and file",
     "Inhalt" to "Contents",
-    "Die Werkzeuge legen eine Kopie mit deinen Notizen an – das Original bleibt, wie es ist. Die geschützte Kopie speicherst du, wo du willst; alle anderen kommen in die Bibliothek. Zusammenfügen, Aufteilen und Komprimieren: in der Bibliothek über das Koffer-Symbol." to "The tools create a copy with your notes – the original stays as it is. You save the protected copy wherever you like; all others go to the library. Merge, split and compress: in the library via the briefcase icon.",
+    "Die Werkzeuge legen eine Kopie an: dort sind deine Notizen fest eingezeichnet, im Original bleiben sie bearbeitbar. Die geschützte Kopie speicherst du, wo du willst; alle anderen kommen in die Bibliothek. Zusammenfügen, Aufteilen und Komprimieren: in der Bibliothek über das Koffer-Symbol." to "The tools create a copy: your notes are drawn into it for good, in the original they stay editable. You save the protected copy wherever you like; all others go to the library. Merge, split and compress: in the library via the briefcase icon.",
     "Lese Eigenschaften …" to "Reading properties …",
     "Titel" to "Title",
     "Autor" to "Author",

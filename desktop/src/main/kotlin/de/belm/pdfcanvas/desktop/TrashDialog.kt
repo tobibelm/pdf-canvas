@@ -28,7 +28,7 @@ import javax.swing.event.ListDataListener
  * Wiederherstellen, einzeln endgültig löschen oder alles leeren – Endgültiges immer erst nach Nachfrage.
  */
 object TrashDialog {
-    fun show(parent: Component, store: Store, changed: () -> Unit) {
+    fun show(parent: Component, ctx: android.content.Context, store: Store, changed: () -> Unit) {
         val model = DefaultListModel<Store.Trashed>()
         fun reload() { model.clear(); runCatching { store.trashed() }.getOrDefault(emptyList()).forEach { model.addElement(it) } }
         reload()
@@ -52,8 +52,13 @@ object TrashDialog {
         val restore = JButton(L.t("Wiederherstellen")).apply {
             addActionListener {
                 val t = list.selectedValue ?: return@addActionListener
+                if (DocSession.inUse(ctx, t.sha)) { JOptionPane.showMessageDialog(dlg, L.t("Das Dokument ist gerade offen. Schließ zuerst seinen Tab.")); return@addActionListener }
+                // dieselbe PDF inzwischen wieder geöffnet und beschrieben: beides behalten, aber nur auf Wunsch
+                val both = store.startedOver(t); val opts = arrayOf(L.t("Dazunehmen"), L.t("Abbrechen"))
+                if (both && JOptionPane.showOptionDialog(dlg, L.t("Das Dokument hat inzwischen neue Notizen.") + "\n" + L.t("Die aus dem Papierkorb kommen dazu – gelöscht wird nichts."), L.t("Wiederherstellen"),
+                        JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opts, opts[0]) != 0) return@addActionListener
                 var ok = true
-                work(L.t("Stelle wieder her …")) { ok = store.restore(t) }
+                work(L.t("Stelle wieder her …")) { ok = store.restore(t, merge = both) }
                 JOptionPane.showMessageDialog(dlg, when {
                     !ok -> L.t("Das Dokument ist schon wieder in der Bibliothek – nichts überschrieben")
                     t.pdf == null -> L.t("Notizen erscheinen, sobald du die PDF wieder öffnest")

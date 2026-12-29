@@ -13,9 +13,7 @@ import de.belm.pdfcanvas.inkSavedIn
 import org.apache.pdfbox.pdmodel.PDDocument
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.zip.CRC32
 
 /** Dasselbe Dokument ist schon in einem anderen PDF-Canvas-Fenster offen (zwei Fenster würden sich die Notizen überschreiben). */
@@ -95,6 +93,8 @@ class DocSession private constructor(
     @Volatile var pdfStale = false
     /** Der Inhalt der geöffneten Datei ließ sich nicht ganz übernehmen: nie als „unser Stand“ behandeln. */
     var unsure = false; private set
+    /** Stand der geöffneten Datei, wenn ein anderes Programm ihre Seiten geändert hat (zu sehen ist die eigene Fassung) und danach noch nicht gefragt wurde. */
+    var rebuilt: String? = null; private set
     /** Was beim Öffnen passiert ist (für die Statuszeile). */
     var openNote: String? = null; private set
     val shownPdf: File get() = store.shownPdf(sha)
@@ -113,15 +113,15 @@ class DocSession private constructor(
     /** Jetziger Stand mit dem Text, der gerade getippt wird – für alles, was gesichert, exportiert oder gedruckt wird. */
     fun current(): DocState = onEdt { doc.snapshot().also { pending?.invoke(it) } }
 
-    /** Notizen sichern (oft, wie die App alle 1,5 s nach der letzten Änderung). Nur auf dem Oberflächen-Thread (dort wird auch gezeichnet und geändert). */
-    fun saveNotes(): Long {
+    /** Notizen sichern (oft, wie die App alle 1,5 s nach der letzten Änderung). Nur auf dem Oberflächen-Thread (dort wird auch gezeichnet und geändert). [always]: auch unverändert mit neuem Stempel. */
+    fun saveNotes(always: Boolean = false): Long {
         val e = edits
         val snap = current()
         val stamp = nextStamp()
         val text = snap.toJsonText(stamp)
         // nichts geändert: alter Stempel bleibt – sonst hielten andere Geräte denselben Stand immer wieder für neuer
         val had = store.inkSavedAt(sha)
-        if (had > 0 && store.inkJson(sha)?.let { sameNotes(it, text) } == true) { lastStamp = maxOf(lastStamp, had); savedEdits = e; return had }
+        if (!always && had > 0 && store.inkJson(sha)?.let { sameNotes(it, text) } == true) { lastStamp = maxOf(lastStamp, had); savedEdits = e; return had }
         // wie die App: Stand beim Öffnen und alle 30 Minuten; Seite gelöscht/geleert → der Stand davor auf jeden Fall
         if (doc.droppedInk) { store.backupInk(sha); doc.droppedInk = false } else store.autoBackup(sha, first = !backedUp)
         backedUp = true
@@ -130,19 +130,25 @@ class DocSession private constructor(
         return stamp
     }
 
+    /** Stände, die bewusst nicht übernommen wurden ([de.belm.pdfcanvas.Nextcloud.overrule]), gelten ab jetzt als bekannt. */
+    fun overruled(stamps: Set<Long>) { doc.seen.addAll(stamps); saveNotes(always = true) }
+
     /**
-     * PDF schreiben (Speichern, Schließen). [overwrite]: auch wenn die Datei inzwischen fremd geändert wurde.
+     * PDF schreiben (Speichern, Schließen). [overwrite]: auch wenn die Datei inzwischen fremd geändert wurde (was darin an Notizen hier fehlt, liegt
+     * danach unter „Frühere Fassungen“). [move]: danach gehört das
+     * Dokument zu [to] („Speichern unter“) – klappt das Schreiben nicht, bleibt alles beim Alten.
      * Vorher wird eine inzwischen von einem anderen Gerät gespeicherte Fassung eingearbeitet ([mergeFromTarget]).
      */
-    fun savePdf(overwrite: Boolean = false, to: File = target) {
+    fun savePdf(overwrite: Boolean = false, to: File = target, move: Boolean = false) {
         // Notizen zuerst sichern: scheitert das Schreiben der PDF (oder wird gefragt), ist nichts verloren
         onEdt { saveNotes() }
         if (!overwrite && otherNotes != null && samePath(to, opened)) throw TargetChangedPc()
-        val own = samePath(to, target)
+        val own = move || samePath(to, target)
         val before = if (to.exists()) tailStamp(to) else null
         // kein Merker, aber die Datei gibt es: unbekannter Stand, nicht „unserer“
         val known = prefs.getString("exTail_$sha", null) ?: ""
         if (own && !overwrite && before != null && before != known && !mergeFromTarget(known)) throw TargetChangedPc()
+        if (overwrite && before != null && before != known) store.setAside(to, sha, imgDir)
         // genau dieser Stand geht in die Datei (Schnappschuss auf dem Oberflächen-Thread)
         val (saved, json, snap) = onEdt { val st = saveNotes(); doc.seen.add(st); Triple(st, store.inkJson(sha) ?: current().toJsonText(st), current()) }
         // Verknüpfung (Symlink): die Datei dahinter ersetzen – sonst träte die neue Fassung an die Stelle der Verknüpfung, und die Datei bliebe alt
@@ -159,18 +165,18 @@ class DocSession private constructor(
             val want = tailStamp(tmp)
             val ownSha = store.shaOf(tmp)
             // das Erzeugen dauert bei großen Skripten Sekunden: hat inzwischen jemand anders gespeichert, von vorn
-            if (own && !overwrite && to.exists() && tailStamp(to) != before) return savePdf(false, to)
-            try { Files.move(tmp.toPath(), real, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING) }
-            catch (_: AtomicMoveNotSupportedException) { Files.move(tmp.toPath(), real, StandardCopyOption.REPLACE_EXISTING) }
+            if ((own || overwrite) && to.exists() && tailStamp(to) != before) return savePdf(overwrite, to, move)
+            Features.swap(tmp, real.toFile())
             check(tailStamp(to) == want) { "PDF kam nicht vollständig an" }
             Features.warnImages(opt)
             if (own) {
+                if (move) { target = to; opened = to; uri = "file:" + to.absolutePath; ours = true }
                 seen[to.absoluteFile] = want; behind = false
                 commit(prefs.edit().putString("exSha_$sha", ownSha).putString("ownSha_$sha", ownSha).putLong("exSaved_$sha", saved)
                     .putInt("exPages_$sha", snap.layout.size).putString("exTail_$sha", want))
                 // gemeinsamer Ausgangsstand, falls ein anderes Gerät diese Datei weiterbearbeitet
                 NoteMerge.saveBase(ctx, NoteMerge.fileKey(sha), json)
-                if (samePath(to, opened)) otherNotes = null
+                if (samePath(to, opened)) { otherNotes = null; ownPlace(uri) }
             }
         } finally { tmp.delete() }
     }
@@ -183,15 +189,23 @@ class DocSession private constructor(
      */
     private fun mergeFromTarget(known: String): Boolean {
         val tail = tailStamp(target)
-        val emb = PdfExporter.readEmbedded(ctx, target, ctx.cacheDir, imgDir) { false }
+        if (!mergeFrom(target, unknown = known.isEmpty())) return false
+        // dieser Stand der Datei steckt jetzt in den Notizen: scheitert das Schreiben danach, nicht noch einmal einarbeiten
+        commit(prefs.edit().putString("exTail_$sha", tail))
+        return true
+    }
+
+    /** Dasselbe für eine beliebige Datei (die PDF vom Server). */
+    fun mergeFrom(f: File, unknown: Boolean): Boolean {
+        val emb = PdfExporter.readEmbedded(ctx, f, ctx.cacheDir, imgDir) { false }
         val notes = emb.notes?.takeIf { readable(it) }
         if (emb.source != sha || emb.unsafe || notes == null) return false
         val ours = prefs.getLong("exSaved_$sha", 0L)
         val base = NoteMerge.base(ctx, NoteMerge.fileKey(sha))
         val stamp = inkSavedIn(notes)
-        val news = stamp !in doc.seen && (known.isEmpty() || !NoteMerge.known(doc.seen, notes, ours)) && (base == null || !sameNotes(base, notes))
+        val news = stamp !in doc.seen && (unknown || !NoteMerge.known(doc.seen, notes, ours)) && (base == null || !sameNotes(base, notes))
         if (news) {
-            onEdt { mergeNotes(notes, if (known.isEmpty() && NoteMerge.seenIn(notes) == null) null else NoteMerge.fileBase(ctx, store, sha, notes)) }
+            onEdt { mergeNotes(notes, if (unknown && NoteMerge.seenIn(notes) == null) null else NoteMerge.fileBase(ctx, store, sha, notes)) }
             openNote = "Fassung eines anderen Geräts eingearbeitet"
         }
         val ch = emb.changes ?: return news || stamp > ours
@@ -200,28 +214,57 @@ class DocSession private constructor(
             if (AnnotSync.apply(doc, ch)) { openNote = "Änderungen aus der PDF übernommen"; edits++; saveNotes(); afterReplace?.invoke() }
         }
         if (ch.kept > 0) return false
-        // dieser Stand der Datei steckt jetzt in den Notizen: scheitert das Schreiben danach, nicht noch einmal einarbeiten
         if (news) NoteMerge.saveBase(ctx, NoteMerge.fileKey(sha), notes)
-        commit(prefs.edit().putString("exTail_$sha", tail).putLong("exSaved_$sha", maxOf(ours, stamp)))
+        commit(prefs.edit().putLong("exSaved_$sha", maxOf(ours, stamp)))
         return true
     }
 
     private fun readable(json: String) = runCatching { DocState.fromJson(store.parseInk(json), pageCount) }.isSuccess
 
-    /** Notizen durch [json] ersetzen (vorher sichern) – nur, wenn sie sich lesen lassen; sonst bleibt alles, wie es ist. */
-    fun adopt(json: String) {
+    /** Notizen durch [json] ersetzen (vorher sichern) – nur, wenn sie sich lesen lassen; sonst bleibt alles, wie es ist. [replaced] wie bei [Store.backupInk]. */
+    fun adopt(json: String, replaced: Boolean = false) {
         DocState.fromJson(store.parseInk(json), pageCount)
-        store.backupInk(sha); backedUp = true
+        store.backupInk(sha, replaced); backedUp = true
         store.saveInk(json, sha)
         reload()
     }
 
     /** Die geöffnete Datei enthält Notizen einer fremden Fassung (nicht unsere Datei): der Nutzer entscheidet, siehe [takeOther]. */
     var otherNotes: String? = null; private set
+    /** Sie stecken schon in den eigenen (jetzt oder früher dazugenommen): nicht noch einmal fragen – die Datei bleibt trotzdem fremd. */
+    var otherTaken = false; private set
+    /** Sie sind aus unserem zuletzt gespeicherten Stand entstanden: eine neuere eigene Fassung, z. B. vom Tablet in einem anderen Ordner. */
+    var newer = false; private set
     private var opened: File = target
 
-    /** Notizen der fremden Fassung zu den eigenen dazunehmen (gelöscht wird nichts); die fremde Datei bleibt, wie sie ist. */
-    fun takeOther() { otherNotes?.let { mergeNotes(it, null); edits++ } }
+    /**
+     * Notizen der fremden Fassung zu den eigenen dazunehmen (gelöscht wird nichts); die fremde Datei bleibt, wie sie ist. Eine neuere eigene
+     * ([newer]) gilt auch mit dem, was dort gelöscht wurde, und in diese Datei wird ab jetzt gespeichert.
+     */
+    fun takeOther() {
+        val r = otherNotes ?: return
+        mergeNotes(r, if (newer) NoteMerge.fileBase(ctx, store, sha, r) else null); edits++
+        otherTaken = true
+        if (!newer || !uri.startsWith("file:")) return
+        ours = true; target = opened; otherNotes = null
+        // was sonst an der Datei geändert wurde, prüft das nächste Speichern
+        commit(prefs.edit().putString("exTail_$sha", ""))
+    }
+
+    /** Notizen zu dieser PDF, die in [f] stecken; null: eine andere PDF, oder ohne (lesbare) Notizen. */
+    fun notesIn(f: File): String? = PdfExporter.readEmbedded(ctx, f, ctx.cacheDir, null) { false }.let { e -> e.notes?.takeIf { e.source == sha && readable(it) } }
+
+    /** Sind [notes] ein Stand, der hier schon drinsteckt (und kein fremder)? */
+    fun has(notes: String): Boolean {
+        val local = store.inkJson(sha)
+        return "@" + inkSavedIn(notes) !in others(prefs, sha) && (inkSavedIn(notes) in doc.seen || local != null && sameNotes(local, notes))
+    }
+
+    /** In diese Datei hat man bewusst gespeichert: ab jetzt ist es die eigene. */
+    fun ownPlace(place: String) {
+        val o = others(prefs, sha)
+        if (place in o) commit(prefs.edit().putString("other_$sha", (o - place).joinToString("\n")))
+    }
 
     /** Fremde Notizen [remote] mit den eigenen zusammenführen (ohne Basis wird nichts gelöscht) und in [doc] übernehmen. */
     private fun mergeNotes(remote: String, base: String?) {
@@ -260,23 +303,41 @@ class DocSession private constructor(
     }
 
     companion object {
+        /** Dateien und Stände („@Stempel“) anderer Leute zu dieser PDF: sie gelten nie als eigene, auch wenn ihre Notizen hier dazugenommen sind. */
+        private fun others(prefs: android.content.SharedPreferences, sha: String): Set<String> =
+            prefs.getString("other_$sha", null).orEmpty().split('\n').filter { it.isNotEmpty() }.toSet()
+
         fun tailStamp(f: File): String = java.io.RandomAccessFile(f, "r").use { raf ->
             val size = raf.length(); val n = minOf(size, 65536L).toInt()
             val b = ByteArray(n); raf.seek(size - n); raf.readFully(b)
             "$size:${CRC32().apply { update(b, 0, n) }.value}"
         }
 
-        /** Datei öffnen (Lade-Thread). Wirft InkUnreadable, wenn die Notizen beschädigt sind – dann wird nichts angefasst. */
-        fun open(ctx: Context, store: Store, f: File, ncPath: String? = null, ncAcc: String = ""): DocSession {
+        /**
+         * Datei öffnen (Lade-Thread). Wirft InkUnreadable, wenn die Notizen beschädigt sind – dann wird nichts angefasst. [asIs]: die PDF, wie sie ist, als
+         * eigenes Dokument – auch wenn sie aus einem anderen entstanden ist.
+         */
+        fun open(ctx: Context, store: Store, f: File, ncPath: String? = null, ncAcc: String = "", asIs: Boolean = false): DocSession {
             val prefs = ctx.getSharedPreferences("editor", Context.MODE_PRIVATE)
             val imported = store.importFile(f)
             var sha = imported
             var note: String? = null
             var emb: PdfExporter.Embedded? = null
-            // eine von der App gespeicherte PDF: das Original ist eingebettet bzw. der Dateianfang, die Notizen liegen bei
-            if (PdfExporter.maybeOurs(f)) {
+            val here = if (ncPath == null) "file:" + f.absolutePath else de.belm.pdfcanvas.Nextcloud.recentUri(ncAcc, ncPath)
+            /** Liegt die geöffnete Datei dort, wo unsere Fassung von [sha] hingehört (Kachel, gemerktes Ziel, Verknüpfung)? */
+            fun atHome(sha: String): Boolean {
+                val link = de.belm.pdfcanvas.Nextcloud.link(ctx, sha)?.takeIf { ncPath != null && it.acc == ncAcc }
+                return link != null && (link.path == ncPath || link.target == ncPath) || store.recent(sha)?.let { it.uri == here || it.exportUri == here } == true ||
+                    ncPath == null && prefs.getString("pcTarget_$sha", null)?.let { samePath(File(it), f) } == true
+            }
+            // eine von der App gespeicherte PDF: das Original ist eingebettet bzw. der Dateianfang, die Notizen liegen bei (als eigenes Dokument schon bekannt: das bleibt sie)
+            if (!asIs && store.recent(imported) == null && PdfExporter.maybeOurs(f)) {
                 val e = PdfExporter.readEmbedded(ctx, store.pdfFile(imported), ctx.cacheDir, File(ctx.filesDir, "img").apply { mkdirs() }) { src -> src != null && !store.pdfFile(src).exists() }
-                val src = e.source
+                // ohne beiliegende Notizen (eingebrannt oder ohne Notizen exportiert, neu gedruckt): ein eigenes Dokument – sonst öffnete sich das
+                // Skript, es fehlte, was in der Datei zu sehen ist, und Strg+S schriebe in die Datei, die man weitergeben wollte
+                // (eine Kopie, in der ein anderes Programm Seiten geändert hat: ebenso)
+                val src = e.source?.takeIf { e.notes != null && !e.unsafe || atHome(it) }
+                if (src == null) { e.original?.delete(); if (e.unsafe) note = "In dieser PDF wurden woanders Seiten geändert – als eigenes Dokument geöffnet" }
                 // Original fehlt hier und ist nicht eingebettet: vom Server holen (/.pdfcanvas/src)
                 if (src != null && src != imported && !store.pdfFile(src).exists() && e.original == null && ncPath != null) {
                     val t = File(ctx.cacheDir, "src-$src.pdf")
@@ -290,12 +351,12 @@ class DocSession private constructor(
                 }
             }
             val lk = DocLock.get(ctx, sha)
-            val here = if (ncPath == null) "file:" + f.absolutePath else de.belm.pdfcanvas.Nextcloud.recentUri(ncAcc, ncPath)
             try {
             val count = try { PDDocument.load(store.pdfFile(sha)).use { it.numberOfPages } }
                 catch (e: org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException) { throw e }
                 catch (e: java.io.IOException) { throw java.io.IOException(de.belm.pdfcanvas.L.t("Das ist keine PDF, oder sie ist beschädigt"), e) }
             require(count > 0) { de.belm.pdfcanvas.L.t("Die PDF hat keine Seiten") }
+            store.freshStart(sha)
             AnnotImport.prepare(ctx, store, sha, embed = false)
             val doc = store.loadInk(sha, count)
             // gespeichert wird ins gemerkte Ziel („… annotiert.pdf“), solange es da ist, sonst in die geöffnete Datei; exTail_ gehört immer zum Ziel
@@ -308,23 +369,27 @@ class DocSession private constructor(
             val tail = tailStamp(store.pdfFile(imported))
             if (ncPath == null) s.seen[f.absoluteFile] = tail
             emb?.let { e ->
-                val local = store.inkJson(sha)
+                // (nur die Anmerkungen, die das Original selbst mitbringt, sind keine eigenen Notizen)
+                val local = store.ownInk(sha)
                 val r = e.notes?.takeIf { s.readable(it) }
                 taken = r != null && !e.unsafe && e.changes != null && e.changes.kept == 0
-                val link = de.belm.pdfcanvas.Nextcloud.link(ctx, sha)?.takeIf { ncPath != null && it.acc == ncAcc }
                 val base = NoteMerge.base(ctx, NoteMerge.fileKey(sha))
+                val stamp = r?.let { inkSavedIn(it) }
+                val others = others(prefs, sha)
+                val foreign = here in others || "@$stamp" in others
                 // Ist das unsere Datei? Eine annotierte Kopie von jemand anderem (gleiche Vorlage) darf die eigenen Notizen weder
                 // ersetzen noch beim Zusammenführen welche löschen – und wird auch nicht ungefragt überschrieben
                 // (eine ältere eigene Fassung – Kopie, zurückgespielte Sicherung – steckt schon in den Notizen hier)
-                val old = r != null && inkSavedIn(r) in doc.seen && prefs.getString("other_$sha", null) != here
+                val old = r != null && stamp in doc.seen && !foreign
                 val mine = local == null || r == null || old || sameNotes(local, r) || base != null && sameNotes(base, r) ||
-                    prefs.getString("ownSha_$sha", null) == imported || prefs.getString("pcTarget_$sha", null)?.let { samePath(File(it), f) } == true ||
-                    link != null && (link.path == ncPath || link.target == ncPath) ||
-                    prefs.getString("other_$sha", null) != here && store.recent(sha)?.let { it.uri == here || it.exportUri == here } == true
+                    prefs.getString("ownSha_$sha", null) == imported || !foreign && atHome(sha)
                 if (mine && ncPath == null) { s.ours = true; s.target = f }
                 if (!mine) {
-                    s.otherNotes = r; taken = false
-                    commitOrThrow(prefs.edit().putString("other_$sha", here))
+                    s.otherNotes = r; taken = false; s.otherTaken = stamp in doc.seen
+                    val from = r?.let { NoteMerge.seenIn(it) }.orEmpty()
+                    s.newer = store.inkSavedAt(sha) in from || prefs.getLong("exSaved_$sha", 0L).let { it > 0 && it in from } &&
+                        prefs.getString("exSha_$sha", null) == prefs.getString("ownSha_$sha", null)
+                    if (!s.newer) commitOrThrow(prefs.edit().putString("other_$sha", (others + here + "@$stamp").joinToString("\n")))
                 } else if (r != null && prefs.getString("pcIn_$sha", null) != imported) {
                     val ours = prefs.getLong("exSaved_$sha", 0L)
                     when {
@@ -348,6 +413,7 @@ class DocSession private constructor(
             }
             if (ncPath == null && samePath(s.target, f)) commitOrThrow(prefs.edit().putString("exTail_$sha", if (taken) tail else ""))
             s.unsure = !taken
+            if (emb?.unsafe == true && s.otherNotes == null && tail != prefs.getString("rebuilt_$sha", null)) s.rebuilt = tail
             s.lastStamp = store.inkSavedAt(sha)
             val saved = prefs.getLong("exSaved_$sha", 0L)
             if (ncPath == null && saved > 0) {

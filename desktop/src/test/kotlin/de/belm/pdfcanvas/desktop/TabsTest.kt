@@ -110,13 +110,6 @@ class TabsTest {
     /** Was in der PDF selbst steht (auf einem Gerät geöffnet, das sie noch nie gesehen hat). */
     private fun inFile(f: File): List<Int> { val c = Context(Files.createTempDirectory(tmp.toPath(), "neu").toFile()); val s = DocSession.open(c, Store(c), f); return s.doc.page(s.doc.layout[0].id).strokes.map { Math.round(it.minY / 100) * 100 }.also { s.close() } }
     private fun reopen(f: File) = ui { w.open(f); w.cur!! }.also { paint() }
-    /** Nächste Frage mit dem Knopf [button] beantworten; liefert danach, ob gefragt wurde. */
-    private fun answer(button: String, before: () -> Unit = {}): () -> Boolean {
-        var asked = false
-        fun buttons(c: java.awt.Container): List<javax.swing.JButton> = c.components.flatMap { (if (it is javax.swing.JButton) listOf(it) else emptyList()) + if (it is java.awt.Container) buttons(it) else emptyList() }
-        val t = javax.swing.Timer(50) { e -> java.awt.Window.getWindows().filterIsInstance<javax.swing.JDialog>().filter { it.isShowing }.flatMap { buttons(it) }.firstOrNull { it.text == button }?.let { asked = true; (e.source as javax.swing.Timer).stop(); before(); it.doClick(0) } }
-        t.start(); return { t.stop(); asked }
-    }
 
     /** Umbenannt, verschoben oder kopiert: gespeichert wird in die Datei, die man geöffnet hat, und die alte entsteht nicht neu. */
     @Test fun movedFileIsSavedWhereItIsNow() {
@@ -174,4 +167,12 @@ class TabsTest {
         // niemand antwortet: selbst öffnen, der Auftrag bleibt nicht liegen
         assertFalse(second.send(listOf(f), waitMs = 200)); assertEquals(emptyList(), first.take())
     }
+}
+
+/** Nächste Frage mit dem Knopf [button] beantworten; liefert danach, ob gefragt wurde. */
+internal fun answer(button: String, before: () -> Unit = {}): () -> Boolean {
+    var asked = false
+    fun buttons(c: java.awt.Container): List<javax.swing.JButton> = c.components.flatMap { (if (it is javax.swing.JButton) listOf(it) else emptyList()) + if (it is java.awt.Container) buttons(it) else emptyList() }
+    val t = javax.swing.Timer(50) { e -> java.awt.Window.getWindows().filterIsInstance<javax.swing.JDialog>().filter { it.isShowing }.flatMap { buttons(it) }.firstOrNull { it.text == button }?.let { asked = true; (e.source as javax.swing.Timer).stop(); before(); it.doClick(0) } }
+    t.start(); return { t.stop(); asked }
 }

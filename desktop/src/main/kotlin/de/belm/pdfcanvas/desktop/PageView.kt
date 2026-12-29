@@ -1198,12 +1198,11 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, v
                 }
                 PcTool.ERASER -> eraseAt(p, x, y)
                 PcTool.HILITE -> {
-                    // die Zeichen kamen erst nach dem Drücken: trotzdem dort anfangen, wo gedrückt wurde
-                    if (hiStart < 0) { hiStart = shapeStart?.let { (a, b) -> startMark(p, a, b) }?.takeIf { it >= 0 } ?: startMark(p, x, y); hiEnd = hiStart }
-                    if (hiStart >= 0) {
-                        // das Ende darf weit neben dem Text liegen (über die Zeile hinausgezogen)
-                        hiEnd = (typed ?: chars.orEmpty()).let { c -> markEnd(c, hiEnd, nearestChar(c, x, y, Float.MAX_VALUE), x, y) }
-                        liveHi = highlightOf(min(hiStart, hiEnd), max(hiStart, hiEnd))
+                    markTo(p, x, y)
+                    // der Text der Seite ist noch nicht gelesen: kommt nach, auch wenn bis dahin schon losgelassen ist
+                    if (chars == null && typed == null) {
+                        val from = shapeStart; val r = refs[p]
+                        later = { if (charsPage == r && refs.getOrNull(p) == r) { val held = livePage == p; shapeStart = from; markTo(p, x, y); if (held) repaint() else finish(p) } }
                     }
                 }
                 PcTool.LASSO, PcTool.MOUSE -> {
@@ -1270,6 +1269,21 @@ class PageView(val doc: DocState, val pdf: PdfPages, val imgDir: File? = null, v
                 }
                 else -> {}
             }
+            finish(p)
+        }
+
+        /** Markieren bis (x, y). */
+        private fun markTo(p: Int, x: Float, y: Float) {
+            // die Zeichen kamen erst nach dem Drücken: trotzdem dort anfangen, wo gedrückt wurde
+            if (hiStart < 0) { hiStart = shapeStart?.let { (a, b) -> startMark(p, a, b) }?.takeIf { it >= 0 } ?: startMark(p, x, y); hiEnd = hiStart }
+            if (hiStart < 0) return
+            // das Ende darf weit neben dem Text liegen (über die Zeile hinausgezogen)
+            hiEnd = (typed ?: chars.orEmpty()).let { c -> markEnd(c, hiEnd, nearestChar(c, x, y, Float.MAX_VALUE), x, y) }
+            liveHi = highlightOf(min(hiStart, hiEnd), max(hiStart, hiEnd))
+        }
+
+        /** Gezeichnetes oder Markiertes auf Seite [p] eintragen. */
+        private fun finish(p: Int) {
             if (p >= 0) {
                 val id = pid(p)
                 live?.let { s ->

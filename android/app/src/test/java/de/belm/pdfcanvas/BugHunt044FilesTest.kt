@@ -36,7 +36,22 @@ import java.io.File
 
 /** Ordner-Anbieter wie Androids Dateiverwaltung (Kennung = Pfad unter [root]). Schlichter ContentProvider: Robolectric fragt nur auf die alte Art. */
 class TestDocs : ContentProvider() {
-    companion object { const val AUTH = "test.docs"; lateinit var root: File }
+    companion object {
+        const val AUTH = "test.docs"; lateinit var root: File
+        val tree: Uri = DocumentsContract.buildTreeDocumentUri(AUTH, "r:")
+        /** Diesen Anbieter für den Ordner [dir] anmelden. */
+        fun install(ctx: Context, dir: File) {
+            root = dir
+            val info = ProviderInfo().apply {
+                authority = AUTH; name = TestDocs::class.java.name; packageName = ctx.packageName; exported = true; grantUriPermissions = true
+                readPermission = android.Manifest.permission.MANAGE_DOCUMENTS; writePermission = readPermission
+            }
+            Robolectric.buildContentProvider(TestDocs::class.java).create(info)
+            shadowOf(ctx.packageManager).apply { addOrUpdateProvider(info); addIntentFilterForProvider(ComponentName(info.packageName, info.name), IntentFilter(DocumentsContract.PROVIDER_INTERFACE)) }
+        }
+        /** Adresse von [f] im verknüpften Ordner. */
+        fun uri(f: File): Uri = Folders.docUri(tree, "r:" + f.relativeTo(root).path.replace('\\', '/'))
+    }
     private fun f(u: Uri) = File(root, DocumentsContract.getDocumentId(u).removePrefix("r:"))
     private fun id(f: File) = "r:" + f.relativeTo(root).path.replace('\\', '/')
     override fun onCreate() = true
@@ -80,19 +95,13 @@ class TestDocs : ContentProvider() {
 class BugHunt044FilesTest {
     private val ctx get() = RuntimeEnvironment.getApplication()
     private val prefs get() = ctx.getSharedPreferences("editor", Context.MODE_PRIVATE)
-    private val tree: Uri = DocumentsContract.buildTreeDocumentUri(TestDocs.AUTH, "r:")
+    private val tree = TestDocs.tree
     private lateinit var dir: File
     private lateinit var store: Store
 
     @Before fun setUp() {
         PDFBoxResourceLoader.init(ctx); Fonts.init(ctx)
-        dir = File(ctx.cacheDir, "docs").apply { deleteRecursively(); mkdirs() }; TestDocs.root = dir
-        val info = ProviderInfo().apply {
-            authority = TestDocs.AUTH; name = TestDocs::class.java.name; packageName = ctx.packageName; exported = true; grantUriPermissions = true
-            readPermission = android.Manifest.permission.MANAGE_DOCUMENTS; writePermission = readPermission
-        }
-        Robolectric.buildContentProvider(TestDocs::class.java).create(info)
-        shadowOf(ctx.packageManager).apply { addOrUpdateProvider(info); addIntentFilterForProvider(ComponentName(info.packageName, info.name), IntentFilter(DocumentsContract.PROVIDER_INTERFACE)) }
+        dir = File(ctx.cacheDir, "docs").apply { deleteRecursively(); mkdirs() }; TestDocs.install(ctx, dir)
         store = Store(ctx)
     }
 
